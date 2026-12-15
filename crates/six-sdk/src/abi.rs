@@ -11,7 +11,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 use crate::math::Vec3;
 use crate::state::{AccessDisposition, OwnerId};
 
-pub const SIX_CORE_ABI_VERSION: u32 = 2;
+pub const SIX_CORE_ABI_VERSION: u32 = 3;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -67,6 +67,13 @@ pub struct SixCoreApiV1 {
     pub spend_wallet: unsafe extern "system" fn(u8, u8, i64) -> bool,
     pub launder_wallet: unsafe extern "system" fn(u8, i64, i64, *mut i64, *mut bool) -> bool,
     pub push_quiet_sms: unsafe extern "system" fn(*const c_char, usize, *const c_char, usize),
+    pub teleport_player: unsafe extern "system" fn(Vec3) -> bool,
+    pub get_wanted_level: unsafe extern "system" fn() -> u8,
+    pub set_wanted_level: unsafe extern "system" fn(u8) -> bool,
+    pub set_time_of_day: unsafe extern "system" fn(i32, i32, i32) -> bool,
+    pub probe_native_async: unsafe extern "system" fn(u64, *const u64, usize) -> bool,
+    pub get_last_native_probe: unsafe extern "system" fn(*mut u64, *mut [u64; 4]) -> bool,
+    pub persist_sidecar_now: unsafe extern "system" fn(),
 }
 
 /// Helper for plugins to resolve the shared `six_mods` root directory via `SixCoreApiV1::get_mods_root_utf8`.

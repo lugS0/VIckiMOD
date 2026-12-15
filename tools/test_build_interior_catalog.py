@@ -92,7 +92,7 @@ class BuildInteriorCatalogTests(unittest.TestCase):
             b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>'
             b"<GameShape__Data__LocationNameLoopkup>"
             b"<InteriorNames>"
-            b'<Item key="SS72_GUN_1_GF"><Item><Name>Phil\'s Ammu-Nation</Name></Item></Item>'
+            b'<Item key="SS72_GUN_1_GF"><Item><Name>Phil\'s Ammu-Nation</Name><Pos x="12.5" y="-34.0" z="4.2"/></Item></Item>'
             b'<Item key="BK04_SKY_1_GFA_BESPOKE"><Item><Name></Name></Item></Item>'
             b"</InteriorNames>"
             b"</GameShape__Data__LocationNameLoopkup>"
@@ -105,12 +105,13 @@ class BuildInteriorCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             common_rpf = Path(tmp) / "common.rpf"
             common_rpf.write_bytes(rpf_bytes)
-            loc_lookup, key_names = bic.extract_location_names_from_common_rpf(common_rpf)
+            loc_lookup, key_names, entry_pts = bic.extract_location_names_from_common_rpf(common_rpf)
 
         h_gun = bic.joaat_ci("SS72_GUN_1_GF")
         h_sky = bic.joaat_ci("BK04_SKY_1_GFA_BESPOKE")
         self.assertEqual(loc_lookup[h_gun], "Phil's Ammu-Nation")
         self.assertEqual(key_names[h_gun], "SS72_GUN_1_GF")
+        self.assertEqual(entry_pts[h_gun], [[12.5, -34.0, 4.2]])
         self.assertEqual(loc_lookup[h_sky], "Bk04 Sky 1")
         self.assertEqual(key_names[h_sky], "BK04_SKY_1_GFA_BESPOKE")
 

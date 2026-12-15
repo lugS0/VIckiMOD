@@ -123,6 +123,8 @@ mod tests {
                 min: Vec3::new(5.0, 15.0, 2.0),
                 max: Vec3::new(15.0, 25.0, 8.0),
             },
+            entry_pos: None,
+            is_fence_or_pawn: false,
             open_hour: 8,
             close_hour: 22,
             preserve_native_keypad: false,

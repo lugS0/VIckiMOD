@@ -1,6 +1,8 @@
 param(
     [switch]$SkipBuild,
-    [string]$TargetModsDir = ""
+    [string]$TargetModsDir = "",
+    [string[]]$Plugins = @("six_interiors"),
+    [switch]$AllPlugins
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,15 +47,31 @@ try {
     if (Test-Path (Join-Path $ReleaseDir "six_core.dll")) {
         Copy-Item (Join-Path $ReleaseDir "six_core.dll") (Join-Path $Dest "six_core.dll") -Force
     }
-    foreach ($asi in @("six_interiors", "six_properties", "six_robberies", "six_activities", "six_coop")) {
-        $dll = Join-Path $ReleaseDir "$asi.dll"
-        if (Test-Path $dll) {
-            Copy-Item $dll (Join-Path $Dest "$asi.asi") -Force
+
+    $AllAsi = @("six_interiors", "six_properties", "six_robberies", "six_activities", "six_coop")
+    $Selected = if ($AllPlugins) { $AllAsi } else { $Plugins }
+    foreach ($asi in $AllAsi) {
+        $targetAsi = Join-Path $Dest "$asi.asi"
+        if ($Selected -contains $asi) {
+            $dll = Join-Path $ReleaseDir "$asi.dll"
+            if (Test-Path $dll) {
+                Copy-Item $dll $targetAsi -Force
+            }
+        }
+        elseif (Test-Path $targetAsi) {
+            Remove-Item $targetAsi -Force
         }
     }
-    $coopSrv = Join-Path $ReleaseDir "six_coop_server.exe"
-    if (Test-Path $coopSrv) {
-        Copy-Item $coopSrv (Join-Path $Dest "six_coop_server.exe") -Force
+
+    $coopSrvDest = Join-Path $Dest "six_coop_server.exe"
+    if ($AllPlugins -or ($Selected -contains "six_coop")) {
+        $coopSrv = Join-Path $ReleaseDir "six_coop_server.exe"
+        if (Test-Path $coopSrv) {
+            Copy-Item $coopSrv $coopSrvDest -Force
+        }
+    }
+    elseif (Test-Path $coopSrvDest) {
+        Remove-Item $coopSrvDest -Force
     }
 
     foreach ($pair in @(
@@ -71,7 +89,7 @@ try {
         }
     }
 
-    Write-Host "Staged six-mods binaries and catalogs into $Dest"
+    Write-Host "Staged six_core.dll + [$($Selected -join ', ')] into $Dest"
 }
 finally {
     Pop-Location

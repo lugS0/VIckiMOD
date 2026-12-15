@@ -27,12 +27,20 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
 cargo test --offline --workspace
 cargo clippy --offline --workspace --all-targets -- -D warnings
 
-# Run Python catalog generator tests
+# Run Python catalog generator tests and extract the full Leonida interior catalog
 python -I tools/test_build_interior_catalog.py
+python tools/build_interior_catalog.py --game-dir D:\Projects\Six\GTA6.Xbox.v1.0.2.1 --out catalog/generated/interiors_catalog.json
 
-# Build release binaries and stage into dist/mods/ (or pass -TargetModsDir D:\Projects\Six\vodka-runtime\mods)
-powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1
+# Build release binaries and stage six_core.dll + six_interiors.asi into vodka-runtime\mods
+powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1 -TargetModsDir D:\Projects\Six\vodka-runtime\mods
 ```
+
+### Mod 01 In-Game Controls (`six_interiors.asi`)
+
+- **`[E]`**: Interact — use elevator floor picker, loot cash/jewelry/contraband, or fence stolen goods at Pawn/Salvage shops into Dirty Cash.
+- **`Hold [F]`**: Lockpick locked after-hours doors or crack safes.
+- **`[R]`**: Intimidate a witness during the 5-second 911 call countdown before police dispatch.
+- **`[F8]`**: Toggle the **Mod 01 Dev Inspector & 2,590-Interior Teleport Browser** (category filters, teleport to any MLO entrance, night/noon time presets, clear wanted level, and live `CMloEntitySet` probes).
 
 ---
 

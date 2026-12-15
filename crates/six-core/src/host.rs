@@ -19,6 +19,10 @@ use six_sdk::state::{
 };
 
 use crate::bridge::{CommandBus, EngineCommand};
+use crate::game_thread::{
+    GameThreadRequest, ORIG_CHEATS_UPDATE, enqueue_request, hook_cheats_update,
+    install_bridge_state, last_probe, live_wanted_level,
+};
 use crate::memory::{DetourManager, DetourSpec, find_mapped_title_image};
 use crate::title_v1021::{
     ENTRY_LOAD_CLOCK, ENTRY_SAVE_CLOCK, ENTRY_TICK_OVERTIME, RVA_LOAD_CLOCK, RVA_SAVE_CLOCK,
@@ -163,11 +167,45 @@ impl CoreHost {
     }
 
     pub fn attach_title(&mut self, base: usize, install_hooks: bool) {
+        self.attach_title_with_size(base, 0, install_hooks);
+    }
+
+    pub fn attach_title_with_size(&mut self, base: usize, image_size: usize, install_hooks: bool) {
         self.title_base = base;
-        self.log(2, &format!("attached mapped title image at {base:#x}"));
+        self.log(
+            2,
+            &format!("attached mapped title image at {base:#x} (size={image_size:#x})"),
+        );
         if !install_hooks {
             return;
         }
+
+        if image_size >= 64 * 1024 * 1024 {
+            let (sites, native_count) = unsafe { install_bridge_state(base, image_size) };
+            self.log(
+                2,
+                &format!(
+                    "resolved v1.0.2.1 bridge: natives={native_count}, cheats_update={:#x?}, defer={:#x?}",
+                    sites.cheats_update, sites.defer_fn
+                ),
+            );
+            if let Some(cu_rva) = sites.cheats_update {
+                const ENTRY_CHEATS_UPDATE: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30];
+                let cu_spec = [DetourSpec {
+                    name: "cheats_update",
+                    target: base + cu_rva,
+                    entry: ENTRY_CHEATS_UPDATE,
+                    rip_relative: &[],
+                    hook: hook_cheats_update as *const () as usize,
+                    original: &ORIG_CHEATS_UPDATE,
+                }];
+                match self.detours.install_all_atomic(&cu_spec) {
+                    Ok(_) => self.log(2, "installed CheatsUpdate -> Defer(4) game-thread bridge"),
+                    Err(e) => self.log(1, &format!("CheatsUpdate detour skipped: {e}")),
+                }
+            }
+        }
+
         let specs = [
             DetourSpec {
                 name: "update_overtime",
@@ -195,9 +233,13 @@ impl CoreHost {
             },
         ];
         match self.detours.install_all_atomic(&specs) {
-            Ok(n) => self.log(2, &format!("installed {n}/3 v1.0.2.1 detours atomically")),
-            Err(e) => self.log(1, &format!("detours skipped (safe fallback): {e}")),
+            Ok(n) => self.log(2, &format!("installed {n}/3 v1.0.2.1 clock detours atomically")),
+            Err(e) => self.log(1, &format!("clock detours skipped (safe fallback): {e}")),
         }
+    }
+
+    pub fn title_base(&self) -> usize {
+        self.title_base
     }
 
     pub fn dispatch_tick(&self, snap: &GameClockSnapshot) {
@@ -311,9 +353,11 @@ pub fn start_watcher_thread() {
         .name("six-core-watcher".into())
         .spawn(|| {
             let no_hooks = std::env::var("SIX_CORE_NO_HOOKS").as_deref() == Ok("1");
-            for _ in 0..300 {
-                if let Some((base, _size)) = find_mapped_title_image() {
-                    with_host(|h| h.attach_title(base, !no_hooks));
+            loop {
+                if let Some((base, size)) = find_mapped_title_image()
+                    && read_clock_snapshot(base).is_some()
+                {
+                    with_host(|h| h.attach_title_with_size(base, size, !no_hooks));
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
@@ -582,6 +626,73 @@ pub unsafe extern "system" fn api_push_quiet_sms(
     with_host(|h| h.push_quiet_sms(&sender, &body));
 }
 
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_teleport_player(pos: Vec3) -> bool {
+    enqueue_request(GameThreadRequest::Teleport(pos))
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_get_wanted_level() -> u8 {
+    live_wanted_level()
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_set_wanted_level(level: u8) -> bool {
+    enqueue_request(GameThreadRequest::SetWanted(level))
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_set_time_of_day(hour: i32, minute: i32, second: i32) -> bool {
+    enqueue_request(GameThreadRequest::SetTime {
+        hour,
+        minute,
+        second,
+    })
+}
+
+/// # Safety
+/// `args_ptr` must be readable for `args_len` `u64` entries when `args_len > 0`.
+pub unsafe extern "system" fn api_probe_native_async(
+    hash: u64,
+    args_ptr: *const u64,
+    args_len: usize,
+) -> bool {
+    let args = if !args_ptr.is_null() && args_len > 0 {
+        unsafe { std::slice::from_raw_parts(args_ptr, args_len.min(32)) }.to_vec()
+    } else {
+        Vec::new()
+    };
+    enqueue_request(GameThreadRequest::ProbeNative { hash, args })
+}
+
+/// # Safety
+/// `out_hash` and `out_ret` must be valid writable pointers when non-null.
+pub unsafe extern "system" fn api_get_last_native_probe(
+    out_hash: *mut u64,
+    out_ret: *mut [u64; 4],
+) -> bool {
+    let Some((h, ret)) = last_probe() else {
+        return false;
+    };
+    if !out_hash.is_null() {
+        unsafe { *out_hash = h };
+    }
+    if !out_ret.is_null() {
+        unsafe { *out_ret = ret };
+    }
+    true
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_persist_sidecar_now() {
+    with_host(|h| h.persist_sidecar());
+}
+
 pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     abi_version: SIX_CORE_ABI_VERSION,
     register_plugin: api_register_plugin,
@@ -601,6 +712,13 @@ pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     spend_wallet: api_spend_wallet,
     launder_wallet: api_launder_wallet,
     push_quiet_sms: api_push_quiet_sms,
+    teleport_player: api_teleport_player,
+    get_wanted_level: api_get_wanted_level,
+    set_wanted_level: api_set_wanted_level,
+    set_time_of_day: api_set_time_of_day,
+    probe_native_async: api_probe_native_async,
+    get_last_native_probe: api_get_last_native_probe,
+    persist_sidecar_now: api_persist_sidecar_now,
 };
 
 #[cfg(test)]

@@ -106,6 +106,19 @@ impl InteriorsEngine {
             .map(|&idx| &self.catalog.interiors[idx])
     }
 
+    pub fn catalog(&self) -> &InteriorCatalog {
+        &self.catalog
+    }
+
+    pub fn nearby_candidates(&self, pos: Vec3, radius_m: f32) -> Vec<u32> {
+        self.grid
+            .query_two_rings(pos, Vec3::ZERO, radius_m, radius_m, 0.0, 0.0)
+            .outer_prestream
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// Hot-reloads the baseline catalog and all `*.json` files in `overrides_dir`
     /// if any file's modification timestamp advanced.
     pub fn hot_reload_if_changed(&mut self) -> Result<bool, String> {
@@ -404,6 +417,8 @@ mod tests {
                 min: Vec3::new(center.x - 10.0, center.y - 10.0, center.z - 4.0),
                 max: Vec3::new(center.x + 10.0, center.y + 10.0, center.z + 6.0),
             },
+            entry_pos: None,
+            is_fence_or_pawn: false,
             open_hour: 9,
             close_hour: 21,
             preserve_native_keypad: keypad,

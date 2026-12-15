@@ -111,6 +111,10 @@ pub struct InteriorProfile {
     pub category: VenueCategory,
     pub transform: PlacementTransform,
     pub world_aabb: Aabb3,
+    #[serde(default)]
+    pub entry_pos: Option<Vec3>,
+    #[serde(default)]
+    pub is_fence_or_pawn: bool,
     pub open_hour: u8,
     pub close_hour: u8,
     pub preserve_native_keypad: bool,
@@ -131,6 +135,12 @@ pub struct InteriorProfile {
     pub loot_spawns: Vec<LootSpawn>,
     #[serde(default)]
     pub npc_schedules: Vec<NpcSchedule>,
+}
+
+impl InteriorProfile {
+    pub fn effective_entry_pos(&self) -> Vec3 {
+        self.entry_pos.unwrap_or(self.transform.pos)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -277,6 +287,8 @@ mod tests {
             category: VenueCategory::UnknownUnlisted,
             transform: PlacementTransform::default(),
             world_aabb: Aabb3::default(),
+            entry_pos: None,
+            is_fence_or_pawn: false,
             open_hour: 8,
             close_hour: 21,
             preserve_native_keypad: false,

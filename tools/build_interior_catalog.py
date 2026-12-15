@@ -109,10 +109,69 @@ def classify_venue(key_name: str, tags: list[str]) -> tuple[str, int, int, bool,
     return ("unknown_unlisted", 8, 20, False, False)
 
 
+def _aabb_distance(p: list[float], world_aabb: dict) -> float:
+    lo = world_aabb["min"]
+    hi = world_aabb["max"]
+    dx = max(lo["x"] - p[0], 0.0, p[0] - hi["x"])
+    dy = max(lo["y"] - p[1], 0.0, p[1] - hi["y"])
+    dz = max(lo["z"] - p[2], 0.0, p[2] - hi["z"])
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+def _auto_loot_spawns(
+    category: str,
+    rooms: list[dict],
+    pos: list[float],
+    rot: list[float],
+    scale_xy: float,
+    scale_z: float,
+) -> list[dict]:
+    """Generates 1..=4 room-accurate loot spawns when an interior has none."""
+    non_limbo = [r for r in rooms if r["name_hash"] != LIMBO_JOAAT]
+    centers: list[list[float]] = []
+    wrot = quat_conjugate(rot)
+    for r in non_limbo[:4]:
+        lmin = r["local_aabb"]["min"]
+        lmax = r["local_aabb"]["max"]
+        lx = 0.5 * (lmin["x"] + lmax["x"]) * scale_xy
+        ly = 0.5 * (lmin["y"] + lmax["y"]) * scale_xy
+        lz = (lmin["z"] + 0.85) * scale_z
+        rx, ry, rz = quat_rotate_vec3(wrot, [lx, ly, lz])
+        centers.append([pos[0] + rx, pos[1] + ry, pos[2] + rz])
+    if not centers:
+        centers = [[pos[0], pos[1], pos[2] + 0.5]]
+
+    if category == "high_security_bank":
+        kinds = [("safe", 45000), ("jewelry", 12000), ("loose_cash", 6500), ("loose_cash", 4000)]
+    elif category in ("gang_compound", "illegal_shop_front"):
+        kinds = [("drug_brick", 8500), ("safe", 18000), ("loose_cash", 3500), ("jewelry", 5000)]
+    elif category == "penthouse_high_rise":
+        kinds = [("jewelry", 14000), ("safe", 25000), ("loose_cash", 4500), ("jewelry", 9000)]
+    elif category == "public_commercial":
+        kinds = [("loose_cash", 1800), ("safe", 7500), ("jewelry", 3200), ("loose_cash", 1200)]
+    elif category == "private_residence":
+        kinds = [("jewelry", 3500), ("loose_cash", 1400), ("safe", 6000), ("jewelry", 2200)]
+    else:
+        kinds = [("loose_cash", 1500), ("jewelry", 2500), ("safe", 5500), ("loose_cash", 1100)]
+
+    out = []
+    for idx, center in enumerate(centers[:4]):
+        kind, val = kinds[idx % len(kinds)]
+        out.append({
+            "slot_index": idx,
+            "kind": kind,
+            "prop_hash": 0,
+            "pos": {"x": center[0], "y": center[1], "z": center[2]},
+            "base_value": val,
+        })
+    return out
+
+
 def build_catalog_from_records(
     archetypes: dict[int, dict],
     placements: list[dict],
     location_lookup: dict[int, str],
+    entry_points_by_hash: dict[int, list[list[float]]] | None = None,
 ) -> dict:
     """Builds a `six_sdk::catalog::InteriorCatalog` dictionary from parsed records."""
     interiors = []
@@ -163,6 +222,17 @@ def build_catalog_from_records(
         world_aabb = transform_local_aabb(bb_min, bb_max, pos, rot, scale_xy, scale_z)
         elev_prio = "native_moving_cab" if arch.get("has_native_elevator") else "physical_stairs_or_balcony"
 
+        matched_entry = [float(pos[0]), float(pos[1]), float(pos[2])]
+        if entry_points_by_hash and arch_hash in entry_points_by_hash:
+            cands = entry_points_by_hash[arch_hash]
+            best = min(cands, key=lambda ep: _aabb_distance(ep, world_aabb), default=None)
+            if best is not None and _aabb_distance(best, world_aabb) <= 45.0:
+                matched_entry = [float(best[0]), float(best[1]), float(best[2])]
+
+        fence_haystack = f"{key_name} {display_name}".lower()
+        is_fence = any(tok in fence_haystack for tok in ("pawn", "empenos", "empeños", "fence", "salvage"))
+        loot_spawns = _auto_loot_spawns(category, room_profiles, pos, rot, scale_xy, scale_z)
+
         interiors.append({
             "placement_id": next_pid,
             "archetype_hash": arch_hash,
@@ -176,6 +246,8 @@ def build_catalog_from_records(
                 "scale_z": scale_z,
             },
             "world_aabb": world_aabb,
+            "entry_pos": {"x": matched_entry[0], "y": matched_entry[1], "z": matched_entry[2]},
+            "is_fence_or_pawn": is_fence,
             "open_hour": open_h,
             "close_hour": close_h,
             "preserve_native_keypad": preserve_keypad,
@@ -187,7 +259,7 @@ def build_catalog_from_records(
             "conflicting_entity_sets": [int(x) for x in arch.get("conflicting_entity_sets", [])],
             "rooms": room_profiles,
             "prop_anchors": [],
-            "loot_spawns": [],
+            "loot_spawns": loot_spawns,
             "npc_schedules": [],
         })
         next_pid += 1
@@ -227,8 +299,10 @@ def _humanize_interior_key(key: str) -> str:
     return " ".join(p.capitalize() for p in parts) if parts else key
 
 
-def extract_location_names_from_common_rpf(common_rpf_path: Path) -> tuple[dict[int, str], dict[int, str]]:
-    """Extracts `(location_lookup, key_names)` from `common.rpf`'s `LocationNameLoopkup` XML stream."""
+def extract_location_names_from_common_rpf(
+    common_rpf_path: Path,
+) -> tuple[dict[int, str], dict[int, str], dict[int, list[list[float]]]]:
+    """Extracts `(location_lookup, key_names, entry_points_by_hash)` from `common.rpf`."""
     buf = common_rpf_path.read_bytes()
     if len(buf) < 8 or buf[:4] != b"9FPR":
         raise ValueError(f"{common_rpf_path} is not a valid RPF9 (9FPR) archive")
@@ -277,9 +351,10 @@ def extract_location_names_from_common_rpf(common_rpf_path: Path) -> tuple[dict[
 
     location_lookup: dict[int, str] = {}
     key_names: dict[int, str] = {}
+    entry_points_by_hash: dict[int, list[list[float]]] = {}
     interior_names = root.find("InteriorNames")
     if interior_names is None:
-        return location_lookup, key_names
+        return location_lookup, key_names, entry_points_by_hash
 
     for entry in interior_names.findall("Item"):
         key = entry.attrib.get("key", "").strip()
@@ -289,18 +364,62 @@ def extract_location_names_from_common_rpf(common_rpf_path: Path) -> tuple[dict[
         key_names[h] = key
 
         display_name = ""
+        pts: list[list[float]] = []
         for sub in entry.findall("Item"):
             name_el = sub.find("Name")
-            if name_el is not None:
+            if name_el is not None and not display_name:
                 cand = (name_el.attrib.get("value") or name_el.text or "").strip()
                 if cand:
                     display_name = cand
-                    break
+            pos_el = sub.find("Pos")
+            if pos_el is not None:
+                try:
+                    pts.append([
+                        float(pos_el.attrib["x"]),
+                        float(pos_el.attrib["y"]),
+                        float(pos_el.attrib["z"]),
+                    ])
+                except (KeyError, ValueError):
+                    pass
         if not display_name:
             display_name = _humanize_interior_key(key)
         location_lookup[h] = display_name
+        if pts:
+            entry_points_by_hash[h] = pts
 
-    return location_lookup, key_names
+    return location_lookup, key_names, entry_points_by_hash
+
+
+def _extract_entity_set_hashes(b: bytes, structs: dict, blocks: list, base: int, members: dict) -> list[int]:
+    """Reads `CMloArchetypeDef.entitySets` (`0x45bcb930`) -> `CMloEntitySet.name` (`0xe6e17f14`)."""
+    import world_index as WI  # type: ignore
+
+    es_array_hash = 0x45BCB930
+    es_struct_hash = 0xD6A799F9
+    es_name_hash = 0xE6E17F14
+    mm = members.get(es_array_hash)
+    if mm is None or es_struct_hash not in structs or base + mm[0] + 10 > len(b):
+        return []
+    ref, count = struct.unpack_from("<QH", b, base + mm[0])
+    index, start = WI.split_pointer(ref)
+    if not count or not (1 <= index <= len(blocks)):
+        return []
+    bh, bsize, boff = blocks[index - 1]
+    if bh != es_struct_hash or boff is None or start >= bsize:
+        return []
+    ssize, smembers = structs[es_struct_hash]
+    nm = smembers.get(es_name_hash)
+    if ssize == 0 or nm is None:
+        return []
+    out: list[int] = []
+    first = boff + start
+    for off in range(first, first + ssize * count, ssize):
+        if off + ssize > len(b):
+            break
+        val = WI._value(b, off, nm)
+        if isinstance(val, int) and val != 0:
+            out.append(val)
+    return out
 
 
 def extract_mlos_from_levels_rpf(
@@ -311,13 +430,35 @@ def extract_mlos_from_levels_rpf(
     limit: int | None,
     jobs: int,
 ) -> tuple[dict[int, dict], list[dict]]:
-    """Scans `levels.rpf` via `world_interior_names.scan()` and returns `(archetypes, placements)`."""
+    """Scans `levels.rpf` via `world_interior_names.scan()` (plus entitySets) and returns `(archetypes, placements)`."""
     tools_str = str(mandy_tools_dir)
     if tools_str not in sys.path:
         sys.path.insert(0, tools_str)
+    import world_archetypes as WA  # type: ignore
     import world_interior_names as WIN  # type: ignore
+    import world_index as WI  # type: ignore
 
+    # Scan MLO archetypes & placements using WIN.scan, and also capture entitySets from resources containing MLOs.
     found = WIN.scan(str(levels_rpf_path), start=start, limit=limit, jobs=jobs)
+    entity_sets_by_arch: dict[int, list[int]] = {}
+    if start is not None or limit is not None:
+        for _row, data in WA.iter_resources(str(levels_rpf_path), start, limit):
+            if WI.parse_resource(data) is None:
+                continue
+            structs, blocks = WA.schema(data)
+            if WIN.MLO not in structs:
+                continue
+            ssize, members = structs[WIN.MLO]
+            for bh, bsize, boff in blocks:
+                if bh != WIN.MLO or boff is None or not ssize or bsize % ssize:
+                    continue
+                for off in range(boff, boff + bsize, ssize):
+                    arch_name = WI._value(data, off, members.get(WIN.NAME))
+                    if isinstance(arch_name, int) and arch_name not in entity_sets_by_arch:
+                        sets = _extract_entity_set_hashes(data, structs, blocks, off, members)
+                        if sets:
+                            entity_sets_by_arch[arch_name] = sets
+
     archetypes: dict[int, dict] = {}
     placements: list[dict] = []
     for parsed_interiors, parsed_placements in found.values():
@@ -334,6 +475,7 @@ def extract_mlos_from_levels_rpf(
                     "bb_min": d.get("bb_min"),
                     "bb_max": d.get("bb_max"),
                     "rooms": d.get("rooms") or [],
+                    "default_entity_sets": entity_sets_by_arch.get(arch_hash, []),
                 }
         for p in parsed_placements:
             if p.get("archetype") is not None and p.get("position") is not None:
@@ -362,6 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, help="Output catalog JSON path.")
     args = parser.parse_args(argv)
 
+    entry_points_by_hash: dict[int, list[list[float]]] | None = None
     if args.summary_json:
         with open(args.summary_json, "r", encoding="utf-8") as f:
             src = json.load(f)
@@ -374,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
         levels_rpf = game_dir / "levels.rpf"
         if not common_rpf.is_file() or not levels_rpf.is_file():
             raise FileNotFoundError(f"Expected common.rpf and levels.rpf inside {game_dir}")
-        loc_lookup, key_names = extract_location_names_from_common_rpf(common_rpf)
+        loc_lookup, key_names, entry_points_by_hash = extract_location_names_from_common_rpf(common_rpf)
         archetypes, placements = extract_mlos_from_levels_rpf(
             levels_rpf,
             Path(args.mandy_tools_dir),
@@ -384,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
             args.jobs,
         )
 
-    catalog = build_catalog_from_records(archetypes, placements, loc_lookup)
+    catalog = build_catalog_from_records(archetypes, placements, loc_lookup, entry_points_by_hash)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
