@@ -161,6 +161,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "six-properties"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "six-sdk",
+ "windows-sys",
+]
+
+[[package]]
 name = "six-sdk"
 version = "0.1.0"
 dependencies = [

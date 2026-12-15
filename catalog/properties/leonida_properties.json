@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "properties": [
+    {
+      "property_id": 1001,
+      "placement_id": 1001,
+      "name": "Port Gellhorn Marsh Shack",
+      "kind": "off_the_books_hideout",
+      "price": 12000,
+      "pos": { "x": -6120.0, "y": 3180.0, "z": 4.2 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "driveway", "pos": { "x": -6115.0, "y": 3174.0, "z": 4.0 } }
+      ]
+    },
+    {
+      "property_id": 1002,
+      "placement_id": 1002,
+      "name": "7th Avenue Garage",
+      "kind": "legitimate_garage",
+      "price": 85000,
+      "pos": { "x": -780.0, "y": 420.0, "z": 3.5 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -778.0, "y": 418.0, "z": 3.5 } },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -774.0, "y": 418.0, "z": 3.5 } }
+      ]
+    },
+    {
+      "property_id": 1003,
+      "placement_id": 1003,
+      "name": "Raceway Garage",
+      "kind": "legitimate_garage",
+      "price": 145000,
+      "pos": { "x": -6786.2, "y": 2331.2, "z": 18.8 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -6784.0, "y": 2330.0, "z": 18.8 } },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -6780.0, "y": 2330.0, "z": 18.8 } }
+      ]
+    },
+    {
+      "property_id": 1004,
+      "placement_id": 1004,
+      "name": "Giorgio's Penthouse & Sky Garage",
+      "kind": "flagship_estate",
+      "price": 1850000,
+      "pos": { "x": -18.3, "y": -900.1, "z": 164.9 },
+      "rotating_pool": false,
+      "story_protect_flag": "pegassi_penthouse_story_done",
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -20.0, "y": -902.0, "z": 140.0 } },
+        { "bay_id": 2, "kind": "helipad_hangar", "pos": { "x": -18.3, "y": -900.1, "z": 175.0 } }
+      ]
+    },
+    {
+      "property_id": 1005,
+      "placement_id": 1005,
+      "name": "Watson Bay Safehouse",
+      "kind": "flagship_estate",
+      "price": 620000,
+      "pos": { "x": -4582.7, "y": -2945.8, "z": 2.4 },
+      "rotating_pool": false,
+      "story_protect_flag": "watson_bay_story_done",
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -4580.0, "y": -2940.0, "z": 2.4 } },
+        { "bay_id": 2, "kind": "marina_dock", "pos": { "x": -4595.0, "y": -2955.0, "z": 0.5 } }
+      ]
+    },
+    {
+      "property_id": 1006,
+      "placement_id": 1006,
+      "name": "Ocean Beach Apartment 4B",
+      "kind": "rotating_residence",
+      "price": 195000,
+      "pos": { "x": 410.0, "y": -1420.0, "z": 12.0 },
+      "rotating_pool": true,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "driveway", "pos": { "x": 405.0, "y": -1425.0, "z": 3.0 } }
+      ]
+    },
+    {
+      "property_id": 2001,
+      "placement_id": 2001,
+      "name": "Brooks Boatworks",
+      "kind": "import_dock",
+      "price": 320000,
+      "pos": { "x": -6450.0, "y": 2950.0, "z": 1.8 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10001,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "marina_dock", "pos": { "x": -6455.0, "y": 2955.0, "z": 0.5 } }
+      ]
+    },
+    {
+      "property_id": 2002,
+      "placement_id": 2002,
+      "name": "Saber Shipping Yard",
+      "kind": "import_dock",
+      "price": 480000,
+      "pos": { "x": 920.0, "y": -2150.0, "z": 2.1 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10002,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "marina_dock", "pos": { "x": 930.0, "y": -2160.0, "z": 0.5 } }
+      ]
+    },
+    {
+      "property_id": 2003,
+      "placement_id": 2003,
+      "name": "Farm Fix Meth Lab",
+      "kind": "production_lab",
+      "price": 275000,
+      "pos": { "x": -3400.0, "y": 3850.0, "z": 16.5 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10003,
+      "daily_wash_cap": 0,
+      "bays": []
+    },
+    {
+      "property_id": 2004,
+      "placement_id": 2004,
+      "name": "Ocean Beach Lab",
+      "kind": "production_lab",
+      "price": 310000,
+      "pos": { "x": 520.0, "y": -1180.0, "z": 4.2 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10004,
+      "daily_wash_cap": 0,
+      "bays": []
+    },
+    {
+      "property_id": 2005,
+      "placement_id": 2005,
+      "name": "Illegal Sneaker Trade",
+      "kind": "retail_front",
+      "price": 165000,
+      "pos": { "x": -1120.0, "y": 840.0, "z": 4.0 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10005,
+      "daily_wash_cap": 25000,
+      "bays": []
+    },
+    {
+      "property_id": 2006,
+      "placement_id": 2006,
+      "name": "Slator Towing Inc",
+      "kind": "chop_shop",
+      "price": 290000,
+      "pos": { "x": -1420.0, "y": 1520.0, "z": 4.8 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10006,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -1418.0, "y": 1522.0, "z": 4.8 } }
+      ]
+    },
+    {
+      "property_id": 2007,
+      "placement_id": 2007,
+      "name": "Janjak's Garage",
+      "kind": "chop_shop",
+      "price": 340000,
+      "pos": { "x": -1250.5, "y": 1201.7, "z": 5.1 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10007,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -1248.0, "y": 1200.0, "z": 5.1 } }
+      ]
+    },
+    {
+      "property_id": 2008,
+      "placement_id": 2008,
+      "name": "Sound4Sound Studio",
+      "kind": "laundering_front",
+      "price": 450000,
+      "pos": { "x": -980.0, "y": 990.0, "z": 4.4 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10008,
+      "daily_wash_cap": 85000,
+      "bays": []
+    },
+    {
+      "property_id": 2009,
+      "placement_id": 2009,
+      "name": "Kingpin Bowling",
+      "kind": "laundering_front",
+      "price": 380000,
+      "pos": { "x": -5980.0, "y": 2720.0, "z": 11.2 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10009,
+      "daily_wash_cap": 65000,
+      "bays": []
+    },
+    {
+      "property_id": 2010,
+      "placement_id": 2010,
+      "name": "Leonida Carrier Warehouse",
+      "kind": "arms_warehouse",
+      "price": 520000,
+      "pos": { "x": 640.0, "y": -1920.0, "z": 3.1 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 10010,
+      "daily_wash_cap": 0,
+      "bays": []
+    }
+  ]
+}
