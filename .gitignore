@@ -1,0 +1,23 @@
+# Build & cache artifacts
+/target/
+__pycache__/
+*.py[cod]
+*.pdb
+*.exp
+*.lib
+.venv/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Game data & proprietary binaries (never commit)
+*.rpf
+*.ttpf
+*.xvd
+*.exe
+*.bk2
+*.awc
+/carve/

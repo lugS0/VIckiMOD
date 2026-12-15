@@ -1,0 +1,33 @@
+# six-mods
+
+Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (`v1.0.2.1` / RAGE 9 Scarlett)** running on the **VODKA** compatibility layer ([d:\Projects\Six\vodka](file:///d:/Projects/Six/vodka)).
+
+> [!IMPORTANT]
+> **Current Phase — Phase 0: Exploration & Design Specification**
+> No code or Cargo workspace scaffolding has been written yet. This repository currently records verified feasibility research, architectural decisions, and feature specifications before implementation begins.
+
+---
+
+## Design Documentation
+
+- **[00-feasibility-and-ecosystem.md](docs/00-feasibility-and-ecosystem.md)** — Ecosystem survey (`letilav0/VISE`, `c4k3ss/GTA-VI-Spotify-Radio`, `portwatch-vi.xyz/mods/`), extraction vs. injection matrix on `v1.0.2.1`, and feasibility/complexity breakdown for all four planned mod tracks.
+- **[01-shared-core-architecture.md](docs/01-shared-core-architecture.md)** — Standalone Rust architecture (`six_core.dll` + modular `.asi` plugins + hot-reloadable JSON catalogs), performance & DirectStorage trade-off analysis, and core subsystem contracts.
+- **[02-mod-01-living-interiors.md](docs/02-mod-01-living-interiors.md)** — Complete `/grill-me` specification for **Mod 01: Living Interiors**, covering physical traversal, elevators, mission safety, entity-set furnishing, day/night schedules, stealth, native burglary & fencing, save persistence, and the 540k-entity authoring pipeline.
+
+## Prior Workspace References
+
+- [01-garages-properties-shops.md](file:///d:/Projects/Six/docs/01-garages-properties-shops.md) — Verified reverse-engineering findings for garages, real estate (`UiPropertyManagement`), 39 criminal enterprise compounds/shop fronts, gun/mod shops, and the `1,706` `CMloArchetypeDef` / `2,590` `CMloInstanceDef` interior census.
+- [KEYMAP-ACTIONS.md](file:///d:/Projects/Six/tools/KEYMAP-ACTIONS.md) — Native PC keyboard/mouse & controller action bindings, including prompt-routed lockpick/breach and loot actions.
+
+---
+
+## 4-Mod Roadmap (Planned Build Order)
+
+1. **Mod 01 — Living Interiors** *(Design Spec Complete)*
+   Unlock walkable world-space interiors (`2,590` placed MLOs), physical stairwells/balconies/elevators, furnished `CMloEntitySet` loading, day/night NPC schedules, graduated stealth, native burglary props & Pawn/Fence selling, and `JSAV` save-synced cooldowns.
+2. **Mod 02 — Post-Story Property System** *(Pending `/grill-me`)*
+   Address the post-story money surplus by turning Leonida's properties, garages, safehouses, and criminal compounds into meaningful cash sinks and progression loops.
+3. **Mod 03 — Custom Robberies, Activities, Vehicles & Weapons** *(Pending `/grill-me`)*
+   Orchestrate custom heists/activities over existing MLOs and `anim.rpf` clips, plus custom vehicle/weapon variants, tuning, and livery/texture overrides.
+4. **Mod 04 — Story Mode Co-Op (Online)** *(Pending `/grill-me`)*
+   2-player P2P "Jason + Lucia" freeroam and mission co-op built over host Winsock (`QUIC`/ENet) in a native `.asi` plugin.
