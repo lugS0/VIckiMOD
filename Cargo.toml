@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/six-sdk", "crates/six-core", "plugins/six-interiors", "plugins/six-properties"]
+members = [
+    "crates/six-sdk",
+    "crates/six-core",
+    "plugins/six-interiors",
+    "plugins/six-properties",
+    "plugins/six-robberies",
+    "plugins/six-activities",
+]
 
 [workspace.package]
 version = "0.1.0"

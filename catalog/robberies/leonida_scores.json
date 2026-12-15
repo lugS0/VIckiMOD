@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "scores": [
+    {
+      "score_id": 3001,
+      "name": "Gruppe Sechs Armored Cash Truck",
+      "tier": "dynamic_mid_tier",
+      "pos": { "x": -450.0, "y": 620.0, "z": 3.5 },
+      "max_operators": 2,
+      "base_payout_dirty": 45000,
+      "payout_kind": "marked_dirty_cash",
+      "supports_100_stealth": false
+    },
+    {
+      "score_id": 3002,
+      "name": "Vice Bay Luxury Yacht",
+      "tier": "dynamic_mid_tier",
+      "pos": { "x": 1150.0, "y": -1450.0, "z": 1.2 },
+      "max_operators": 2,
+      "base_payout_dirty": 85000,
+      "payout_kind": "high_grade_contraband",
+      "supports_100_stealth": true
+    },
+    {
+      "score_id": 4001,
+      "name": "ShoreFront Vault Bank",
+      "tier": "planned_multi_stage_heist",
+      "pos": { "x": -180.0, "y": -520.0, "z": 4.0 },
+      "max_operators": 4,
+      "base_payout_dirty": 650000,
+      "payout_kind": "gold_bullion",
+      "supports_100_stealth": true
+    },
+    {
+      "score_id": 4002,
+      "name": "Vespucci Cartel Reserve Depot",
+      "tier": "planned_multi_stage_heist",
+      "pos": { "x": -2950.0, "y": -6400.0, "z": 6.5 },
+      "max_operators": 4,
+      "base_payout_dirty": 920000,
+      "payout_kind": "bearer_bonds",
+      "supports_100_stealth": true
+    }
+  ]
+}
