@@ -56,7 +56,7 @@ Modding `v1.0.2.1` is currently **asymmetric**: data extraction and runtime code
 | Mod Idea | Feasibility | Complexity | Recommended Approach | Primary Bottleneck |
 | :--- | :---: | :---: | :--- | :--- |
 | **1. Living Interiors (+ Content)** | **High** | **3/10** (unlock)<br>**5/10** (populate) | Standalone Rust Core + `.asi` + `levels.rpf` entity generator + Dev Inspector | Resolving `CMloEntitySet` hashes & staying within 8 GB VRAM streaming budgets |
-| **2. Post-Story Property System** | **High** | **5/10** | Standalone `.asi` + `JSAV` sidecar (or `UiPropertyManagement` hooks) | Choosing between custom/native prompts vs. hooking `UiPropertyManagement` phone app |
+| **2. Property & Criminal Empire System** | **High** | **5/10** | Standalone `.asi` + `JSAV` sidecar + `UiPropertyManagement` hooks | Coordinating physical fleet bays, supply/laundering routes, and Mod 01 ownership hooks |
 | **3A. Custom Robberies & Activities** | **High** | **5/10** | Standalone state machines over existing MLOs + `anim.rpf` clips | Mapping remaining RAGE 9 natives for AI tasks, alarms, and minigames |
 | **3B. Custom Vehicles & Weapons** | **High** (variants)<br>**Low** (new 3D) | **3.5/10** (variants)<br>**9/10** (new 3D) | Meta/tuning overrides + texture/livery hooks (deferring Blender `RSC50` compiler) | Building an `RSC50` meshlet + Scarlett BVH + `TTPF` asset compiler |
 | **4. Story Mode Co-Op (Online)** | **Medium** (2P P2P)<br>**Low** (FiveM-scale) | **7/10** (freeroam)<br>**9/10** (missions) | Native `.asi` using host `ws2_32.dll` (`QUIC`/ENet) + Jason/Lucia puppeteering | Scripted-control handover when mission state machines claim the partner ped |
@@ -69,8 +69,8 @@ Modding `v1.0.2.1` is currently **asymmetric**: data extraction and runtime code
 - `levels.rpf` already ships **`1,706` `CMloArchetypeDef` interiors** (`540,665` interior entities) across **`2,590` `CMloInstanceDef` world placements**, including `349` placed-but-unlisted MLOs and `2` unplaced MLOs.
 - Unlocking doors, streaming `CMloEntitySet` prop sets, and adding day/night schedules, stealth, and native burglary props/fencing is immediately feasible without asset repacking.
 
-### 2. Post-Story Property System (Addressing the Post-Game Money Surplus)
-- **Clarified User Vision:** Vanilla post-story leaves the player with large amounts of cash and **nothing meaningful to spend it on** (no purchasable property empire or late-game sinks). Therefore, **Properties (alongside custom vehicles) ARE intended as major post-story money sinks and progression loops**, rather than avoiding money.
+### 2. Story-Long + Endgame Property & Criminal Empire System
+- **Clarified User Vision:** Vanilla post-story leaves the player with large amounts of cash and **nothing meaningful to spend it on** (no purchasable property empire or late-game sinks). Therefore, **Properties (alongside custom vehicles) ARE intended as major cash sinks and progression loops**, accessible systemically across both the story campaign and endgame rather than locked strictly to post-story.
 - `v1.0.2.1` already ships a data-driven foundation (`14` purchasable garages in `Vice City Real Estate`, safehouses, keypad discovery garages, and **39 criminal enterprise compounds/shop fronts** in `uiProgressDataset`).
 
 ### 3A. Custom Robberies, Activities, Vehicles & Weapons

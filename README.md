@@ -13,6 +13,7 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
 - **[00-feasibility-and-ecosystem.md](docs/00-feasibility-and-ecosystem.md)** — Ecosystem survey (`letilav0/VISE`, `c4k3ss/GTA-VI-Spotify-Radio`, `portwatch-vi.xyz/mods/`), extraction vs. injection matrix on `v1.0.2.1`, and feasibility/complexity breakdown for all four planned mod tracks.
 - **[01-shared-core-architecture.md](docs/01-shared-core-architecture.md)** — Standalone Rust architecture (`six_core.dll` + modular `.asi` plugins + hot-reloadable JSON catalogs), performance & DirectStorage trade-off analysis, and core subsystem contracts.
 - **[02-mod-01-living-interiors.md](docs/02-mod-01-living-interiors.md)** — Complete `/grill-me` specification for **Mod 01: Living Interiors**, covering physical traversal, elevators, mission safety, entity-set furnishing, day/night schedules, stealth, native burglary & fencing, save persistence, and the 540k-entity authoring pipeline.
+- **[03-mod-02-property-system.md](docs/03-mod-02-property-system.md)** — Complete `/grill-me` specification for **Mod 02: Property & Criminal Empire System**, covering full-campaign systemic progression, Jason & Lucia relationship-driven portfolios, rotating real-estate market, physical fleet bays & Chop Shop registration, linked supply chains, Dirty Cash → `BuckMe` laundering, and opsec-driven property risks.
 
 ## Prior Workspace References
 
@@ -25,8 +26,8 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
 
 1. **Mod 01 — Living Interiors** *(Design Spec Complete)*
    Unlock walkable world-space interiors (`2,590` placed MLOs), physical stairwells/balconies/elevators, furnished `CMloEntitySet` loading, day/night NPC schedules, graduated stealth, native burglary props & Pawn/Fence selling, and `JSAV` save-synced cooldowns.
-2. **Mod 02 — Post-Story Property System** *(Pending `/grill-me`)*
-   Address the post-story money surplus by turning Leonida's properties, garages, safehouses, and criminal compounds into meaningful cash sinks and progression loops.
+2. **Mod 02 — Property & Criminal Empire System** *(Design Spec Complete)*
+   Turn Leonida's real estate, garages, safehouses, and 39 criminal compounds into full-campaign and endgame cash sinks with dual-protagonist relationship portfolios, physical fleet bays, autonomous supply chains, and Dirty Cash → `BuckMe` laundering.
 3. **Mod 03 — Custom Robberies, Activities, Vehicles & Weapons** *(Pending `/grill-me`)*
    Orchestrate custom heists/activities over existing MLOs and `anim.rpf` clips, plus custom vehicle/weapon variants, tuning, and livery/texture overrides.
 4. **Mod 04 — Story Mode Co-Op (Online)** *(Pending `/grill-me`)*

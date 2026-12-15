@@ -46,3 +46,9 @@ This document defines the standalone runtime architecture chosen to power **Mod 
    - **Dev-Only UI:** Provides a lightweight D3D12 overlay reserved strictly for the **In-Game Dev Inspector** (and temporary fallbacks while a specific native UI hook is still being reversed).
 6. **Inter-Mod Ownership & State-Override Registry**
    - Lets higher-level plugins (`properties.asi`, `robberies.asi`, `coop.asi`) claim an interior placement ID, override its `entitySet`, suppress ambient burglary/trespass rules (e.g., when the player buys a property), or inject active robbery states without conflicting with `interiors.asi`.
+7. **Dual-Currency (`Dirty Cash` vs. `Clean BuckMe`) & Protagonist Relationship Service**
+   - Shared economy ledger tracking physical Dirty Cash vs. Clean `BuckMe` balances, plus Jason & Lucia's live relationship/ending state (`shared_portfolio` vs. `estranged_individual`) and per-asset `original_buyer` deeds across `interiors.asi`, `properties.asi`, and `robberies.asi`.
+8. **Physical Fleet & Tracker Registry**
+   - Shared vehicle bay serialization (`model, modkit, livery, paint, plate, tracker_tier, insured, fuel_charge, home_bay_id, world_state`) linking property bays, `Scooter Bros`, Police Impound, and Mod 03 custom vehicles.
+9. **Off-Screen / On-Screen World Logistics Simulator**
+   - Lightweight route scheduler ticking NPC supply vans, boats, and cash-runners off-screen (`<0.005 ms/frame`) and materializing them as real physical vehicles/drivers when within ~250m of the player.
