@@ -15,6 +15,7 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
 - **[02-mod-01-living-interiors.md](docs/02-mod-01-living-interiors.md)** — Complete `/grill-me` specification for **Mod 01: Living Interiors**, covering physical traversal, elevators, mission safety, entity-set furnishing, day/night schedules, stealth, native burglary & fencing, save persistence, and the 540k-entity authoring pipeline.
 - **[03-mod-02-property-system.md](docs/03-mod-02-property-system.md)** — Complete `/grill-me` specification for **Mod 02: Property & Criminal Empire System**, covering full-campaign systemic progression, Jason & Lucia relationship-driven portfolios, rotating real-estate market, physical fleet bays & Chop Shop registration, linked supply chains, Dirty Cash → `BuckMe` laundering, and opsec-driven property risks.
 - **[04-mod-03-robberies-and-activities.md](docs/04-mod-03-robberies-and-activities.md)** — Complete `/grill-me` specification for **Mod 03: Custom Robberies & Post-Campaign Activities** (`robberies.asi` + `activities.asi`), covering hard 100% stealth-viable heists, tactical *"Heat"* loud fallback, diegetic post-campaign pink-slip racing, criminal contracts, rob-able VIP gambling tables, and couple hangouts (with Custom 3D Vehicles & Weapons deferred to a later 3D-asset phase).
+- **[05-mod-04-story-coop.md](docs/05-mod-04-story-coop.md)** — Complete `/grill-me` specification for **Mod 04: Story Mode & Post-Campaign Co-Op** (`coop.asi` + `six_coop_server.exe`), covering 2P Jason+Lucia campaign → 4P post-campaign Associates, FiveM-style `six_coop_server.exe` coordinator, OneSync split-bubbles, `145`-mission `missions_coop.json` control profiles, serverless QUIC invite tickets, and automatic peer save mirroring.
 
 ## Prior Workspace References
 
@@ -31,7 +32,7 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
    Turn Leonida's real estate, garages, safehouses, and 39 criminal compounds into full-campaign and endgame cash sinks with dual-protagonist relationship portfolios, physical fleet bays, autonomous supply chains, and Dirty Cash → `BuckMe` laundering.
 3. **Mod 03 — Custom Robberies & Post-Campaign Activities (`robberies.asi` + `activities.asi`)** *(Design Spec Complete)*
    Hard 100% stealth-viable planned heists with grounded *"Heat"* loud fallback, emergent mid-tier scores, plus post-campaign diegetic pink-slip racing, criminal contracts, rob-able VIP backroom gambling, and couple hangouts.
-4. **Mod 04 — Story Mode Co-Op (Online)** *(Pending `/grill-me`)*
-   2-player P2P "Jason + Lucia" freeroam and mission co-op built over host Winsock (`QUIC`/ENet) in a native `.asi` plugin.
+4. **Mod 04 — Story Mode & Post-Campaign Co-Op (`coop.asi` + `six_coop_server.exe`)** *(Design Spec Complete)*
+   2P Jason+Lucia campaign (via `missions_coop.json` 145-mission control profiles) expanding to 4P post-campaign Associates over a FiveM-style `six_coop_server.exe` coordinator, OneSync split-bubbles, serverless QUIC invite tickets, and automatic peer save mirroring.
 5. **Future Phase (Deferred) — Custom 3D Vehicles & Weapons**
    Parked until external RAGE 9 3D mesh authoring/import tooling (`RSC50` meshlets + Scarlett BVH + `TTPF` pools) matures.

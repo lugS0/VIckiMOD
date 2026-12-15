@@ -26,17 +26,16 @@ Property ownership is **not** locked behind the end of the story. Progression us
 
 ---
 
-## 3. Dual-Protagonist Ownership & Relationship-Driven Portfolio Split
+## 3. Ownership Rules: Personal Real Estate vs. Shared Criminal Empire
 
-Every property purchase records `original_buyer: Jason | Lucia` in `six_core.dll`'s `JSAV` sidecar:
+Every property purchase records `original_buyer: Jason | Lucia | Associate3 | Associate4` in `six_core.dll`'s `JSAV` sidecar:
 
-- **Positive Relationship / Together Post-Story:**
-  - All owned properties, vehicle bays, stashes, and business income merge into a **shared portfolio** (with per-character wardrobes and gun racks).
-  - The off-duty protagonist organically spawns and relaxes at your designated **Primary Home** when story state permits.
-- **Negative Relationship / Separate Ways Post-Story:**
-  - The portfolio splits back to each property's `original_buyer`.
-  - Entering your estranged partner's property locks you out—and forcing your way in routes directly through **Mod 01's trespassing & break-in system**.
-  - Reconciling automatically re-merges the shared portfolio.
+- **Criminal Empire (`39 Compounds, Labs, Import Docks, Chop Shops, Arms Warehouses & Laundering Fronts`):**
+  - **Always Shared Syndicate Assets** across Jason, Lucia, and (in Mod 04 post-campaign Co-Op) Associate Partners 3 & 4—remaining a shared business partnership regardless of personal relationship state.
+- **Personal Real Estate & Fleet (`Houses, Apartments, Mansions, Personal Garages/Docks/Hangars, Personal Vehicles`):**
+  - **Jason & Lucia (Positive Relationship / Together Post-Story):** Personal properties, vehicle bays, and stashes merge into a **shared portfolio** (with per-character wardrobes and gun racks), and the off-duty protagonist organically spawns and relaxes at your designated **Primary Home** when story state permits.
+  - **Jason & Lucia (Negative Relationship / Separate Ways Post-Story):** Personal real estate and fleet split back to each asset's `original_buyer`. Entering your estranged partner's home locks you out—and forcing your way in routes directly through **Mod 01's trespassing & break-in system**. Reconciling automatically re-merges personal holdings.
+  - **Post-Campaign Associates (Mod 04 Slots 3 & 4):** Associates buy and own their own personal houses, garages, and vehicles individually. Any owner can grant or revoke **Guest Keys** to friends.
 
 ---
 
@@ -105,7 +104,7 @@ There are **no** nagging recurring property-tax/utility arrears; all risk is act
 | :-: | :--- | :--- |
 | 1 | **Property Scope** | Both legitimate real estate/storage (apartments, houses, penthouses, mansions, garages, marinas, hangars) AND criminal businesses, fronts, and the 39 enterprise sites. |
 | 2 | **Campaign Progression** | Systemic, mission-safe gating across full story + endgame: off-the-books hideouts take cash early; legal real estate unlocks with `BuckMe`; compounds unlock via raiding + setup cash; story safehouses stay protected until their beat. |
-| 3 | **Jason & Lucia Ownership** | Shared portfolio + off-duty partner at Primary Home when relationship is positive/together; splits by `original_buyer` when estranged/split (with Mod 01 lockout & trespassing on partner properties). |
+| 3 | **Ownership Split** | Shared Criminal Empire syndicate across Jason, Lucia & Associates 3–4; personal homes/garages/fleet follow relationship state (1–2, with Mod 01 lockout/trespass if estranged) or individual deeds (3–4) + Guest Keys. |
 | 4 | **Discovery & Buying** | Physical `"For Sale"` signs (walk-in Mod 01 tours) + `Vice City Real Estate` phone app for legit listings; on-site claims only for underground/compounds; ~75% resale value. |
 | 5 | **Market Supply** | ~50–80 permanent flagship estates + 39 compounds; regular Mod 01 apartments/houses rotate ~15–20% onto `"For Sale"` weekly so ~80% stay NPC-occupied for Mod 01 burglaries. |
 | 6 | **Residential Upgrades** | Physical vehicle/boat/aircraft bays + Contraband Stash Vault & Fence Courier + renovation tiers (`CMloEntitySet`/armories/safes/beds/wardrobes) + security upgrades; no Sims-style prop dragging. |
