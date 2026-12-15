@@ -8,7 +8,7 @@ This document defines the standalone runtime architecture chosen to power **Mod 
 
 - **Stack:** Zero-dependency standalone **Rust** workspace (matching VODKA and `larp-ultrawide` pattern-scanning conventions) compiling:
   1. **`six_core.dll`** — A single shared host runtime dropped into VODKA's `mods/` folder.
-  2. **Modular `.asi` plugins** — `interiors.asi` first, followed by `properties.asi`, `robberies.asi`, and `coop.asi`.
+  2. **Modular `.asi` plugins** — `interiors.asi` first, followed by `properties.asi`, `robberies.asi`, `activities.asi`, and `coop.asi`.
   3. **Hot-reloadable JSON catalogs** — Data-driven interior profiles, entity-set mappings, schedules, loot tables, and live Dev Inspector overrides.
 
 ### Trade-Off Rationale
@@ -49,6 +49,8 @@ This document defines the standalone runtime architecture chosen to power **Mod 
 7. **Dual-Currency (`Dirty Cash` vs. `Clean BuckMe`) & Protagonist Relationship Service**
    - Shared economy ledger tracking physical Dirty Cash vs. Clean `BuckMe` balances, plus Jason & Lucia's live relationship/ending state (`shared_portfolio` vs. `estranged_individual`) and per-asset `original_buyer` deeds across `interiors.asi`, `properties.asi`, and `robberies.asi`.
 8. **Physical Fleet & Tracker Registry**
-   - Shared vehicle bay serialization (`model, modkit, livery, paint, plate, tracker_tier, insured, fuel_charge, home_bay_id, world_state`) linking property bays, `Scooter Bros`, Police Impound, and Mod 03 custom vehicles.
+   - Shared vehicle bay serialization (`model, modkit, livery, paint, plate, tracker_tier, insured, fuel_charge, home_bay_id, world_state`) linking property bays, `Scooter Bros`, Police Impound, pink-slip deed transfers (`activities.asi`), and staged heist getaway vehicles (`robberies.asi`).
 9. **Off-Screen / On-Screen World Logistics Simulator**
    - Lightweight route scheduler ticking NPC supply vans, boats, and cash-runners off-screen (`<0.005 ms/frame`) and materializing them as real physical vehicles/drivers when within ~250m of the player.
+10. **Two-Operator Tactical Role & Faction Standing / Bounty Bus**
+    - Unified 2-Operator slot abstraction (`Operator 1: Local Player`, `Operator 2: AI Partner Jason/Lucia` or `Mod 04 Remote Player 2`) so heists and activities support solo, AI duo, and 2P Co-Op seamlessly; plus persistent faction heat, hit-squad bounties, and racing-circuit credibility across plugins.

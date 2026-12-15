@@ -75,7 +75,7 @@ Modding `v1.0.2.1` is currently **asymmetric**: data extraction and runtime code
 
 ### 3A. Custom Robberies, Activities, Vehicles & Weapons
 - **Robberies & Activities:** Follow the ScriptHookV / FiveM pattern—build custom heist and activity state machines in native code over existing MLOs (`ShoreFront Banks`, pawn/jewelry stores, 39 gang compounds) using `anim.rpf`'s `64,785` named `.clip` animations rather than trying to compile `PSIN` tables.
-- **Vehicles & Weapons:** Split into **Phase 1 (Variants, Tuning, Unlocks, Texture/Livery Swaps)**—high feasibility today—and **Phase 2 (Brand-New 3D Models from Blender)**—deferred until `RSC50` + Scarlett BVH packing tooling matures.
+- **Vehicles & Weapons (Deferred):** Both **Custom Vehicles** and **Custom Weapons** are officially deferred to a later dedicated phase once RAGE 9 3D mesh import tools (`RSC50` meshlets + Scarlett BVHs + `TTPF` pools) mature, keeping Mod 03 focused 100% on `robberies.asi` + `activities.asi`.
 
 ### 4. Story Mode Co-Op (Online)
 - **VODKA's Network Sandbox Is NOT a Blocker:** `vodka/crates/larp-hle/src/modules/net.rs` restricts *the Xbox executable's* HLE Winsock/WinHTTP calls to loopback (`127.0.0.0/8` / `::1`). A native Windows `.asi`/`.dll` mod links host `ws2_32.dll` directly, enabling full UDP/QUIC P2P networking while keeping `game_scarlett_master.exe` safely offline.
