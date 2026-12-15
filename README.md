@@ -3,8 +3,22 @@
 Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (`v1.0.2.1` / RAGE 9 Scarlett)** running on the **VODKA** compatibility layer ([d:\Projects\Six\vodka](file:///d:/Projects/Six/vodka)).
 
 > [!IMPORTANT]
-> **Current Phase — Phase 1: Core Runtime (`six_core.dll`) & Mod 01 (`six_interiors.asi`) Implementation**
-> Milestone 1 builds the shared Rust SDK (`six-sdk`), host runtime (`six_core.dll`), Mod 01 plugin (`six_interiors.asi`), and offline `levels.rpf` interior catalog generator.
+> **v0.1.0 Foundation & Core Gameplay Suite Implemented Across All 4 Mod Pillars**
+> The shared runtime (`six_core.dll`), all modular `.asi` plugins (`six_interiors.asi`, `six_properties.asi`, `six_robberies.asi`, `six_activities.asi`, `six_coop.asi`), the Co-Op coordinator (`six_coop_server.exe`), and the direct RPF9 catalog generator (`tools/build_interior_catalog.py --game-dir`) are implemented, tested, and staged via `scripts/stage-mods.ps1`.
+
+## Workspace Layout & Produced Artifacts
+
+| Component | Artifact | Role |
+| :--- | :--- | :--- |
+| `crates/six-sdk` | *(rlib)* | Shared C ABI (`SixCoreApiV1` v2), RAGE Z-up math, `SpatialGrid2D`, `JSAV` sidecar state, BLAKE3 Co-Op protocol |
+| `crates/six-core` | `six_core.dll` | Title image watcher, atomic RIP-safe detours (`v1.0.2.1`), live camera kinematics, wallet/SMS bus |
+| `plugins/six-interiors` | `six_interiors.asi` | Mod 01: 2-ring lookahead streaming, doors, entity sets, elevators, stealth, Dev Inspector |
+| `plugins/six-properties` | `six_properties.asi` | Mod 02: Full-campaign real estate, `_TRK_ADV` Chop Shop stripping, supply chains, laundering, opsec risks |
+| `plugins/six-robberies` | `six_robberies.asi` | Mod 03: Emergent scores, planned multi-stage heists, 100% stealth ghost + zero-fail loud escalation |
+| `plugins/six-activities` | `six_activities.asi` | Mod 03: Post-campaign pink-slip racing, criminal contracts, rob-able VIP gambling, couple hangouts |
+| `plugins/six-coop` | `six_coop.asi` | Mod 04: 2P→4P Co-Op client, `missions_coop.json` Story Runner, Ready-Check, revives, 3D stealth pings |
+| `apps/six-coop-server` | `six_coop_server.exe` | Mod 04: FiveM-style UDP coordinator, OneSync `350m→220m` bubble adoption, `COOP_` save mirroring |
+| `tools/build_interior_catalog.py` | `interiors_catalog.json` | Direct RPF9 `--game-dir` extractor (`common.rpf` `LocationNameLoopkup` + `levels.rpf` MLOs) |
 
 ## Build, Test & Stage (VODKA)
 
@@ -38,16 +52,16 @@ powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1
 
 ---
 
-## 4-Mod Roadmap (Planned Build Order)
+## 4-Mod Roadmap
 
-1. **Mod 01 — Living Interiors** *(Design Spec Complete)*
+1. **Mod 01 — Living Interiors (`six_interiors.asi`)** *(Implemented v0.1.0)*
    Unlock walkable world-space interiors (`2,590` placed MLOs), physical stairwells/balconies/elevators, furnished `CMloEntitySet` loading, day/night NPC schedules, graduated stealth, native burglary props & Pawn/Fence selling, and `JSAV` save-synced cooldowns.
-2. **Mod 02 — Property & Criminal Empire System** *(Design Spec Complete)*
-   Turn Leonida's real estate, garages, safehouses, and 39 criminal compounds into full-campaign and endgame cash sinks with dual-protagonist relationship portfolios, physical fleet bays, autonomous supply chains, and Dirty Cash → `BuckMe` laundering.
-3. **Mod 03 — Custom Robberies & Post-Campaign Activities (`robberies.asi` + `activities.asi`)** *(Design Spec Complete)*
+2. **Mod 02 — Property & Criminal Empire System (`six_properties.asi`)** *(Implemented v0.1.0)*
+   Turn Leonida's real estate, garages, safehouses, and 39 criminal compounds into full-campaign and endgame cash sinks with dual-protagonist relationship portfolios, rotating residential market, physical fleet bays & Chop Shop `_TRK_ADV` stripping, autonomous supply chains, and Dirty Cash → `BuckMe` laundering.
+3. **Mod 03 — Custom Robberies & Post-Campaign Activities (`six_robberies.asi` + `six_activities.asi`)** *(Implemented v0.1.0)*
    Hard 100% stealth-viable planned heists with grounded *"Heat"* loud fallback, emergent mid-tier scores, plus post-campaign diegetic pink-slip racing, criminal contracts, rob-able VIP backroom gambling, and couple hangouts.
-4. **Mod 04 — Story Mode & Post-Campaign Co-Op (`coop.asi` + `six_coop_server.exe`)** *(Design Spec Complete)*
-   2P Jason+Lucia campaign (via `missions_coop.json` 145-mission control profiles) expanding to 4P post-campaign Associates over a FiveM-style `six_coop_server.exe` coordinator, OneSync split-bubbles, serverless QUIC invite tickets, and automatic peer save mirroring.
+4. **Mod 04 — Story Mode & Post-Campaign Co-Op (`six_coop.asi` + `six_coop_server.exe`)** *(Implemented v0.1.0)*
+   2P Jason+Lucia campaign (with Host `Lucia | Jason` choice, post-intro hosting gate, and `missions_coop.json` control profiles) expanding to 4P post-campaign Associates over `six_coop_server.exe`, OneSync split-bubbles, BLAKE3-authenticated invite tickets, and automatic `COOP_` peer save mirroring.
 5. **Future Phase (Deferred) — Custom 3D Vehicles & Weapons + Physique Conditioning**
    - **Custom 3D Vehicles & Weapons:** Parked until external RAGE 9 3D mesh authoring/import tooling (`RSC50` meshlets + Scarlett BVH + `TTPF` pools) matures.
    - **Per-Body-Part Muscle / Physique Conditioning:** Parked future idea leveraging RAGE 9's `131` `BM_*` morph bones and `CPedVariationBodyTypeManager` 27-channel expressions.

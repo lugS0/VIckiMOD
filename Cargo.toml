@@ -7,6 +7,8 @@ members = [
     "plugins/six-properties",
     "plugins/six-robberies",
     "plugins/six-activities",
+    "plugins/six-coop",
+    "apps/six-coop-server",
 ]
 
 [workspace.package]

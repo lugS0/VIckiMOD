@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "default_fallback": "turn_based_switch",
+  "post_intro_milestone": "first_open_world_duo_freeroam",
+  "missions": [
+    {
+      "mission_id": "pro_intro_01",
+      "title": "Opening Prologue",
+      "lead_protagonist": "lucia",
+      "profile": "solo_spectate"
+    },
+    {
+      "mission_id": "hospital_escape",
+      "title": "Hospital Escape",
+      "lead_protagonist": "jason",
+      "profile": "turn_based_switch"
+    },
+    {
+      "mission_id": "raul_bank_01",
+      "title": "Raul's First Small Bank",
+      "lead_protagonist": "lucia",
+      "profile": "simultaneous_co_op"
+    },
+    {
+      "mission_id": "raul_bank_02",
+      "title": "Raul's Second Small Bank",
+      "lead_protagonist": "jason",
+      "profile": "simultaneous_co_op"
+    },
+    {
+      "mission_id": "raul_bank_03",
+      "title": "Raul's Third Small Bank",
+      "lead_protagonist": "lucia",
+      "profile": "simultaneous_co_op"
+    }
+  ]
+}
