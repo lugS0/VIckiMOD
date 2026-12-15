@@ -1,11 +1,18 @@
 # Build & cache artifacts
 /target/
+/dist/
 __pycache__/
 *.py[cod]
 *.pdb
 *.exp
 *.lib
+*.dll
+*.asi
 .venv/
+
+# Generated game-derived catalogs & user save sidecars
+/catalog/generated/
+*.six-mods.json
 
 # OS & editor files
 .DS_Store

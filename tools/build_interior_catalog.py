@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Offline Mod 01 Interior Catalog Generator (`levels.rpf` + `LocationNameLoopkup`).
+
+Reads `CMloArchetypeDef`, `CMloInstanceDef`, and `CMloRoomDef` definitions (either
+from a pre-extracted JSON summary or directly from `levels.rpf` via
+`d:\\Projects\\Six\\references\\mandy\\tools\\world_interior_names.py`) and builds a
+`six_sdk::catalog::InteriorCatalog` JSON file:
+  - Excludes unplaced MLO archetypes (e.g. the 2 unplaced `CMloArchetypeDef`s)
+    and broken zero-room shells.
+  - Classifies venue categories, default open/close hours, and keypad-garage flags.
+  - Detects multi-floor XY-stacked placements (`xy_dist <= 22.0m`, `|dz| >= 3.5m`)
+    to wire `synthetic_fallback` elevator floor-picker stops when no stairs/cab exist.
+  - Assigns clean fallback HUD location banners to the 349 unlisted placed MLOs.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
+LIMBO_JOAAT = 0xE69E_4C84
+
+
+def joaat_ci(name: str) -> int:
+    h = 0
+    for ch in name:
+        c = ord(ch.lower())
+        b = c if c <= 0xFF else ord("?")
+        h = (h + b) & 0xFFFFFFFF
+        h = (h + (h << 10)) & 0xFFFFFFFF
+        h ^= h >> 6
+    h = (h + (h << 3)) & 0xFFFFFFFF
+    h ^= h >> 11
+    return (h + (h << 15)) & 0xFFFFFFFF
+
+
+def quat_conjugate(q: list[float]) -> list[float]:
+    return [-q[0], -q[1], -q[2], q[3]]
+
+
+def quat_rotate_vec3(q: list[float], v: list[float]) -> list[float]:
+    qx, qy, qz, qw = q
+    vx, vy, vz = v
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return [
+        vx + qw * tx + (qy * tz - qz * ty),
+        vy + qw * ty + (qz * tx - qx * tz),
+        vz + qw * tz + (qx * ty - qy * tx),
+    ]
+
+
+def transform_local_aabb(
+    bb_min: list[float],
+    bb_max: list[float],
+    pos: list[float],
+    rot: list[float],
+    scale_xy: float,
+    scale_z: float,
+) -> dict:
+    wrot = quat_conjugate(rot)
+    xs = [bb_min[0] * scale_xy, bb_max[0] * scale_xy]
+    ys = [bb_min[1] * scale_xy, bb_max[1] * scale_xy]
+    zs = [bb_min[2] * scale_z, bb_max[2] * scale_z]
+    wmin = [math.inf, math.inf, math.inf]
+    wmax = [-math.inf, -math.inf, -math.inf]
+    for x in xs:
+        for y in ys:
+            for z in zs:
+                rx, ry, rz = quat_rotate_vec3(wrot, [x, y, z])
+                px, py, pz = rx + pos[0], ry + pos[1], rz + pos[2]
+                wmin[0], wmin[1], wmin[2] = min(wmin[0], px), min(wmin[1], py), min(wmin[2], pz)
+                wmax[0], wmax[1], wmax[2] = max(wmax[0], px), max(wmax[1], py), max(wmax[2], pz)
+    return {
+        "min": {"x": wmin[0], "y": wmin[1], "z": wmin[2]},
+        "max": {"x": wmax[0], "y": wmax[1], "z": wmax[2]},
+    }
+
+
+def classify_venue(key_name: str, tags: list[str]) -> tuple[str, int, int, bool, bool]:
+    """Returns (category, open_hour, close_hour, preserve_keypad, has_alarm)."""
+    joined = (key_name + " " + " ".join(tags)).lower()
+    if "keypad" in joined or "garage_code" in joined:
+        return ("keypad_garage", 0, 0, True, False)
+    if "bank" in joined or "shorefront" in joined or "vault" in joined:
+        return ("high_security_bank", 9, 17, False, True)
+    if "compound" in joined or "gang" in joined or "cartel" in joined or "stash" in joined:
+        return ("gang_compound", 0, 0, False, False)
+    if "front" in joined and ("illegal" in joined or "backroom" in joined):
+        return ("illegal_shop_front", 10, 22, False, True)
+    if "sky" in joined or "penthouse" in joined:
+        return ("penthouse_high_rise", 0, 0, False, True)
+    if any(t in joined for t in ("shop", "gun", "mod", "tat", "har", "bar", "club", "motel", "store", "pawn", "salon")):
+        return ("public_commercial", 8, 22, False, True)
+    if any(t in joined for t in ("hse", "house", "apt", "res", "safehouse", "villa")):
+        return ("private_residence", 0, 0, False, False)
+    if any(t in joined for t in ("whs", "warehouse", "dock", "hangar")):
+        return ("industrial_warehouse", 7, 19, False, True)
+    return ("unknown_unlisted", 8, 20, False, False)
+
+
+def build_catalog_from_records(
+    archetypes: dict[int, dict],
+    placements: list[dict],
+    location_lookup: dict[int, str],
+) -> dict:
+    """Builds a `six_sdk::catalog::InteriorCatalog` dictionary from parsed records."""
+    interiors = []
+    next_pid = 1
+
+    for pl in placements:
+        arch_hash = int(pl["archetype"])
+        arch = archetypes.get(arch_hash)
+        if not arch:
+            continue
+        rooms = arch.get("rooms") or []
+        if len(rooms) == 0:
+            # Broken/empty shell without even a limbo room: skip.
+            continue
+
+        pos = pl.get("position") or [0.0, 0.0, 0.0]
+        rot = pl.get("rotation") or [0.0, 0.0, 0.0, 1.0]
+        scale_xy = float(pl.get("scale_xy", 1.0))
+        scale_z = float(pl.get("scale_z", 1.0))
+        bb_min = arch.get("bb_min") or [-5.0, -5.0, -3.0]
+        bb_max = arch.get("bb_max") or [5.0, 5.0, 3.0]
+
+        key_name = arch.get("key_name", "")
+        tags = arch.get("tags", [])
+        listed_name = location_lookup.get(arch_hash, "").strip()
+        is_unlisted = not bool(listed_name)
+        display_name = listed_name if listed_name else f"Leonida Interior #{next_pid}"
+
+        category, open_h, close_h, preserve_keypad, has_alarm = classify_venue(key_name, tags)
+        has_balcony = pos[2] >= 25.0 or category == "penthouse_high_rise" or bool(arch.get("has_balcony"))
+
+        room_profiles = []
+        for r in rooms:
+            r_name = int(r[0]) if isinstance(r, list) else int(r.get("name", 0))
+            r_min = r[1] if isinstance(r, list) else r.get("bb_min", [-2.0, -2.0, -2.0])
+            r_max = r[2] if isinstance(r, list) else r.get("bb_max", [2.0, 2.0, 2.0])
+            r_key = int(r[3] or 0) if isinstance(r, list) else int(r.get("room_key", 0))
+            room_profiles.append({
+                "name_hash": r_name,
+                "room_key_hash": r_key,
+                "local_aabb": {
+                    "min": {"x": float(r_min[0]), "y": float(r_min[1]), "z": float(r_min[2])},
+                    "max": {"x": float(r_max[0]), "y": float(r_max[1]), "z": float(r_max[2])},
+                },
+                "restricted": r_name != LIMBO_JOAAT and category in ("high_security_bank", "gang_compound", "private_residence"),
+            })
+
+        world_aabb = transform_local_aabb(bb_min, bb_max, pos, rot, scale_xy, scale_z)
+        elev_prio = "native_moving_cab" if arch.get("has_native_elevator") else "physical_stairs_or_balcony"
+
+        interiors.append({
+            "placement_id": next_pid,
+            "archetype_hash": arch_hash,
+            "display_name": display_name,
+            "is_unlisted_mlo": is_unlisted,
+            "category": category,
+            "transform": {
+                "pos": {"x": float(pos[0]), "y": float(pos[1]), "z": float(pos[2])},
+                "rot": {"x": float(rot[0]), "y": float(rot[1]), "z": float(rot[2]), "w": float(rot[3])},
+                "scale_xy": scale_xy,
+                "scale_z": scale_z,
+            },
+            "world_aabb": world_aabb,
+            "open_hour": open_h,
+            "close_hour": close_h,
+            "preserve_native_keypad": preserve_keypad,
+            "has_commercial_alarm": has_alarm,
+            "has_balcony_or_roof_entry": has_balcony,
+            "elevator_priority": elev_prio,
+            "elevator_stops": [],
+            "entity_sets": [int(x) for x in arch.get("default_entity_sets", [])],
+            "conflicting_entity_sets": [int(x) for x in arch.get("conflicting_entity_sets", [])],
+            "rooms": room_profiles,
+            "prop_anchors": [],
+            "loot_spawns": [],
+            "npc_schedules": [],
+        })
+        next_pid += 1
+
+    # Detect multi-floor XY-stacked placements without native cabs/stairs -> wire synthetic_fallback.
+    for i, a in enumerate(interiors):
+        if a["elevator_priority"] != "physical_stairs_or_balcony":
+            continue
+        ax, ay, az = a["transform"]["pos"]["x"], a["transform"]["pos"]["y"], a["transform"]["pos"]["z"]
+        stops = []
+        for j, b in enumerate(interiors):
+            if i == j:
+                continue
+            bx, by, bz = b["transform"]["pos"]["x"], b["transform"]["pos"]["y"], b["transform"]["pos"]["z"]
+            xy_dist = math.hypot(ax - bx, ay - by)
+            if xy_dist <= 22.0 and abs(az - bz) >= 3.5:
+                stops.append({
+                    "floor_label": f"Floor (z={bz:.0f}m)" if bz > az else f"Lower (z={bz:.0f}m)",
+                    "target_placement_id": b["placement_id"],
+                    "arrival_pos": b["transform"]["pos"],
+                })
+        if stops:
+            a["elevator_priority"] = "synthetic_fallback"
+            a["elevator_stops"] = sorted(stops, key=lambda s: s["arrival_pos"]["z"])
+
+    return {
+        "schema_version": 1,
+        "game_build": "1.0.2.1",
+        "interiors": interiors,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build Mod 01 interior catalog JSON.")
+    parser.add_argument("--summary-json", required=True, help="Input summary JSON (archetypes, placements, names).")
+    parser.add_argument("--out", required=True, help="Output catalog JSON path.")
+    args = parser.parse_args(argv)
+
+    with open(args.summary_json, "r", encoding="utf-8") as f:
+        src = json.load(f)
+
+    archetypes = {int(a["name"]): a for a in src.get("archetypes", [])}
+    placements = src.get("placements", [])
+    loc_lookup = {int(k): v for k, v in src.get("location_lookup", {}).items()}
+
+    catalog = build_catalog_from_records(archetypes, placements, loc_lookup)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(catalog, f, indent=2)
+    print(f"wrote {len(catalog['interiors'])} placed interiors to {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,24 @@
+[
+  {
+    "archetype_hash": 3294481697,
+    "display_name": "Giorgio's Sky Garage & Penthouse",
+    "category": "penthouse_high_rise",
+    "has_commercial_alarm": true,
+    "has_balcony_or_roof_entry": true,
+    "elevator_priority": "native_moving_cab"
+  },
+  {
+    "archetype_hash": 2031214017,
+    "display_name": "One Eyed Willie's Auto Paint Shop",
+    "category": "public_commercial",
+    "open_hour": 8,
+    "close_hour": 21,
+    "has_commercial_alarm": true
+  },
+  {
+    "archetype_hash": 1152411201,
+    "display_name": "Broken Oak Ranch Garage",
+    "category": "keypad_garage",
+    "preserve_native_keypad": true
+  }
+]

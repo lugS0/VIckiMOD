@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Synthetic unit tests for `tools/build_interior_catalog.py`."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_interior_catalog as bic  # noqa: E402
+
+
+class BuildInteriorCatalogTests(unittest.TestCase):
+    def test_excludes_unplaced_mlo_and_links_multifloor_elevator(self):
+        limbo = bic.LIMBO_JOAAT
+        archetypes = {
+            100: {
+                "name": 100,
+                "key_name": "bk04_sky_lobby",
+                "tags": [],
+                "bb_min": [-8.0, -8.0, -2.0],
+                "bb_max": [8.0, 8.0, 4.0],
+                "rooms": [[limbo, [-8, -8, -2], [8, 8, 4], 0]],
+            },
+            101: {
+                "name": 101,
+                "key_name": "bk04_sky_1_gfa_bespoke",
+                "tags": ["penthouse"],
+                "bb_min": [-12.0, -12.0, -3.0],
+                "bb_max": [12.0, 12.0, 5.0],
+                "rooms": [[limbo, [-12, -12, -3], [12, 12, 5], 0]],
+            },
+            999: {
+                "name": 999,
+                "key_name": "unplaced_shell",
+                "tags": [],
+                "bb_min": [-5.0, -5.0, -2.0],
+                "bb_max": [5.0, 5.0, 2.0],
+                "rooms": [[limbo, [-5, -5, -2], [5, 5, 2], 0]],
+            },
+        }
+        placements = [
+            {"archetype": 100, "position": [-18.3, -900.1, 4.0], "rotation": [0, 0, 0, 1]},
+            {"archetype": 101, "position": [-18.3, -900.1, 164.9], "rotation": [0, 0, 0, 1]},
+        ]
+        lookup = {100: "Pegassi Lobby"}  # 101 intentionally unlisted
+
+        cat = bic.build_catalog_from_records(archetypes, placements, lookup)
+        self.assertEqual(len(cat["interiors"]), 2)
+
+        lobby, pent = cat["interiors"]
+        self.assertEqual(lobby["display_name"], "Pegassi Lobby")
+        self.assertFalse(lobby["is_unlisted_mlo"])
+        self.assertEqual(lobby["elevator_priority"], "synthetic_fallback")
+        self.assertEqual(len(lobby["elevator_stops"]), 1)
+        self.assertEqual(lobby["elevator_stops"][0]["target_placement_id"], pent["placement_id"])
+
+        self.assertTrue(pent["is_unlisted_mlo"])
+        self.assertEqual(pent["category"], "penthouse_high_rise")
+        self.assertTrue(pent["has_balcony_or_roof_entry"])
+
+    def test_cli_roundtrip_and_keypad_preservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "summary.json"
+            out = tmp_path / "catalog.json"
+            src.write_text(
+                json.dumps({
+                    "archetypes": [{
+                        "name": 555,
+                        "key_name": "moreau_keypad_garage",
+                        "tags": ["keypad"],
+                        "bb_min": [-5, -5, -2],
+                        "bb_max": [5, 5, 3],
+                        "rooms": [[bic.LIMBO_JOAAT, [-5, -5, -2], [5, 5, 3], 0]],
+                    }],
+                    "placements": [{"archetype": 555, "position": [100.0, 200.0, 5.0], "rotation": [0, 0, 0, 1]}],
+                    "location_lookup": {"555": "Moreau Garage"},
+                }),
+                encoding="utf-8",
+            )
+            rc = bic.main(["--summary-json", str(src), "--out", str(out)])
+            self.assertEqual(rc, 0)
+            parsed = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["interiors"][0]["category"], "keypad_garage")
+            self.assertTrue(parsed["interiors"][0]["preserve_native_keypad"])
+
+
+if __name__ == "__main__":
+    unittest.main()

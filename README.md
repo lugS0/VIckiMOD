@@ -3,8 +3,22 @@
 Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (`v1.0.2.1` / RAGE 9 Scarlett)** running on the **VODKA** compatibility layer ([d:\Projects\Six\vodka](file:///d:/Projects/Six/vodka)).
 
 > [!IMPORTANT]
-> **Current Phase — Phase 0: Exploration & Design Specification**
-> No code or Cargo workspace scaffolding has been written yet. This repository currently records verified feasibility research, architectural decisions, and feature specifications before implementation begins.
+> **Current Phase — Phase 1: Core Runtime (`six_core.dll`) & Mod 01 (`six_interiors.asi`) Implementation**
+> Milestone 1 builds the shared Rust SDK (`six-sdk`), host runtime (`six_core.dll`), Mod 01 plugin (`six_interiors.asi`), and offline `levels.rpf` interior catalog generator.
+
+## Build, Test & Stage (VODKA)
+
+```powershell
+# Run Rust unit/integration tests and Clippy offline
+cargo test --offline --workspace
+cargo clippy --offline --workspace --all-targets -- -D warnings
+
+# Run Python catalog generator tests
+python -I tools/test_build_interior_catalog.py
+
+# Build release binaries and stage into dist/mods/ (or pass -TargetModsDir D:\Projects\Six\vodka-runtime\mods)
+powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1
+```
 
 ---
 

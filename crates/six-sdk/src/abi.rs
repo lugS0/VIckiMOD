@@ -1,0 +1,145 @@
+//! Stable `#[repr(C)]` C ABI connecting `six_core.dll` and modular `.asi` plugins.
+
+use std::ffi::{c_char, c_void};
+use std::path::PathBuf;
+
+use windows_sys::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
+};
+
+use crate::math::Vec3;
+use crate::state::{AccessDisposition, OwnerId};
+
+pub const SIX_CORE_ABI_VERSION: u32 = 1;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GameClockSnapshot {
+    pub valid: bool,
+    pub on_mission: bool,
+    pub clock_paused: bool,
+    pub hour: i32,
+    pub minute: i32,
+    pub second: i32,
+    pub epoch_seconds: i64,
+    pub frame_dt: f32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlayerKinematics {
+    pub valid: bool,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub active_actor: u8,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PluginVTableV1 {
+    pub abi_version: u32,
+    pub name_ptr: *const c_char,
+    pub user_data: *mut c_void,
+    pub on_tick: Option<unsafe extern "system" fn(*mut c_void, *const GameClockSnapshot)>,
+    pub on_save_slot_changed: Option<unsafe extern "system" fn(*mut c_void, *const c_char)>,
+    pub on_shutdown: Option<unsafe extern "system" fn(*mut c_void)>,
+}
+
+#[repr(C)]
+pub struct SixCoreApiV1 {
+    pub abi_version: u32,
+    pub register_plugin: unsafe extern "system" fn(*const PluginVTableV1) -> bool,
+    pub log_message: unsafe extern "system" fn(u8, *const c_char, usize),
+    pub get_clock_snapshot: unsafe extern "system" fn(*mut GameClockSnapshot) -> bool,
+    pub get_player_kinematics: unsafe extern "system" fn(*mut PlayerKinematics) -> bool,
+    pub claim_personal_interior:
+        unsafe extern "system" fn(u32, u8, u8, u8, u32) -> bool,
+    pub claim_syndicate_interior: unsafe extern "system" fn(u32, u32, u8, u32) -> bool,
+    pub release_interior: unsafe extern "system" fn(u32) -> bool,
+    pub query_interior_access: unsafe extern "system" fn(u32, u8) -> u8,
+    pub get_effective_entity_set_override: unsafe extern "system" fn(u32, *mut u32) -> bool,
+}
+
+pub fn disposition_from_u8(v: u8) -> AccessDisposition {
+    match v {
+        1 => AccessDisposition::OwnerFullAccess,
+        2 => AccessDisposition::GuestKeyAccess,
+        3 => AccessDisposition::EstrangedLockedTrespass,
+        4 => AccessDisposition::PrivateLockedTrespass,
+        _ => AccessDisposition::UnclaimedNpc,
+    }
+}
+
+pub fn owner_from_u8(v: u8) -> OwnerId {
+    match v {
+        1 => OwnerId::Jason,
+        2 => OwnerId::Associate3,
+        3 => OwnerId::Associate4,
+        _ => OwnerId::Lucia,
+    }
+}
+
+/// Locates and loads `six_core.dll` beside the calling `.asi` plugin (or already
+/// loaded in the process) and validates `SIX_CORE_ABI_VERSION`.
+///
+/// # Safety
+/// `plugin_addr` must be a valid pointer inside the calling `.asi` module (e.g. a function pointer).
+pub unsafe fn connect_core_from_plugin(
+    plugin_addr: *const c_void,
+) -> Result<&'static SixCoreApiV1, String> {
+    let mut plugin_mod = std::ptr::null_mut();
+    let ok = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            plugin_addr.cast(),
+            &mut plugin_mod,
+        )
+    };
+
+    let core_name: Vec<u16> = "six_core.dll\0".encode_utf16().collect();
+    let mut core_mod = unsafe { GetModuleHandleW(core_name.as_ptr()) };
+
+    if core_mod.is_null() && ok != 0 && !plugin_mod.is_null() {
+        let mut buf = vec![0u16; 1024];
+        let len = unsafe { GetModuleFileNameW(plugin_mod, buf.as_mut_ptr(), buf.len() as u32) };
+        if len > 0 {
+            let path = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+            if let Some(dir) = path.parent() {
+                let candidate: Vec<u16> = dir
+                    .join("six_core.dll")
+                    .as_os_str()
+                    .to_string_lossy()
+                    .encode_utf16()
+                    .chain(Some(0))
+                    .collect();
+                core_mod = unsafe { LoadLibraryW(candidate.as_ptr()) };
+            }
+        }
+    }
+    if core_mod.is_null() {
+        core_mod = unsafe { LoadLibraryW(core_name.as_ptr()) };
+    }
+    if core_mod.is_null() {
+        return Err("could not locate or load six_core.dll".to_owned());
+    }
+
+    let sym = unsafe { GetProcAddress(core_mod, c"six_core_api_v1".as_ptr().cast()) };
+    let Some(sym) = sym else {
+        return Err("six_core.dll does not export six_core_api_v1".to_owned());
+    };
+    let getter: unsafe extern "system" fn() -> *const SixCoreApiV1 =
+        unsafe { std::mem::transmute(sym) };
+    let api_ptr = unsafe { getter() };
+    if api_ptr.is_null() {
+        return Err("six_core_api_v1 returned null".to_owned());
+    }
+    let api = unsafe { &*api_ptr };
+    if api.abi_version != SIX_CORE_ABI_VERSION {
+        return Err(format!(
+            "six_core ABI mismatch: expected {}, got {}",
+            SIX_CORE_ABI_VERSION, api.abi_version
+        ));
+    }
+    Ok(api)
+}
