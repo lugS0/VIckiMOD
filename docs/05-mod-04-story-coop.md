@@ -10,6 +10,8 @@ The packet format and state protocol are built for **4 slots from day one (`max_
 
 - **During Story Campaign (Capped to 2 Players):**
   - Strictly **Lucia (`player_story000_00`)** and **Jason (`player_story000_01`)**, keeping story cutscenes, relationship dynamics, and dual-protagonist missions authentic.
+  - **Host Character Choice & Role Swap:** The Host is **not** hardlocked to Lucia—in the Co-Op Lobby, the Host chooses whether to play **Lucia** or **Jason** (with consensual freeroam role-swapping between missions).
+  - **Post-Intro Hosting Gate:** `"Host Co-Op"` unlocks once the save passes the **"First Open-World Duo Freeroam"** story milestone (avoiding a 30–45 minute solo tutorial spectator lock). When the Host has cleared the intro on a local save, `"New Co-Op Campaign"` can optionally start directly from a clean post-intro checkpoint.
 - **Post-Campaign Endgame (Expanded up to 4 Players):**
   - Unlocks **Slots 3 & 4** as persistent **Associate Profiles** (customizable from GTA VI's `packs.rpf` ped/wardrobe catalogs) who plug directly into Mod 03's 4-person vault heists, races, fight clubs, and VIP poker tables.
 
@@ -60,7 +62,7 @@ The packet format and state protocol are built for **4 slots from day one (`max_
 
 ## 6. Data-Driven 145-Mission Campaign Sync (`missions_coop.json`) & Ready-Check
 
-To guarantee **zero mission soft-locks**, all **`145` campaign missions** are mapped in a hot-reloadable `missions_coop.json` catalog across three explicit **Control Profiles**:
+To guarantee **zero mission soft-locks**, all **`145` campaign missions** are mapped in a hot-reloadable `missions_coop.json` catalog across three explicit **Control Profiles**—bound to **Character Role (`Lucia` / `Jason`)** rather than `Host / Peer 2`, so whichever client holds the active mission's lead protagonist acts as the authoritative Story Runner for zero-latency local control:
 
 1. **`SoloSpectate`:** For solo-Lucia or solo-Jason missions; the active protagonist plays while the partner watches a synced live spectator/cutscene feed (with 2-vote cutscene skip).
 2. **`TurnBasedSwitch` (Default Safe Fallback for Set-Pieces, e.g., Hospital Escape):** Live control dynamically follows whichever protagonist Rockstar's mission script makes active—Lucia's player controls Lucia's segments while Jason's player spectates, handing control over seamlessly the instant focus switches to Jason.
@@ -102,3 +104,5 @@ To guarantee **zero mission soft-locks**, all **`145` campaign missions** are ma
 | 8 | **Wanted & Downed State** | Localized per-player Wanted stars (with accomplice contagion) + partner revive bleedout + per-player Hospital/Station respawn (no time skip) + consequential heist bleedout (out of heist). |
 | 9 | **Friendly Fire & Keys** | Contextual friendly fire (OFF in co-op by default, Host Hardcore toggle available; ON in competitive activities/trespassing) + personal home Guest Keys. |
 | 10 | **Stealth Coordination** | Tactical 3D stealth quick-pings + shared pause-map GPS waypoints (Discord for voice; no built-in VoIP bloat). |
+| 11 | **Host Character Choice** | Host selects `Lucia` or `Jason` in the lobby (with consensual freeroam role-swap); `missions_coop.json` binds to Character Role and runs the active lead protagonist's client as Story Runner. |
+| 12 | **Post-Intro Hosting Gate** | Co-Op hosting unlocks once the save reaches **"First Open-World Duo Freeroam"** (with optional `"New Co-Op Campaign"` jump-in from a cleared post-intro checkpoint). |

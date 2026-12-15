@@ -34,5 +34,6 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
    Hard 100% stealth-viable planned heists with grounded *"Heat"* loud fallback, emergent mid-tier scores, plus post-campaign diegetic pink-slip racing, criminal contracts, rob-able VIP backroom gambling, and couple hangouts.
 4. **Mod 04 — Story Mode & Post-Campaign Co-Op (`coop.asi` + `six_coop_server.exe`)** *(Design Spec Complete)*
    2P Jason+Lucia campaign (via `missions_coop.json` 145-mission control profiles) expanding to 4P post-campaign Associates over a FiveM-style `six_coop_server.exe` coordinator, OneSync split-bubbles, serverless QUIC invite tickets, and automatic peer save mirroring.
-5. **Future Phase (Deferred) — Custom 3D Vehicles & Weapons**
-   Parked until external RAGE 9 3D mesh authoring/import tooling (`RSC50` meshlets + Scarlett BVH + `TTPF` pools) matures.
+5. **Future Phase (Deferred) — Custom 3D Vehicles & Weapons + Physique Conditioning**
+   - **Custom 3D Vehicles & Weapons:** Parked until external RAGE 9 3D mesh authoring/import tooling (`RSC50` meshlets + Scarlett BVH + `TTPF` pools) matures.
+   - **Per-Body-Part Muscle / Physique Conditioning:** Parked future idea leveraging RAGE 9's `131` `BM_*` morph bones and `CPedVariationBodyTypeManager` 27-channel expressions.
