@@ -1,6 +1,7 @@
 //! Verified `GTA6.Xbox.v1.0.2.1` (`game_scarlett_master.exe`) RVAs and layouts.
 
 use six_sdk::abi::GameClockSnapshot;
+use six_sdk::math::Vec3;
 
 use crate::memory::peek_val;
 
@@ -9,10 +10,16 @@ pub const RVA_CLOCK_PAUSED: usize = 0x7F0_28B3;
 pub const RVA_FRAME_DT: usize = 0xABB_EF4C;
 pub const RVA_ON_MISSION: usize = 0x9E4_0E38;
 pub const RVA_SCRIPT_MUTEX: usize = 0xAAD_44E0;
+pub const RVA_LOCK_MUTEX: usize = 0x000_4B40;
+pub const RVA_UNLOCK_MUTEX: usize = 0x4D9_DAB0;
 pub const RVA_EPOCH_SECONDS: usize = 0x535_1DC0;
 pub const RVA_CONDITION_IS_ACTIVE: usize = 0x00F_CE80;
 pub const RVA_GAMEPLAY_DIRECTOR: usize = 0x099F_ECE8;
+pub const RVA_DIRECTOR: usize = 0x098C_14E8;
+pub const RVA_GAMEPLAY_VTABLE: usize = 0x065B_6020;
 pub const RVA_ACTIVE_CAMERA: usize = 0x098C_1580;
+pub const RVA_VM_DISPATCH: usize = 0x3DE_5E47;
+pub const RVA_PLAYER_VEHICLE: usize = 0x4DD_7540;
 
 pub const RVA_TICK_OVERTIME: usize = 0x237_1B40;
 pub const ENTRY_TICK_OVERTIME: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53];
@@ -80,4 +87,27 @@ pub fn read_clock_snapshot(title_base: usize) -> Option<GameClockSnapshot> {
         epoch_seconds: dt.approx_epoch_seconds(),
         frame_dt,
     })
+}
+
+/// Reads the live gameplay camera/director world position from `v1.0.2.1` memory,
+/// validating the gameplay director vtable and Leonida world coordinate bounds.
+pub fn read_gameplay_camera_pos(title_base: usize) -> Option<Vec3> {
+    if title_base == 0 {
+        return None;
+    }
+    let director = peek_val::<usize>(title_base + RVA_GAMEPLAY_DIRECTOR)?;
+    if director == 0 || peek_val::<usize>(director)? != title_base + RVA_GAMEPLAY_VTABLE {
+        return None;
+    }
+    let xyz = peek_val::<[f32; 3]>(director + 0x180 + 0x30)?;
+    if !xyz.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    if !(-25_000.0..=25_000.0).contains(&xyz[0])
+        || !(-25_000.0..=25_000.0).contains(&xyz[1])
+        || !(-2_000.0..=5_000.0).contains(&xyz[2])
+    {
+        return None;
+    }
+    Some(Vec3::new(xyz[0], xyz[1], xyz[2]))
 }

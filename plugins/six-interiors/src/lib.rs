@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(dead_code))]
 
 pub mod engine;
+pub mod inspector;
 pub mod stealth;
 
 use std::collections::HashMap;
@@ -13,17 +14,22 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use parking_lot::Mutex;
 use six_sdk::abi::{
     GameClockSnapshot, PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
-    connect_core_from_plugin,
+    connect_core_from_plugin, resolve_six_mods_dir,
 };
 use six_sdk::catalog::InteriorCatalog;
 use six_sdk::state::InteriorSaveRecord;
 
 use crate::engine::InteriorsEngine;
+use crate::inspector::DevInspectorSnapshot;
+use crate::stealth::StealthState;
 
 struct PluginState {
     api: &'static SixCoreApiV1,
     engine: InteriorsEngine,
     save_records: HashMap<u32, InteriorSaveRecord>,
+    inspector_path: PathBuf,
+    last_inspector: Option<DevInspectorSnapshot>,
+    tick_counter: u64,
 }
 
 static STATE: Mutex<Option<PluginState>> = Mutex::new(None);
@@ -42,10 +48,13 @@ unsafe extern "system" fn on_tick(
     let Some(st) = guard.as_mut() else {
         return;
     };
-    let _ = st.engine.hot_reload_if_changed();
+    st.tick_counter = st.tick_counter.wrapping_add(1);
+    if st.tick_counter.is_multiple_of(60) {
+        let _ = st.engine.hot_reload_if_changed();
+    }
     let mut kin = PlayerKinematics::default();
     let _ = unsafe { (st.api.get_player_kinematics)(&mut kin) };
-    let _plan = st.engine.tick_streaming(
+    let plan = st.engine.tick_streaming(
         kin.pos,
         kin.vel,
         clock.on_mission,
@@ -53,6 +62,19 @@ unsafe extern "system" fn on_tick(
         clock.hour.clamp(0, 23) as u8,
         &st.save_records,
     );
+    if st.tick_counter.is_multiple_of(30) {
+        let snap = DevInspectorSnapshot::capture(
+            &st.engine,
+            &plan,
+            kin.pos,
+            StealthState::Clear,
+            None,
+        );
+        if st.last_inspector.as_ref() != Some(&snap) {
+            let _ = snap.write_atomic(&st.inspector_path);
+            st.last_inspector = Some(snap);
+        }
+    }
 }
 
 unsafe extern "system" fn on_save_slot_changed(
@@ -86,12 +108,10 @@ fn init_plugin() {
         Err(_) => return,
     };
 
-    let mods_dir = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.join("mods").join("six_mods")))
-        .unwrap_or_else(|| PathBuf::from("mods/six_mods"));
+    let mods_dir = unsafe { resolve_six_mods_dir(api) };
     let cat_path = mods_dir.join("catalog/generated/interiors_catalog.json");
     let ov_dir = mods_dir.join("catalog/overrides");
+    let inspector_path = mods_dir.join("logs/dev_inspector.json");
 
     let mut engine = InteriorsEngine::new(InteriorCatalog::default());
     engine.set_watch_paths(cat_path, ov_dir);
@@ -103,6 +123,9 @@ fn init_plugin() {
             api,
             engine,
             save_records: HashMap::new(),
+            inspector_path,
+            last_inspector: None,
+            tick_counter: 0,
         });
     }
 

@@ -18,10 +18,16 @@ import argparse
 import json
 import math
 import os
+import re
+import struct
 import sys
+import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 LIMBO_JOAAT = 0xE69E_4C84
+ZLIB_HEADER_RE = re.compile(rb"\x78[\x01\x5e\x9c\xda]")
+UTF8_BOM = b"\xef\xbb\xbf"
 
 
 def joaat_ci(name: str) -> int:
@@ -214,18 +220,169 @@ def build_catalog_from_records(
     }
 
 
+def _humanize_interior_key(key: str) -> str:
+    """Produces a readable fallback name for listed `InteriorNames` keys with empty `<Name>`."""
+    cleaned = key.replace("_GFA_BESPOKE", "").replace("_BESPOKE", "").replace("_GFA", "").replace("_GF", "")
+    parts = [p for p in cleaned.split("_") if p]
+    return " ".join(p.capitalize() for p in parts) if parts else key
+
+
+def extract_location_names_from_common_rpf(common_rpf_path: Path) -> tuple[dict[int, str], dict[int, str]]:
+    """Extracts `(location_lookup, key_names)` from `common.rpf`'s `LocationNameLoopkup` XML stream."""
+    buf = common_rpf_path.read_bytes()
+    if len(buf) < 8 or buf[:4] != b"9FPR":
+        raise ValueError(f"{common_rpf_path} is not a valid RPF9 (9FPR) archive")
+    data_start = struct.unpack_from("<I", buf, 4)[0]
+
+    chunks: list[bytes] = []
+    collecting = False
+    pos = data_start
+    while pos < len(buf):
+        m = ZLIB_HEADER_RE.search(buf, pos)
+        if not m:
+            break
+        start = m.start()
+        dec = zlib.decompressobj()
+        try:
+            end_slice = min(len(buf), start + 8 * 1024 * 1024)
+            inflated = dec.decompress(memoryview(buf)[start:end_slice])
+            if dec.eof:
+                consumed = end_slice - start - len(dec.unused_data)
+                pos = start + max(1, consumed)
+                if not collecting and b"<GameShape__Data__LocationNameLoopkup" in inflated:
+                    collecting = True
+                    chunks.append(inflated)
+                    if b"</GameShape__Data__LocationNameLoopkup>" in inflated:
+                        break
+                elif collecting:
+                    chunks.append(inflated)
+                    if b"</GameShape__Data__LocationNameLoopkup>" in inflated:
+                        break
+                continue
+        except zlib.error:
+            pass
+        pos = start + 2
+
+    if not chunks:
+        raise ValueError(f"GameShape__Data__LocationNameLoopkup XML not found in {common_rpf_path}")
+
+    xml_bytes = b"".join(chunks)
+    if xml_bytes.startswith(UTF8_BOM):
+        xml_bytes = xml_bytes[len(UTF8_BOM) :]
+    end_tag = b"</GameShape__Data__LocationNameLoopkup>"
+    end_idx = xml_bytes.find(end_tag)
+    if end_idx != -1:
+        xml_bytes = xml_bytes[: end_idx + len(end_tag)]
+    root = ET.fromstring(xml_bytes)
+
+    location_lookup: dict[int, str] = {}
+    key_names: dict[int, str] = {}
+    interior_names = root.find("InteriorNames")
+    if interior_names is None:
+        return location_lookup, key_names
+
+    for entry in interior_names.findall("Item"):
+        key = entry.attrib.get("key", "").strip()
+        if not key:
+            continue
+        h = joaat_ci(key)
+        key_names[h] = key
+
+        display_name = ""
+        for sub in entry.findall("Item"):
+            name_el = sub.find("Name")
+            if name_el is not None:
+                cand = (name_el.attrib.get("value") or name_el.text or "").strip()
+                if cand:
+                    display_name = cand
+                    break
+        if not display_name:
+            display_name = _humanize_interior_key(key)
+        location_lookup[h] = display_name
+
+    return location_lookup, key_names
+
+
+def extract_mlos_from_levels_rpf(
+    levels_rpf_path: Path,
+    mandy_tools_dir: Path,
+    key_names: dict[int, str],
+    start: int | None,
+    limit: int | None,
+    jobs: int,
+) -> tuple[dict[int, dict], list[dict]]:
+    """Scans `levels.rpf` via `world_interior_names.scan()` and returns `(archetypes, placements)`."""
+    tools_str = str(mandy_tools_dir)
+    if tools_str not in sys.path:
+        sys.path.insert(0, tools_str)
+    import world_interior_names as WIN  # type: ignore
+
+    found = WIN.scan(str(levels_rpf_path), start=start, limit=limit, jobs=jobs)
+    archetypes: dict[int, dict] = {}
+    placements: list[dict] = []
+    for parsed_interiors, parsed_placements in found.values():
+        for d in parsed_interiors:
+            name_val = d.get("name")
+            if name_val is None:
+                continue
+            arch_hash = int(name_val)
+            if arch_hash not in archetypes:
+                archetypes[arch_hash] = {
+                    "name": arch_hash,
+                    "key_name": key_names.get(arch_hash, ""),
+                    "tags": [],
+                    "bb_min": d.get("bb_min"),
+                    "bb_max": d.get("bb_max"),
+                    "rooms": d.get("rooms") or [],
+                }
+        for p in parsed_placements:
+            if p.get("archetype") is not None and p.get("position") is not None:
+                placements.append(p)
+    return archetypes, placements
+
+
+def _int_auto(text: str) -> int:
+    return int(text, 0)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build Mod 01 interior catalog JSON.")
-    parser.add_argument("--summary-json", required=True, help="Input summary JSON (archetypes, placements, names).")
+    src_group = parser.add_mutually_exclusive_group(required=True)
+    src_group.add_argument("--summary-json", help="Input summary JSON (archetypes, placements, names).")
+    src_group.add_argument("--game-dir", help="Local game directory containing common.rpf and levels.rpf.")
+    parser.add_argument(
+        "--mandy-tools-dir",
+        default=os.environ.get("MANDY_TOOLS_DIR")
+        or str(Path(__file__).resolve().parents[2] / "references" / "mandy" / "tools"),
+        help="Path to mandy/tools containing world_interior_names.py.",
+    )
+    parser.add_argument("--start", type=_int_auto, default=None, help="Start byte offset in levels.rpf (dec or 0x hex).")
+    parser.add_argument("--limit", type=_int_auto, default=None, help="Byte window length in levels.rpf (dec or 0x hex).")
+    parser.add_argument("--jobs", type=int, default=max(1, os.cpu_count() or 1), help="Parallel scan workers.")
     parser.add_argument("--out", required=True, help="Output catalog JSON path.")
     args = parser.parse_args(argv)
 
-    with open(args.summary_json, "r", encoding="utf-8") as f:
-        src = json.load(f)
-
-    archetypes = {int(a["name"]): a for a in src.get("archetypes", [])}
-    placements = src.get("placements", [])
-    loc_lookup = {int(k): v for k, v in src.get("location_lookup", {}).items()}
+    if args.summary_json:
+        with open(args.summary_json, "r", encoding="utf-8") as f:
+            src = json.load(f)
+        archetypes = {int(a["name"]): a for a in src.get("archetypes", [])}
+        placements = src.get("placements", [])
+        loc_lookup = {int(k): v for k, v in src.get("location_lookup", {}).items()}
+    else:
+        game_dir = Path(args.game_dir)
+        common_rpf = game_dir / "common.rpf"
+        levels_rpf = game_dir / "levels.rpf"
+        if not common_rpf.is_file() or not levels_rpf.is_file():
+            raise FileNotFoundError(f"Expected common.rpf and levels.rpf inside {game_dir}")
+        loc_lookup, key_names = extract_location_names_from_common_rpf(common_rpf)
+        archetypes, placements = extract_mlos_from_levels_rpf(
+            levels_rpf,
+            Path(args.mandy_tools_dir),
+            key_names,
+            args.start,
+            args.limit,
+            args.jobs,
+        )
 
     catalog = build_catalog_from_records(archetypes, placements, loc_lookup)
     out_path = Path(args.out)

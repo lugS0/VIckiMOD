@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Synthetic unit tests for `tools/build_interior_catalog.py`."""
 import json
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +86,33 @@ class BuildInteriorCatalogTests(unittest.TestCase):
             parsed = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(parsed["interiors"][0]["category"], "keypad_garage")
             self.assertTrue(parsed["interiors"][0]["preserve_native_keypad"])
+
+    def test_extract_location_names_from_synthetic_common_rpf(self):
+        xml_doc = (
+            b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>'
+            b"<GameShape__Data__LocationNameLoopkup>"
+            b"<InteriorNames>"
+            b'<Item key="SS72_GUN_1_GF"><Item><Name>Phil\'s Ammu-Nation</Name></Item></Item>'
+            b'<Item key="BK04_SKY_1_GFA_BESPOKE"><Item><Name></Name></Item></Item>'
+            b"</InteriorNames>"
+            b"</GameShape__Data__LocationNameLoopkup>"
+        )
+        compressed_noise = zlib.compress(b"<OtherXml />")
+        compressed_loc = zlib.compress(xml_doc)
+        data_start = 16
+        rpf_bytes = b"9FPR" + struct.pack("<I", data_start) + (b"\x00" * 8) + compressed_noise + b"\x00\x00" + compressed_loc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            common_rpf = Path(tmp) / "common.rpf"
+            common_rpf.write_bytes(rpf_bytes)
+            loc_lookup, key_names = bic.extract_location_names_from_common_rpf(common_rpf)
+
+        h_gun = bic.joaat_ci("SS72_GUN_1_GF")
+        h_sky = bic.joaat_ci("BK04_SKY_1_GFA_BESPOKE")
+        self.assertEqual(loc_lookup[h_gun], "Phil's Ammu-Nation")
+        self.assertEqual(key_names[h_gun], "SS72_GUN_1_GF")
+        self.assertEqual(loc_lookup[h_sky], "Bk04 Sky 1")
+        self.assertEqual(key_names[h_sky], "BK04_SKY_1_GFA_BESPOKE")
 
 
 if __name__ == "__main__":

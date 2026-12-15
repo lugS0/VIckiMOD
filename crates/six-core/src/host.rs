@@ -12,15 +12,17 @@ use six_sdk::abi::{
     GameClockSnapshot, PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
     owner_from_u8,
 };
+use six_sdk::math::Vec3;
 use six_sdk::state::{
     AccessDisposition, OwnerId, OwnershipClaim, RelationshipMode, SidecarSaveFile,
     discover_latest_sarc_slot, evaluate_access,
 };
 
+use crate::bridge::{CommandBus, EngineCommand};
 use crate::memory::{DetourManager, DetourSpec, find_mapped_title_image};
 use crate::title_v1021::{
     ENTRY_LOAD_CLOCK, ENTRY_SAVE_CLOCK, ENTRY_TICK_OVERTIME, RVA_LOAD_CLOCK, RVA_SAVE_CLOCK,
-    RVA_TICK_OVERTIME, read_clock_snapshot,
+    RVA_TICK_OVERTIME, read_clock_snapshot, read_gameplay_camera_pos,
 };
 
 static ORIG_TICK_OVERTIME: AtomicUsize = AtomicUsize::new(0);
@@ -46,6 +48,7 @@ pub struct CoreHost {
     active_slot: String,
     sidecar: SidecarSaveFile,
     kinematics: PlayerKinematics,
+    command_bus: CommandBus,
 }
 
 impl CoreHost {
@@ -64,6 +67,7 @@ impl CoreHost {
             active_slot: "SARC0000".to_owned(),
             sidecar: SidecarSaveFile::new("SARC0000"),
             kinematics: PlayerKinematics::default(),
+            command_bus: CommandBus::default(),
         }
     }
 
@@ -207,6 +211,81 @@ impl CoreHost {
     pub fn mods_root(&self) -> &Path {
         &self.mods_root
     }
+
+    pub fn update_kinematics(&mut self, pos: Option<Vec3>, dt: f32) {
+        let Some(pos) = pos else {
+            return;
+        };
+        let dt = dt.max(0.001);
+        let vel = if self.kinematics.valid {
+            let delta = pos - self.kinematics.pos;
+            let raw = Vec3::new(delta.x / dt, delta.y / dt, delta.z / dt);
+            if raw.length() > 250.0 {
+                Vec3::ZERO
+            } else {
+                raw
+            }
+        } else {
+            Vec3::ZERO
+        };
+        self.kinematics = PlayerKinematics {
+            valid: true,
+            pos,
+            vel,
+            active_actor: self.kinematics.active_actor,
+        };
+    }
+
+    pub fn set_relationship_mode(&mut self, mode: RelationshipMode) {
+        self.relationship = mode;
+        self.sidecar.relationship = mode;
+    }
+
+    pub fn relationship_mode(&self) -> RelationshipMode {
+        self.relationship
+    }
+
+    pub fn get_wallet(&self, actor: OwnerId) -> (i64, i64) {
+        let w = self.sidecar.wallets.get(&actor).copied().unwrap_or_default();
+        (w.dirty_cash, w.clean_buckme)
+    }
+
+    pub fn credit_wallet(&mut self, actor: OwnerId, dirty_delta: i64, buckme_delta: i64) -> bool {
+        if dirty_delta < 0 || buckme_delta < 0 {
+            return false;
+        }
+        let w = self.sidecar.wallets.entry(actor).or_default();
+        w.dirty_cash = w.dirty_cash.saturating_add(dirty_delta);
+        w.clean_buckme = w.clean_buckme.saturating_add(buckme_delta);
+        true
+    }
+
+    pub fn spend_wallet(&mut self, actor: OwnerId, use_buckme: bool, amount: i64) -> bool {
+        let w = self.sidecar.wallets.entry(actor).or_default();
+        if use_buckme {
+            w.spend_buckme(amount)
+        } else {
+            w.spend_dirty_cash(amount)
+        }
+    }
+
+    pub fn launder_wallet(&mut self, actor: OwnerId, amount: i64, daily_cap: i64) -> (i64, bool) {
+        let w = self.sidecar.wallets.entry(actor).or_default();
+        let out = w.launder_daily(amount, daily_cap);
+        (out.washed, out.triggered_audit_risk)
+    }
+
+    pub fn push_quiet_sms(&mut self, sender: &str, body: &str) {
+        self.log(2, &format!("[SMS:{sender}] {body}"));
+        self.command_bus.push(EngineCommand::QuietSmsAlert {
+            sender: sender.to_owned(),
+            body: body.to_owned(),
+        });
+    }
+
+    pub fn drain_commands(&mut self) -> Vec<EngineCommand> {
+        self.command_bus.drain_all()
+    }
 }
 
 static HOST: Mutex<Option<CoreHost>> = Mutex::new(None);
@@ -248,9 +327,17 @@ extern "system" fn hook_tick_overtime(type_idx: u32, dur_sec: f32, persist_after
         let f: extern "system" fn(u32, f32, u8) = unsafe { std::mem::transmute(orig) };
         f(type_idx, dur_sec, persist_after);
     }
-    let snap = with_host(|h| read_clock_snapshot(h.title_base));
+    let (snap, cam_pos) = with_host(|h| {
+        (
+            read_clock_snapshot(h.title_base),
+            read_gameplay_camera_pos(h.title_base),
+        )
+    });
     if let Some(snap) = snap {
-        with_host(|h| h.dispatch_tick(&snap));
+        with_host(|h| {
+            h.update_kinematics(cam_pos, snap.frame_dt);
+            h.dispatch_tick(&snap);
+        });
     }
 }
 
@@ -392,6 +479,109 @@ pub unsafe extern "system" fn api_get_effective_entity_set_override(
     }
 }
 
+/// # Safety
+/// `out` must be writable for `cap` bytes when `cap > 0`.
+pub unsafe extern "system" fn api_get_mods_root_utf8(out: *mut u8, cap: usize) -> usize {
+    with_host(|h| {
+        let s = h.mods_root().to_string_lossy();
+        let bytes = s.as_bytes();
+        if !out.is_null() && cap > 0 {
+            let n = bytes.len().min(cap);
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, n) };
+        }
+        bytes.len()
+    })
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_get_relationship_mode() -> u8 {
+    with_host(|h| h.relationship_mode() as u8)
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_set_relationship_mode(mode: u8) {
+    let rel = if mode == 1 {
+        RelationshipMode::EstrangedSplit
+    } else {
+        RelationshipMode::SharedPortfolio
+    };
+    with_host(|h| h.set_relationship_mode(rel));
+}
+
+/// # Safety
+/// `out_dirty` and `out_buckme` must be valid writable pointers when non-null.
+pub unsafe extern "system" fn api_get_wallet(
+    actor: u8,
+    out_dirty: *mut i64,
+    out_buckme: *mut i64,
+) -> bool {
+    let (dirty, buckme) = with_host(|h| h.get_wallet(owner_from_u8(actor)));
+    if !out_dirty.is_null() {
+        unsafe { *out_dirty = dirty };
+    }
+    if !out_buckme.is_null() {
+        unsafe { *out_buckme = buckme };
+    }
+    true
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_credit_wallet(
+    actor: u8,
+    dirty_delta: i64,
+    buckme_delta: i64,
+) -> bool {
+    with_host(|h| h.credit_wallet(owner_from_u8(actor), dirty_delta, buckme_delta))
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_spend_wallet(actor: u8, currency: u8, amount: i64) -> bool {
+    with_host(|h| h.spend_wallet(owner_from_u8(actor), currency != 0, amount))
+}
+
+/// # Safety
+/// `out_washed` and `out_audit` must be valid writable pointers when non-null.
+pub unsafe extern "system" fn api_launder_wallet(
+    actor: u8,
+    amount: i64,
+    daily_cap: i64,
+    out_washed: *mut i64,
+    out_audit: *mut bool,
+) -> bool {
+    let (washed, audit) = with_host(|h| h.launder_wallet(owner_from_u8(actor), amount, daily_cap));
+    if !out_washed.is_null() {
+        unsafe { *out_washed = washed };
+    }
+    if !out_audit.is_null() {
+        unsafe { *out_audit = audit };
+    }
+    true
+}
+
+/// # Safety
+/// `sender_ptr` and `body_ptr` must be readable for `sender_len` and `body_len` bytes respectively.
+pub unsafe extern "system" fn api_push_quiet_sms(
+    sender_ptr: *const c_char,
+    sender_len: usize,
+    body_ptr: *const c_char,
+    body_len: usize,
+) {
+    if sender_ptr.is_null() || body_ptr.is_null() || sender_len == 0 || body_len == 0 {
+        return;
+    }
+    let sender = String::from_utf8_lossy(unsafe {
+        std::slice::from_raw_parts(sender_ptr.cast::<u8>(), sender_len)
+    });
+    let body = String::from_utf8_lossy(unsafe {
+        std::slice::from_raw_parts(body_ptr.cast::<u8>(), body_len)
+    });
+    with_host(|h| h.push_quiet_sms(&sender, &body));
+}
+
 pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     abi_version: SIX_CORE_ABI_VERSION,
     register_plugin: api_register_plugin,
@@ -403,6 +593,14 @@ pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     release_interior: api_release_interior,
     query_interior_access: api_query_interior_access,
     get_effective_entity_set_override: api_get_effective_entity_set_override,
+    get_mods_root_utf8: api_get_mods_root_utf8,
+    get_relationship_mode: api_get_relationship_mode,
+    set_relationship_mode: api_set_relationship_mode,
+    get_wallet: api_get_wallet,
+    credit_wallet: api_credit_wallet,
+    spend_wallet: api_spend_wallet,
+    launder_wallet: api_launder_wallet,
+    push_quiet_sms: api_push_quiet_sms,
 };
 
 #[cfg(test)]
@@ -445,6 +643,50 @@ mod tests {
             host.query_access(101, OwnerId::Jason),
             AccessDisposition::UnclaimedNpc
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn kinematics_velocity_and_teleport_clamp() {
+        let root = std::env::temp_dir().join("six_core_kin_test");
+        let _ = fs::remove_dir_all(&root);
+        let mut host = CoreHost::new(root.clone());
+
+        host.update_kinematics(Some(Vec3::new(0.0, 0.0, 10.0)), 0.05);
+        assert!(host.kinematics.valid);
+        assert_eq!(host.kinematics.vel, Vec3::ZERO);
+
+        host.update_kinematics(Some(Vec3::new(10.0, 0.0, 10.0)), 0.5);
+        assert!((host.kinematics.vel.x - 20.0).abs() < 1e-4);
+
+        // Teleport > 250 m/s clamps velocity to ZERO
+        host.update_kinematics(Some(Vec3::new(5_000.0, 0.0, 10.0)), 0.5);
+        assert_eq!(host.kinematics.vel, Vec3::ZERO);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wallet_relationship_and_quiet_sms_bus() {
+        let root = std::env::temp_dir().join("six_core_wallet_test");
+        let _ = fs::remove_dir_all(&root);
+        let mut host = CoreHost::new(root.clone());
+
+        assert!(host.credit_wallet(OwnerId::Lucia, 80_000, 15_000));
+        assert!(!host.spend_wallet(OwnerId::Lucia, true, 50_000));
+        let (washed, audit) = host.launder_wallet(OwnerId::Lucia, 50_000, 40_000);
+        assert_eq!(washed, 50_000);
+        assert!(audit);
+        assert!(host.spend_wallet(OwnerId::Lucia, true, 50_000));
+        assert_eq!(host.get_wallet(OwnerId::Lucia), (30_000, 15_000));
+
+        host.set_relationship_mode(RelationshipMode::EstrangedSplit);
+        assert_eq!(host.relationship_mode(), RelationshipMode::EstrangedSplit);
+
+        host.push_quiet_sms("HQ Desk", "Runner reached Brooks Boatworks");
+        let cmds = host.drain_commands();
+        assert_eq!(cmds.len(), 1);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -11,7 +11,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 use crate::math::Vec3;
 use crate::state::{AccessDisposition, OwnerId};
 
-pub const SIX_CORE_ABI_VERSION: u32 = 1;
+pub const SIX_CORE_ABI_VERSION: u32 = 2;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -59,6 +59,30 @@ pub struct SixCoreApiV1 {
     pub release_interior: unsafe extern "system" fn(u32) -> bool,
     pub query_interior_access: unsafe extern "system" fn(u32, u8) -> u8,
     pub get_effective_entity_set_override: unsafe extern "system" fn(u32, *mut u32) -> bool,
+    pub get_mods_root_utf8: unsafe extern "system" fn(*mut u8, usize) -> usize,
+    pub get_relationship_mode: unsafe extern "system" fn() -> u8,
+    pub set_relationship_mode: unsafe extern "system" fn(u8),
+    pub get_wallet: unsafe extern "system" fn(u8, *mut i64, *mut i64) -> bool,
+    pub credit_wallet: unsafe extern "system" fn(u8, i64, i64) -> bool,
+    pub spend_wallet: unsafe extern "system" fn(u8, u8, i64) -> bool,
+    pub launder_wallet: unsafe extern "system" fn(u8, i64, i64, *mut i64, *mut bool) -> bool,
+    pub push_quiet_sms: unsafe extern "system" fn(*const c_char, usize, *const c_char, usize),
+}
+
+/// Helper for plugins to resolve the shared `six_mods` root directory via `SixCoreApiV1::get_mods_root_utf8`.
+///
+/// # Safety
+/// `api` must be a valid `SixCoreApiV1` reference returned by `connect_core_from_plugin`.
+pub unsafe fn resolve_six_mods_dir(api: &SixCoreApiV1) -> PathBuf {
+    let mut buf = vec![0u8; 512];
+    let needed = unsafe { (api.get_mods_root_utf8)(buf.as_mut_ptr(), buf.len()) };
+    if needed > buf.len() {
+        buf.resize(needed, 0);
+        let _ = unsafe { (api.get_mods_root_utf8)(buf.as_mut_ptr(), buf.len()) };
+    }
+    let len = needed.min(buf.len());
+    let root = String::from_utf8_lossy(&buf[..len]).into_owned();
+    PathBuf::from(root).join("six_mods")
 }
 
 pub fn disposition_from_u8(v: u8) -> AccessDisposition {

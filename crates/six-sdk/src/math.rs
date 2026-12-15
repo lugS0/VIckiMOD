@@ -11,6 +11,8 @@ pub struct Vec3 {
 }
 
 impl Vec3 {
+    pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
+
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
@@ -25,6 +27,12 @@ impl Vec3 {
 
     pub fn length(self) -> f32 {
         self.length_sq().sqrt()
+    }
+
+    pub fn dist_sq_2d(self, other: Self) -> f32 {
+        let dx = self.x - other.x;
+        let dy = self.y - other.y;
+        dx * dx + dy * dy
     }
 }
 
