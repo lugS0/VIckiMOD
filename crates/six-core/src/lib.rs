@@ -1,11 +1,13 @@
 //! `six_core.dll` — Standalone shared runtime for `six-mods` on VODKA (`v1.0.2.1`).
 
 pub mod bridge;
+pub mod dev_overlay;
 pub mod game_thread;
 pub mod host;
 pub mod memory;
 pub mod natives;
 pub mod title_v1021;
+pub mod vodka_host;
 
 #[cfg(not(test))]
 use std::ffi::c_void;

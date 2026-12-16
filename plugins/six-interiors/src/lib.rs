@@ -5,9 +5,7 @@
 pub mod engine;
 pub mod gameplay;
 pub mod inspector;
-pub mod overlay;
 pub mod stealth;
-pub mod vodka_host;
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -19,9 +17,9 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use six_sdk::abi::{
-    GameClockSnapshot, PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
-    WatchedActionV1, connect_core_from_plugin, disposition_from_u8, owner_from_u8,
-    resolve_six_mods_dir,
+    DevInspectorInputV1, GameClockSnapshot, PLUGIN_CHANNEL_INTERIORS, PerfMonitorState,
+    PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1, WatchedActionV1,
+    connect_core_from_plugin, disposition_from_u8, owner_from_u8, resolve_six_mods_dir,
 };
 use six_sdk::catalog::InteriorCatalog;
 use six_sdk::math::Vec3;
@@ -103,10 +101,24 @@ unsafe extern "system" fn on_tick(
         query_access: &query_fn,
     };
 
-    let mut input = overlay::take_input_snapshot();
+    let mut dev_in = DevInspectorInputV1::default();
+    let _ = unsafe { (st.api.poll_dev_inspector)(PLUGIN_CHANNEL_INTERIORS, &mut dev_in) };
+    let mut input = gameplay::UiInputSnapshot {
+        inspector_open_override: Some(dev_in.inspector_open),
+        perf_monitor: PerfMonitorState::from_u8(dev_in.perf_monitor),
+        f10_menu_open: dev_in.f10_menu_open,
+        nav_up: dev_in.nav_up,
+        nav_down: dev_in.nav_down,
+        nav_left: dev_in.nav_left,
+        nav_right: dev_in.nav_right,
+        nav_confirm: dev_in.nav_confirm,
+        nav_back: dev_in.nav_back,
+        ..Default::default()
+    };
     if !st.watched_actions.is_empty() {
         let _ = unsafe {
             (st.api.poll_input_actions)(
+                PLUGIN_CHANNEL_INTERIORS,
                 st.watched_actions.as_mut_ptr(),
                 st.watched_actions.len(),
             )
@@ -141,6 +153,7 @@ unsafe extern "system" fn on_tick(
     let prompt_bytes = hud.native_prompt.as_deref().unwrap_or("").as_bytes();
     let _ = unsafe {
         (st.api.submit_world_ui)(
+            PLUGIN_CHANNEL_INTERIORS,
             st.watched_actions.as_ptr(),
             st.watched_actions.len(),
             prompt_bytes.as_ptr().cast(),
@@ -149,7 +162,41 @@ unsafe extern "system" fn on_tick(
             hud.door_indicators.len(),
         )
     };
-    overlay::publish_hud(hud);
+    let tab_name = "MOD 01: INTERIORS";
+    let status_line = format!(
+        "Bag: {}/8 (${}) | Dirty: ${} | {:02}:00 | {}",
+        hud.carry_bag_items,
+        hud.carry_bag_value,
+        hud.dirty_cash,
+        hud.game_hour,
+        hud.nearest_summary
+    );
+    let rows_nl = hud
+        .inspector_lines
+        .iter()
+        .map(|(line, _)| line.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sel_row = hud
+        .inspector_lines
+        .iter()
+        .position(|(_, sel)| *sel)
+        .unwrap_or(0);
+    let radar_nl = hud.discovery_radar_lines.join("\n");
+    let _ = unsafe {
+        (st.api.publish_dev_inspector)(
+            PLUGIN_CHANNEL_INTERIORS,
+            tab_name.as_ptr().cast(),
+            tab_name.len(),
+            status_line.as_ptr().cast(),
+            status_line.len(),
+            rows_nl.as_ptr().cast(),
+            rows_nl.len(),
+            sel_row,
+            radar_nl.as_ptr().cast(),
+            radar_nl.len(),
+        )
+    };
     st.last_plan = plan;
     st.last_pos = kin.pos;
 
@@ -367,8 +414,6 @@ fn init_plugin() {
     {
         let _ = MAINT_THREAD.set(handle.thread().clone());
     }
-
-    overlay::start_overlay_thread();
 
     let vtable = PluginVTableV1 {
         abi_version: SIX_CORE_ABI_VERSION,

@@ -34,6 +34,10 @@ impl Vec3 {
         let dy = self.y - other.y;
         dx * dx + dy * dy
     }
+
+    pub fn distance(self, other: Self) -> f32 {
+        (self - other).length()
+    }
 }
 
 impl std::ops::Add for Vec3 {

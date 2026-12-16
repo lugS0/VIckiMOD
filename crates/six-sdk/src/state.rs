@@ -36,6 +36,60 @@ pub enum RelationshipMode {
     EstrangedSplit = 1,
 }
 
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryGateOverride {
+    #[default]
+    AutoCampaign = 0,
+    PostStoryEndgame = 1,
+    EarlyPreBuckMe = 2,
+}
+
+impl StoryGateOverride {
+    pub const ALL: [Self; 3] = [
+        Self::AutoCampaign,
+        Self::PostStoryEndgame,
+        Self::EarlyPreBuckMe,
+    ];
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::PostStoryEndgame,
+            2 => Self::EarlyPreBuckMe,
+            _ => Self::AutoCampaign,
+        }
+    }
+
+    pub fn from_env_val(val: Option<&str>) -> Option<Self> {
+        let raw = val?.trim();
+        if raw.eq_ignore_ascii_case("post_story")
+            || raw.eq_ignore_ascii_case("endgame")
+            || raw.eq_ignore_ascii_case("unlock_all")
+            || raw == "1"
+        {
+            Some(Self::PostStoryEndgame)
+        } else if raw.eq_ignore_ascii_case("pre_buckme")
+            || raw.eq_ignore_ascii_case("early")
+            || raw == "2"
+        {
+            Some(Self::EarlyPreBuckMe)
+        } else if raw.eq_ignore_ascii_case("auto") || raw == "0" {
+            Some(Self::AutoCampaign)
+        } else {
+            None
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::AutoCampaign => "Auto (Campaign)",
+            Self::PostStoryEndgame => "Post-Story (All Unlocked)",
+            Self::EarlyPreBuckMe => "Ch.1 Pre-BuckMe",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WalletLedger {
     pub dirty_cash: i64,
@@ -210,6 +264,8 @@ pub struct SidecarSaveFile {
     pub schema_version: u32,
     pub slot_name: String,
     pub relationship: RelationshipMode,
+    #[serde(default)]
+    pub story_gate_override: StoryGateOverride,
     pub wallets: BTreeMap<OwnerId, WalletLedger>,
     pub interiors: BTreeMap<u32, InteriorSaveRecord>,
     pub claims: BTreeMap<u32, OwnershipClaim>,
@@ -220,10 +276,14 @@ impl SidecarSaveFile {
         let mut wallets = BTreeMap::new();
         wallets.insert(OwnerId::Lucia, WalletLedger::default());
         wallets.insert(OwnerId::Jason, WalletLedger::default());
+        let story_gate_override =
+            StoryGateOverride::from_env_val(std::env::var("SIX_STORY_GATE_OVERRIDE").ok().as_deref())
+                .unwrap_or_default();
         Self {
             schema_version: 1,
             slot_name: slot_name.into(),
             relationship: RelationshipMode::SharedPortfolio,
+            story_gate_override,
             wallets,
             interiors: BTreeMap::new(),
             claims: BTreeMap::new(),

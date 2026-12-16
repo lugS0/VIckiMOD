@@ -10,7 +10,7 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
 
 | Component | Artifact | Role |
 | :--- | :--- | :--- |
-| `crates/six-sdk` | *(rlib)* | Shared C ABI (`SixCoreApiV1` v6), RAGE Z-up math, `SpatialGrid2D`, `JSAV` sidecar state, BLAKE3 Co-Op protocol |
+| `crates/six-sdk` | *(rlib)* | Shared C ABI (`SixCoreApiV1` v7), RAGE Z-up math, `SpatialGrid2D`, `JSAV` sidecar state, BLAKE3 Co-Op protocol |
 | `crates/six-core` | `six_core.dll` | Title image watcher, atomic RIP-safe detours (`v1.0.2.1`), live camera kinematics, wallet/SMS bus |
 | `plugins/six-interiors` | `six_interiors.asi` | Mod 01: 2-ring lookahead streaming, doors, entity sets, elevators, stealth, Dev Inspector |
 | `plugins/six-properties` | `six_properties.asi` | Mod 02: Full-campaign real estate, `_TRK_ADV` Chop Shop stripping, supply chains, laundering, opsec risks |
@@ -31,7 +31,7 @@ cargo clippy --offline --workspace --all-targets -- -D warnings
 python -I tools/test_build_interior_catalog.py
 python tools/build_interior_catalog.py --game-dir D:\Projects\Six\GTA6.Xbox.v1.0.2.1 --out catalog/generated/interiors_catalog.json
 
-# Build release binaries and stage six_core.dll + six_interiors.asi into vodka-runtime\mods
+# Build release binaries and stage six_core.dll + six_interiors.asi + six_properties.asi into vodka-runtime\mods
 powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1 -TargetModsDir D:\Projects\Six\vodka-runtime\mods
 ```
 
@@ -46,7 +46,15 @@ All gameplay controls bind to native RAGE 9 `INPUT_*` actions so custom `keymapp
 - **`~INPUT_SWITCH_SHOULDER~` (default `[X]` / D-Pad Left)**: Drop contraband carry bag.
 - **`~INPUT_REVEAL_HUD~` (default `[Z]` / D-Pad Down)**: Cycle elevator floor.
 - **`[F9]`**: Discovered Interiors Debug Radar, synced live with VODKA's 3-state analytics monitor (`Off -> Simple -> Full -> Off`).
-- **`[F11]`**: Toggle the **Mod 01 Dev Inspector & 2,590-Interior Teleport Browser** (deconflicted from VODKA `F7` First/Third-Person, `F8` Auto-Center, and `F10` Settings Menu; override via `SIX_INSPECTOR_VK`).
+- **`[F11]`**: Toggle the unified **Six-Mods Dev Inspector** (`[PgUp]` / `[PgDn]` switches between **Mod 01: Interiors** and **Mod 02: Properties**; deconflicted from VODKA `F7`, `F8`, `F10`; override via `SIX_INSPECTOR_VK`).
+
+### Mod 02 Stage 1 In-Game Controls (`six_properties.asi`)
+
+- **`~INPUT_LOOT~` (default `[E]` / Pad Y)**: At a `"For Sale"` sign, buy the garage/hideout; inside an occupied garage bay on foot, summon the stored vehicle; at an owned sign, summon the selected bay's vehicle.
+- **`~INPUT_VEH_HORN~` (default `[E]` in vehicle / Pad L3)**: Drive into any owned garage bay (`<= 4.5m`) and press to store/replace the vehicle cleanly across `<= 110m` / `>= 185m` streaming.
+- **`~INPUT_REVEAL_HUD~` (default `[Z]` / D-Pad Down)**: Cycle selected garage bay at an owned property sign.
+- **`~INPUT_DETONATE~` (default `[G]` / D-Pad Right)**: Press twice within 4s to remove a stored vehicle from a bay or sell an owned property (`75%` resale).
+- **`[F11]` -> `[PgDn]` (`MOD 02: PROPERTIES`)**: Toggle **Story Gate Override** (`Auto (Campaign)` / `Post-Story (All Unlocked)` / `Ch.1 Pre-BuckMe`, or set `SIX_STORY_GATE_OVERRIDE=post_story`), browse & teleport to all 22+ Leonida garages, buy/sell remotely, summon/store bays, spawn 7 verified test vehicles, and grant `+$250k BuckMe / +$50k Dirty` dev test funds.
 
 ---
 

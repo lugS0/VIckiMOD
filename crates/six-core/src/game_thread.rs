@@ -3,13 +3,16 @@
 //! `WantedSet`, `CLEAR_PLAYER_WANTED_LEVEL`, `ClockSet`, and ad-hoc native probes
 //! on the title's own update thread.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
-use six_sdk::abi::{DoorIndicatorV1, MAX_DOOR_INDICATORS, MAX_WATCHED_ACTIONS, WatchedActionV1};
+use six_sdk::abi::{
+    DoorIndicatorV1, MAX_DOOR_INDICATORS, MAX_WATCHED_ACTIONS, PlayerVehicleSnapshot,
+    WatchedActionV1,
+};
 use six_sdk::math::Vec3;
 
 use crate::natives::{
@@ -22,6 +25,25 @@ use crate::natives::{
 const CHEAT_QUEUE: u32 = 4;
 const ENTITY_ID_AT: usize = 0x9C;
 const ENTITY_FORWARD_AT: usize = 0x50;
+const CHEAT_VEH_DETACH_SENTINEL: u32 = 0x1_FFFF;
+const MODEL_WAIT_FRAMES: u32 = 300;
+const ENTITY_WAIT_FRAMES: u32 = 30;
+const SETTLE_POSE_FRAMES: u32 = 3;
+
+const INSPECTOR_SUPPRESS_ACTIONS: [u32; 12] = [
+    0x4CF8_71D0, // INPUT_PHONE
+    0xBD38_566B, // INPUT_CELLPHONE_UP
+    0xAAA3_B5DE, // INPUT_CELLPHONE_DOWN
+    0xB73B_CA77, // INPUT_CONTEXT
+    0x6319_DB71, // INPUT_CELLPHONE_LEFT
+    0x05CA_7C52, // INPUT_CELLPHONE_RIGHT
+    0xA65E_BAB4, // INPUT_CELLPHONE_SELECT
+    0xDEB3_4313, // INPUT_CELLPHONE_CANCEL
+    0xC7B5_340A, // INPUT_FRONTEND_UP
+    0x156F_7119, // INPUT_FRONTEND_DOWN
+    0x5B48_F938, // INPUT_FRONTEND_LEFT
+    0xAABD_B7DE, // INPUT_FRONTEND_RIGHT
+];
 
 #[repr(C)]
 struct DeferClosure {
@@ -40,6 +62,7 @@ pub enum GameThreadRequest {
     SetTime { hour: i32, minute: i32, second: i32 },
     ProbeNative { hash: u64, args: Vec<u64> },
     PostHudNotification(String),
+    DespawnVehicle(u32),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,6 +70,7 @@ pub struct ResolvedSites {
     pub cheats_update: Option<usize>,
     pub defer_fn: Option<usize>,
     pub cheat_dispatch: Option<usize>,
+    pub cheat_table: Option<usize>,
     pub player_ped_global: Option<usize>,
     pub wanted_set: Option<usize>,
     pub wanted_get: Option<usize>,
@@ -67,6 +91,16 @@ pub struct CachedBridgeAddrs {
     pub image_size: usize,
     pub cheat_dispatch_addr: Option<usize>,
     pub player_ped_rva: Option<usize>,
+    pub player_vehicle_rva: Option<usize>,
+    pub cheat_last_veh_id_rva: Option<usize>,
+    pub vehicle_spawn_fn: Option<usize>,
+    pub model_lookup_fn: Option<usize>,
+    pub model_request_fn: Option<usize>,
+    pub model_loaded_fn: Option<usize>,
+    pub model_release_fn: Option<usize>,
+    pub veh_from_entity_id_fn: Option<usize>,
+    pub delete_vehicle_fn: Option<usize>,
+    pub entity_to_script_handle_fn: Option<usize>,
     pub wanted_set_addr: Option<usize>,
     pub wanted_get_addr: Option<usize>,
     pub wanted_level_at: Option<usize>,
@@ -97,20 +131,60 @@ pub struct GameBridge {
 }
 
 #[derive(Default)]
-struct UiBridgeState {
+struct PluginUiChannel {
     watched: Vec<WatchedActionV1>,
-    active_prompt: String,
-    last_rendered_prompt: String,
+    prompt: String,
     indicators: Vec<DoorIndicatorV1>,
+}
+
+#[derive(Default)]
+struct UiBridgeState {
+    channels: BTreeMap<u32, PluginUiChannel>,
+    last_rendered_prompt: String,
+}
+
+#[derive(Debug, Clone)]
+struct VehicleSpawnJob {
+    tag: u64,
+    model_key: u64,
+    pos: Vec3,
+    heading_deg: f32,
+}
+
+#[derive(Debug, Clone)]
+enum VehicleSpawnPhase {
+    WaitingLoad {
+        job: VehicleSpawnJob,
+        handle: [u8; 16],
+        frames_left: u32,
+    },
+    WaitingEntity {
+        job: VehicleSpawnJob,
+        frames_left: u32,
+    },
+    SettlingPose {
+        job: VehicleSpawnJob,
+        entity_id: u32,
+        frames_left: u32,
+    },
 }
 
 static BRIDGE: Mutex<Option<GameBridge>> = Mutex::new(None);
 static REQUESTS: Mutex<VecDeque<GameThreadRequest>> = Mutex::new(VecDeque::new());
 static UI_STATE: Mutex<UiBridgeState> = Mutex::new(UiBridgeState {
-    watched: Vec::new(),
-    active_prompt: String::new(),
+    channels: BTreeMap::new(),
     last_rendered_prompt: String::new(),
-    indicators: Vec::new(),
+});
+static SPAWN_QUEUE: Mutex<VecDeque<VehicleSpawnJob>> = Mutex::new(VecDeque::new());
+static ACTIVE_SPAWN: Mutex<Option<VehicleSpawnPhase>> = Mutex::new(None);
+static COMPLETED_SPAWNS: Mutex<Vec<(u64, Result<u32, ()>)>> = Mutex::new(Vec::new());
+static SPAWN_WORK_ACTIVE: AtomicBool = AtomicBool::new(false);
+static LIVE_PLAYER_VEHICLE: Mutex<PlayerVehicleSnapshot> = Mutex::new(PlayerVehicleSnapshot {
+    in_vehicle: false,
+    entity_id: 0,
+    model_key: 0,
+    pos: Vec3::ZERO,
+    heading_deg: 0.0,
 });
 static PER_FRAME_UI_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_SAMPLE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -223,6 +297,7 @@ pub fn resolve_sites_from_pe(bytes: &[u8], image_size: usize, use_raw: bool) -> 
         cheats_update: resolve_place(&code, image_size, PAT_CHEATS, Take::At(16)),
         defer_fn: resolve_place(&code, image_size, PAT_DEFER, Take::Rel { at: 48, next: 52 }),
         cheat_dispatch: resolve_place(&code, image_size, PAT_CHEAT_DISPATCH, Take::At(0)),
+        cheat_table: resolve_place(&code, image_size, PAT_CHEAT_DISPATCH, Take::Rel { at: 27, next: 31 }),
         player_ped_global: resolve_place(&code, image_size, PAT_PED, Take::Rel { at: 7, next: 11 }),
         wanted_set: resolve_place(&code, image_size, PAT_WANTED, Take::Back(39)),
         wanted_get: resolve_place(&code, image_size, PAT_WANTED, Take::Rel { at: 25, next: 29 }),
@@ -238,6 +313,116 @@ pub fn resolve_sites_from_pe(bytes: &[u8], image_size: usize, use_raw: bool) -> 
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DerivedVehicleSites {
+    pub cheat_last_veh_id_rva: Option<usize>,
+    pub vehicle_spawn_rva: Option<usize>,
+    pub model_lookup_rva: Option<usize>,
+    pub model_request_rva: Option<usize>,
+    pub model_loaded_rva: Option<usize>,
+    pub model_release_rva: Option<usize>,
+    pub veh_from_entity_id_rva: Option<usize>,
+    pub delete_vehicle_rva: Option<usize>,
+    pub entity_to_script_handle_rva: Option<usize>,
+}
+
+fn read_u64_at(buf: &[u8], off: usize) -> Option<u64> {
+    let bytes: [u8; 8] = buf.get(off..off + 8)?.try_into().ok()?;
+    Some(u64::from_le_bytes(bytes))
+}
+
+fn read_rel32_target(buf: &[u8], rva: usize, op_len: usize, disp_off: usize, image_size: usize) -> Option<usize> {
+    let disp = i32::from_le_bytes(buf.get(rva + disp_off..rva + disp_off + 4)?.try_into().ok()?);
+    let target = (rva + op_len) as i64 + i64::from(disp);
+    usize::try_from(target).ok().filter(|&t| t > 0 && t < image_size)
+}
+
+pub fn derive_vehicle_sites(
+    img: &[u8],
+    base: usize,
+    image_size: usize,
+    cheat_table_rva: Option<usize>,
+    ped_fn_rva: Option<u32>,
+) -> DerivedVehicleSites {
+    let mut out = DerivedVehicleSites::default();
+    let img_len = img.len().min(image_size);
+
+    if let Some(tbl_rva) = cheat_table_rva
+        && tbl_rva + 16 * 8 <= img_len
+    {
+        let mut target_spawn: Option<usize> = None;
+        let mut seen = 0usize;
+        for slot in 7..16usize {
+            let Some(ptr) = read_u64_at(img, tbl_rva + slot * 8) else {
+                continue;
+            };
+            let hrva = if base != 0 && (ptr as usize) >= base && (ptr as usize) < base + img_len {
+                (ptr as usize) - base
+            } else if ptr >= 0x1_4000_0000 && (ptr as usize) < 0x1_4000_0000 + img_len {
+                (ptr as usize) - 0x1_4000_0000
+            } else {
+                continue;
+            };
+            let Some(code) = img.get(hrva..hrva + 19) else {
+                continue;
+            };
+            if code[..6] != [0x48, 0x83, 0xEC, 0x28, 0x48, 0xB9] || code[14] != 0xE8 {
+                continue;
+            }
+            let Some(spawn_rva) = read_rel32_target(img, hrva, 19, 15, img_len) else {
+                continue;
+            };
+            if target_spawn.is_some_and(|t| t != spawn_rva) {
+                target_spawn = None;
+                seen = 0;
+                break;
+            }
+            target_spawn = Some(spawn_rva);
+            seen += 1;
+        }
+
+        if let Some(sp) = target_spawn
+            && seen >= 2
+            && sp + 0x260 <= img_len
+            && img[sp + 0x22] == 0xE8
+            && img.get(sp + 0x3B..sp + 0x3D) == Some(&[0x8B, 0x0D][..])
+            && img[sp + 0x41] == 0xE8
+            && img[sp + 0x50] == 0xE8
+            && img[sp + 0x81] == 0xE8
+            && img[sp + 0x89] == 0xE8
+            && img[sp + 0x251] == 0xE8
+        {
+            out.vehicle_spawn_rva = Some(sp);
+            out.model_lookup_rva = read_rel32_target(img, sp + 0x22, 5, 1, img_len);
+            out.cheat_last_veh_id_rva = read_rel32_target(img, sp + 0x3B, 6, 2, img_len);
+            out.veh_from_entity_id_rva = read_rel32_target(img, sp + 0x41, 5, 1, img_len);
+            out.delete_vehicle_rva = read_rel32_target(img, sp + 0x50, 5, 1, img_len);
+            out.model_request_rva = read_rel32_target(img, sp + 0x81, 5, 1, img_len);
+            out.model_loaded_rva = read_rel32_target(img, sp + 0x89, 5, 1, img_len);
+            out.model_release_rva = read_rel32_target(img, sp + 0x251, 5, 1, img_len);
+        }
+    }
+
+    if let Some(ped_rva) = ped_fn_rva.map(|r| r as usize)
+        && let Some(slice) = img.get(ped_rva..ped_rva.saturating_add(0x60).min(img_len))
+    {
+        for i in 5..slice.len().saturating_sub(4) {
+            if slice[i - 5] == 0xE8 && slice[i..i + 4] == [0xC5, 0xF8, 0x10, 0x03] {
+                if let Some(helper_rva) = read_rel32_target(img, ped_rva + i - 5, 5, 1, img_len)
+                    && helper_rva + 0x22 <= img_len
+                    && img[helper_rva + 0x1D] == 0xE9
+                {
+                    out.entity_to_script_handle_rva =
+                        read_rel32_target(img, helper_rva + 0x1D, 5, 1, img_len);
+                }
+                break;
+            }
+        }
+    }
+
+    out
+}
+
 /// Initializes the game-thread bridge once the mapped image is running.
 ///
 /// # Safety
@@ -247,11 +432,23 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
     let sites = resolve_sites_from_pe(img, image_size, false);
     let natives = unsafe { Natives::scan_mapped(title_base, image_size) };
     let count = natives.len();
+    let ped_fn_rva = natives.find(PLAYER_PED_ID);
+    let v_sites = derive_vehicle_sites(img, title_base, image_size, sites.cheat_table, ped_fn_rva);
     let addrs = CachedBridgeAddrs {
         base: title_base,
         image_size,
         cheat_dispatch_addr: sites.cheat_dispatch.map(|r| title_base + r),
         player_ped_rva: sites.player_ped_global,
+        player_vehicle_rva: sites.player_vehicle_global,
+        cheat_last_veh_id_rva: v_sites.cheat_last_veh_id_rva,
+        vehicle_spawn_fn: v_sites.vehicle_spawn_rva.map(|r| title_base + r),
+        model_lookup_fn: v_sites.model_lookup_rva.map(|r| title_base + r),
+        model_request_fn: v_sites.model_request_rva.map(|r| title_base + r),
+        model_loaded_fn: v_sites.model_loaded_rva.map(|r| title_base + r),
+        model_release_fn: v_sites.model_release_rva.map(|r| title_base + r),
+        veh_from_entity_id_fn: v_sites.veh_from_entity_id_rva.map(|r| title_base + r),
+        delete_vehicle_fn: v_sites.delete_vehicle_rva.map(|r| title_base + r),
+        entity_to_script_handle_fn: v_sites.entity_to_script_handle_rva.map(|r| title_base + r),
         wanted_set_addr: sites.wanted_set.map(|r| title_base + r),
         wanted_get_addr: sites.wanted_get.map(|r| title_base + r),
         wanted_level_at: sites.wanted_level_at,
@@ -262,7 +459,7 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
         hud_help_mgr_addr: sites.hud_help_mgr.map(|r| title_base + r),
         hud_display_help_addr: sites.hud_display_help.map(|r| title_base + r),
         hud_clear_help_addr: sites.hud_clear_help.map(|r| title_base + r),
-        ped_fn: natives.find(PLAYER_PED_ID).map(|r| title_base + r as usize),
+        ped_fn: ped_fn_rva.map(|r| title_base + r as usize),
         get_coords_fn: natives.find(GET_ENTITY_COORDS).map(|r| title_base + r as usize),
         set_coords_fn: natives.find(SET_ENTITY_COORDS).map(|r| title_base + r as usize),
         set_heading_fn: natives.find(SET_ENTITY_HEADING).map(|r| title_base + r as usize),
@@ -316,11 +513,43 @@ pub fn last_probe() -> Option<(u64, [u64; 4])> {
     *LAST_PROBE.lock()
 }
 
-pub fn poll_watched_actions(out: &mut [WatchedActionV1]) -> usize {
+pub fn live_player_vehicle() -> PlayerVehicleSnapshot {
+    *LIVE_PLAYER_VEHICLE.lock()
+}
+
+pub fn request_vehicle_spawn(tag: u64, model_key: u64, pos: Vec3, heading_deg: f32) -> bool {
+    if BROKEN.load(Ordering::Relaxed) || BRIDGE.lock().is_none() || model_key == 0 {
+        return false;
+    }
+    SPAWN_QUEUE.lock().push_back(VehicleSpawnJob {
+        tag,
+        model_key,
+        pos,
+        heading_deg,
+    });
+    SPAWN_WORK_ACTIVE.store(true, Ordering::Release);
+    true
+}
+
+pub fn poll_vehicle_spawn_result(tag: u64) -> Option<Result<u32, ()>> {
+    let mut done = COMPLETED_SPAWNS.lock();
+    let idx = done.iter().position(|(t, _)| *t == tag)?;
+    Some(done.remove(idx).1)
+}
+
+pub fn poll_watched_actions(channel_id: u32, out: &mut [WatchedActionV1]) -> usize {
     let mut ui = UI_STATE.lock();
     let mut matched = 0usize;
+    let Some(ch) = ui.channels.get_mut(&channel_id) else {
+        for dst in out.iter_mut() {
+            dst.pressed = false;
+            dst.just_pressed = false;
+            dst.just_released = false;
+        }
+        return 0;
+    };
     for dst in out.iter_mut() {
-        if let Some(src) = ui
+        if let Some(src) = ch
             .watched
             .iter_mut()
             .find(|w| w.action_hash == dst.action_hash)
@@ -341,18 +570,33 @@ pub fn poll_watched_actions(out: &mut [WatchedActionV1]) -> usize {
 }
 
 pub fn submit_world_ui(
+    channel_id: u32,
     watched: &[WatchedActionV1],
     prompt: &str,
     indicators: &[DoorIndicatorV1],
 ) -> bool {
     let mut ui = UI_STATE.lock();
+    if watched.is_empty() && prompt.is_empty() && indicators.is_empty() {
+        if let Some(existing) = ui.channels.get(&channel_id) {
+            if existing.watched.is_empty()
+                && existing.prompt.is_empty()
+                && existing.indicators.is_empty()
+            {
+                return true;
+            }
+        } else {
+            return true;
+        }
+    }
+
     let mut next_watched = Vec::with_capacity(watched.len().min(MAX_WATCHED_ACTIONS));
+    let prev_watched = ui
+        .channels
+        .get(&channel_id)
+        .map(|c| c.watched.as_slice())
+        .unwrap_or(&[]);
     for w in watched.iter().take(MAX_WATCHED_ACTIONS) {
-        if let Some(prev) = ui
-            .watched
-            .iter()
-            .find(|old| old.action_hash == w.action_hash)
-        {
+        if let Some(prev) = prev_watched.iter().find(|old| old.action_hash == w.action_hash) {
             next_watched.push(WatchedActionV1 {
                 action_hash: w.action_hash,
                 suppress_vanilla: w.suppress_vanilla,
@@ -370,16 +614,19 @@ pub fn submit_world_ui(
             });
         }
     }
-    ui.watched = next_watched;
-    ui.active_prompt.clear();
-    ui.active_prompt.push_str(prompt);
-    ui.indicators.clear();
-    ui.indicators
+
+    let ch = ui.channels.entry(channel_id).or_default();
+    ch.watched = next_watched;
+    ch.prompt.clear();
+    ch.prompt.push_str(prompt);
+    ch.indicators.clear();
+    ch.indicators
         .extend(indicators.iter().copied().take(MAX_DOOR_INDICATORS));
-    let active = !ui.watched.is_empty()
-        || !ui.active_prompt.is_empty()
-        || !ui.indicators.is_empty()
-        || !ui.last_rendered_prompt.is_empty();
+
+    let active = ui.channels.values().any(|c| {
+        !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty()
+    }) || !ui.last_rendered_prompt.is_empty()
+        || crate::dev_overlay::is_inspector_blocking_game_pad();
     PER_FRAME_UI_ACTIVE.store(active, Ordering::Release);
     true
 }
@@ -406,6 +653,8 @@ pub extern "system" fn hook_cheats_update() {
         return;
     }
     let needs_work = PER_FRAME_UI_ACTIVE.load(Ordering::Acquire)
+        || SPAWN_WORK_ACTIVE.load(Ordering::Acquire)
+        || crate::dev_overlay::is_inspector_blocking_game_pad()
         || seq.is_multiple_of(6)
         || PENDING_REQ_COUNT.load(Ordering::Acquire) != 0;
     if !needs_work {
@@ -537,10 +786,52 @@ fn run_deferred_body() {
                 LIVE_WANTED.store(stars.clamp(0, 6) as u8, Ordering::Relaxed);
             }
         }
+
+        // Sample live player vehicle (entity_id, archetype +0x60 model_key, world pos, heading).
+        let mut pveh = PlayerVehicleSnapshot::default();
+        if let Some(veh_ptr) = addrs
+            .player_vehicle_rva
+            .and_then(|r| unsafe {
+                crate::memory::read_in_image::<usize>(addrs.base, addrs.image_size, r)
+            })
+            .filter(|&p| p > 0x10000)
+        {
+            pveh.in_vehicle = true;
+            pveh.entity_id = crate::memory::peek_val::<u32>(veh_ptr + ENTITY_ID_AT).unwrap_or(0);
+            if let Some(arch_ptr) = crate::memory::peek_val::<usize>(veh_ptr + 0x20).filter(|&a| a > 0x10000) {
+                pveh.model_key = crate::memory::peek_val::<u64>(arch_ptr + 0x60).unwrap_or(0);
+            }
+            if let Some(fwd) = crate::memory::peek_val::<[f32; 3]>(veh_ptr + ENTITY_FORWARD_AT)
+                && fwd[0].is_finite()
+                && fwd[1].is_finite()
+                && (fwd[0].abs() > 1e-4 || fwd[1].abs() > 1e-4)
+            {
+                pveh.heading_deg = (-fwd[0]).atan2(fwd[1]).to_degrees().rem_euclid(360.0);
+            }
+            if let (Some(e2s_fn), Some(gc_fn)) = (addrs.entity_to_script_handle_fn, addrs.get_coords_fn) {
+                let mut h16 = [0u64; 2];
+                let e2s: unsafe extern "system" fn(usize, *mut [u64; 2], u32) =
+                    unsafe { std::mem::transmute(e2s_fn) };
+                unsafe { e2s(veh_ptr, &mut h16, 2) };
+                if h16[0] != 0 {
+                    let out = unsafe { call_native(gc_fn, &[h16[0], h16[1], 1]) };
+                    let x = f32::from_bits(out[0] as u32);
+                    let y = f32::from_bits((out[0] >> 32) as u32);
+                    let z = f32::from_bits(out[1] as u32);
+                    if x.is_finite() && y.is_finite() && z.is_finite() {
+                        pveh.pos = Vec3::new(x, y, z);
+                    }
+                }
+            }
+        }
+        *LIVE_PLAYER_VEHICLE.lock() = pveh;
     }
 
     if player_ped.is_some() {
         run_per_frame_ui_and_input(&addrs);
+        if SPAWN_WORK_ACTIVE.load(Ordering::Acquire) {
+            run_vehicle_spawn_tick(&addrs);
+        }
     }
 
     if PENDING_REQ_COUNT.load(Ordering::Acquire) == 0 {
@@ -666,30 +957,258 @@ fn run_deferred_body() {
                     }
                 }
             }
+            GameThreadRequest::DespawnVehicle(entity_id) => {
+                if entity_id != 0
+                    && let (Some(get_veh_fn), Some(del_fn)) =
+                        (addrs.veh_from_entity_id_fn, addrs.delete_vehicle_fn)
+                {
+                    let current_veh_ptr = addrs
+                        .player_vehicle_rva
+                        .and_then(|r| unsafe {
+                            crate::memory::read_in_image::<usize>(addrs.base, addrs.image_size, r)
+                        })
+                        .filter(|&p| p > 0x10000);
+                    let getter: unsafe extern "system" fn(u32) -> usize =
+                        unsafe { std::mem::transmute(get_veh_fn) };
+                    let veh_ptr = unsafe { getter(entity_id) };
+                    if veh_ptr > 0x10000 && Some(veh_ptr) != current_veh_ptr {
+                        let deleter: unsafe extern "system" fn(usize, u32) =
+                            unsafe { std::mem::transmute(del_fn) };
+                        unsafe { deleter(veh_ptr, 0) };
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn push_spawn_result(tag: u64, res: Result<u32, ()>) {
+    let mut done = COMPLETED_SPAWNS.lock();
+    if done.len() >= 32 {
+        let _ = done.remove(0);
+    }
+    done.push((tag, res));
+}
+
+fn run_vehicle_spawn_tick(addrs: &CachedBridgeAddrs) {
+    let (
+        Some(lookup_fn),
+        Some(req_fn),
+        Some(loaded_fn),
+        Some(rel_fn),
+        Some(spawn_fn),
+        Some(last_id_rva),
+    ) = (
+        addrs.model_lookup_fn,
+        addrs.model_request_fn,
+        addrs.model_loaded_fn,
+        addrs.model_release_fn,
+        addrs.vehicle_spawn_fn,
+        addrs.cheat_last_veh_id_rva,
+    )
+    else {
+        let mut q = SPAWN_QUEUE.lock();
+        while let Some(job) = q.pop_front() {
+            push_spawn_result(job.tag, Err(()));
+        }
+        SPAWN_WORK_ACTIVE.store(false, Ordering::Release);
+        return;
+    };
+
+    let mut active = ACTIVE_SPAWN.lock();
+    if active.is_none() {
+        let Some(job) = SPAWN_QUEUE.lock().pop_front() else {
+            SPAWN_WORK_ACTIVE.store(false, Ordering::Release);
+            return;
+        };
+        let mut index = 0x3F_FFFFu32;
+        let lookup: unsafe extern "system" fn(u64, *mut u32, u32) -> usize =
+            unsafe { std::mem::transmute(lookup_fn) };
+        unsafe { lookup(job.model_key, &mut index, 0) };
+        if (!index & 0x3F_FFFF) == 0 {
+            push_spawn_result(job.tag, Err(()));
+            return;
+        }
+        let mut handle = [0u8; 16];
+        let request: unsafe extern "system" fn(*mut u8, u32) -> *mut u8 =
+            unsafe { std::mem::transmute(req_fn) };
+        unsafe { request(handle.as_mut_ptr(), index) };
+        *active = Some(VehicleSpawnPhase::WaitingLoad {
+            job,
+            handle,
+            frames_left: MODEL_WAIT_FRAMES,
+        });
+    }
+
+    let phase = active.take();
+    match phase {
+        Some(VehicleSpawnPhase::WaitingLoad {
+            job,
+            mut handle,
+            frames_left,
+        }) => {
+            let loaded: unsafe extern "system" fn(*mut u8) -> bool =
+                unsafe { std::mem::transmute(loaded_fn) };
+            let release: unsafe extern "system" fn(*mut u8) =
+                unsafe { std::mem::transmute(rel_fn) };
+            if unsafe { loaded(handle.as_mut_ptr()) } {
+                let last_ptr = (addrs.base + last_id_rva) as *mut u32;
+                unsafe { last_ptr.write_volatile(CHEAT_VEH_DETACH_SENTINEL) };
+                let spawn: unsafe extern "system" fn(u64) =
+                    unsafe { std::mem::transmute(spawn_fn) };
+                unsafe {
+                    spawn(job.model_key);
+                    release(handle.as_mut_ptr());
+                }
+                let eid = unsafe { last_ptr.read_volatile() };
+                if (eid & CHEAT_VEH_DETACH_SENTINEL) != CHEAT_VEH_DETACH_SENTINEL && eid != 0 {
+                    unsafe { last_ptr.write_volatile(CHEAT_VEH_DETACH_SENTINEL) };
+                    place_vehicle_pose(addrs, eid, job.pos, job.heading_deg);
+                    *active = Some(VehicleSpawnPhase::SettlingPose {
+                        job,
+                        entity_id: eid,
+                        frames_left: SETTLE_POSE_FRAMES,
+                    });
+                } else {
+                    *active = Some(VehicleSpawnPhase::WaitingEntity {
+                        job,
+                        frames_left: ENTITY_WAIT_FRAMES,
+                    });
+                }
+            } else if frames_left <= 1 {
+                unsafe { release(handle.as_mut_ptr()) };
+                push_spawn_result(job.tag, Err(()));
+            } else {
+                *active = Some(VehicleSpawnPhase::WaitingLoad {
+                    job,
+                    handle,
+                    frames_left: frames_left - 1,
+                });
+            }
+        }
+        Some(VehicleSpawnPhase::WaitingEntity { job, frames_left }) => {
+            let last_ptr = (addrs.base + last_id_rva) as *mut u32;
+            let eid = unsafe { last_ptr.read_volatile() };
+            if (eid & CHEAT_VEH_DETACH_SENTINEL) != CHEAT_VEH_DETACH_SENTINEL && eid != 0 {
+                unsafe { last_ptr.write_volatile(CHEAT_VEH_DETACH_SENTINEL) };
+                place_vehicle_pose(addrs, eid, job.pos, job.heading_deg);
+                *active = Some(VehicleSpawnPhase::SettlingPose {
+                    job,
+                    entity_id: eid,
+                    frames_left: SETTLE_POSE_FRAMES,
+                });
+            } else if frames_left <= 1 {
+                push_spawn_result(job.tag, Err(()));
+            } else {
+                *active = Some(VehicleSpawnPhase::WaitingEntity {
+                    job,
+                    frames_left: frames_left - 1,
+                });
+            }
+        }
+        Some(VehicleSpawnPhase::SettlingPose {
+            job,
+            entity_id,
+            frames_left,
+        }) => {
+            place_vehicle_pose(addrs, entity_id, job.pos, job.heading_deg);
+            if frames_left <= 1 {
+                push_spawn_result(job.tag, Ok(entity_id));
+            } else {
+                *active = Some(VehicleSpawnPhase::SettlingPose {
+                    job,
+                    entity_id,
+                    frames_left: frames_left - 1,
+                });
+            }
+        }
+        None => {}
+    }
+
+    let still_busy = active.is_some() || !SPAWN_QUEUE.lock().is_empty();
+    SPAWN_WORK_ACTIVE.store(still_busy, Ordering::Release);
+}
+
+fn place_vehicle_pose(addrs: &CachedBridgeAddrs, entity_id: u32, pos: Vec3, heading_deg: f32) {
+    let (Some(get_veh_fn), Some(e2s_fn), Some(set_coords_fn)) = (
+        addrs.veh_from_entity_id_fn,
+        addrs.entity_to_script_handle_fn,
+        addrs.set_coords_fn,
+    ) else {
+        return;
+    };
+    let getter: unsafe extern "system" fn(u32) -> usize =
+        unsafe { std::mem::transmute(get_veh_fn) };
+    let veh_ptr = unsafe { getter(entity_id) };
+    if veh_ptr <= 0x10000 {
+        return;
+    }
+    let mut h16 = [0u64; 2];
+    let e2s: unsafe extern "system" fn(usize, *mut [u64; 2], u32) =
+        unsafe { std::mem::transmute(e2s_fn) };
+    unsafe { e2s(veh_ptr, &mut h16, 2) };
+    if h16[0] == 0 {
+        return;
+    }
+    let xy = u64::from(pos.x.to_bits()) | (u64::from(pos.y.to_bits()) << 32);
+    let z = u64::from(pos.z.to_bits());
+    unsafe {
+        call_native(set_coords_fn, &[h16[0], h16[1], xy, z, 0, 0, 0, 1, 0]);
+    }
+    if let Some(sh_fn) = addrs.set_heading_fn {
+        unsafe {
+            call_native(sh_fn, &[h16[0], h16[1], u64::from(heading_deg.to_bits())]);
         }
     }
 }
 
 fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
-    let (watched_snap, indicators_snap, active_prompt, last_prompt) = {
+    let (watched_union, indicators_snap, active_prompt, last_prompt) = {
         let ui = UI_STATE.lock();
-        let watched: Vec<(u32, bool, bool)> = ui
-            .watched
-            .iter()
-            .map(|w| (w.action_hash, w.suppress_vanilla, w.pressed))
+        let mut merged: Vec<(u32, bool, bool)> = Vec::new();
+        for ch in ui.channels.values() {
+            for w in &ch.watched {
+                if let Some(existing) = merged.iter_mut().find(|e| e.0 == w.action_hash) {
+                    existing.1 |= w.suppress_vanilla;
+                    existing.2 |= w.pressed;
+                } else {
+                    merged.push((w.action_hash, w.suppress_vanilla, w.pressed));
+                }
+            }
+        }
+        if crate::dev_overlay::is_inspector_blocking_game_pad() {
+            for &hash in &INSPECTOR_SUPPRESS_ACTIONS {
+                if let Some(existing) = merged.iter_mut().find(|e| e.0 == hash) {
+                    existing.1 = true;
+                } else {
+                    merged.push((hash, true, false));
+                }
+            }
+        }
+
+        let mut indicators = Vec::with_capacity(MAX_DOOR_INDICATORS);
+        for ch in ui.channels.values() {
+            for &ind in &ch.indicators {
+                if indicators.len() >= MAX_DOOR_INDICATORS {
+                    break;
+                }
+                indicators.push(ind);
+            }
+        }
+
+        let prompts: Vec<&str> = ui
+            .channels
+            .values()
+            .map(|c| c.prompt.trim())
+            .filter(|p| !p.is_empty())
             .collect();
-        (
-            watched,
-            ui.indicators.clone(),
-            ui.active_prompt.clone(),
-            ui.last_rendered_prompt.clone(),
-        )
+        (merged, indicators, prompts.join("\n"), ui.last_rendered_prompt.clone())
     };
 
     // 1. Poll watched PAD::* actions (and suppress vanilla actions when prompted).
-    if !watched_snap.is_empty() {
-        let mut updates = Vec::with_capacity(watched_snap.len());
-        for (hash, suppress, prev_pressed) in watched_snap {
+    if !watched_union.is_empty() {
+        let mut updates = Vec::with_capacity(watched_union.len());
+        for (hash, suppress, prev_pressed) in watched_union {
             if suppress && let Some(dis_fn) = addrs.pad_disable_fn {
                 unsafe { call_native(dis_fn, &[0, u64::from(hash), 1]) };
             }
@@ -704,16 +1223,18 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             updates.push((hash, now_pressed, jp, jr));
         }
         let mut ui = UI_STATE.lock();
-        for (hash, now_pressed, jp, jr) in updates {
-            if let Some(entry) = ui.watched.iter_mut().find(|w| w.action_hash == hash) {
-                entry.pressed = now_pressed;
-                entry.just_pressed |= jp;
-                entry.just_released |= jr;
+        for ch in ui.channels.values_mut() {
+            for &(hash, now_pressed, jp, jr) in &updates {
+                if let Some(entry) = ch.watched.iter_mut().find(|w| w.action_hash == hash) {
+                    entry.pressed = now_pressed;
+                    entry.just_pressed |= jp;
+                    entry.just_released |= jr;
+                }
             }
         }
     }
 
-    // 2. Render in-game 3D door open indicators via CVisualMarkers::Add (RGBA in 0.0..=1.0).
+    // 2. Render in-game 3D world markers via CVisualMarkers::Add (RGBA in 0.0..=1.0).
     if let Some(dm_fn) = addrs.draw_marker_fn {
         for ind in indicators_snap {
             if ind.alpha == 0 {
@@ -721,10 +1242,13 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             }
             let z = ind.pos.z + 0.35;
             let xy = u64::from(ind.pos.x.to_bits()) | (u64::from(ind.pos.y.to_bits()) << 32);
-            let (r, g, b) = if ind.state == 0 {
-                (0.30_f32, 0.92_f32, 0.55_f32)
-            } else {
-                (0.96_f32, 0.65_f32, 0.18_f32)
+            let (r, g, b) = match ind.state {
+                0 => (0.30_f32, 0.92_f32, 0.55_f32), // OpenUnlocked (Green)
+                1 => (0.96_f32, 0.65_f32, 0.18_f32), // LockedBreachable (Amber)
+                2 => (0.24_f32, 0.78_f32, 0.98_f32), // PropertyForSaleLegal (Sky Cyan)
+                3 => (0.98_f32, 0.80_f32, 0.22_f32), // PropertyForSaleDirty (Gold)
+                4 => (0.32_f32, 0.60_f32, 0.96_f32), // GarageBayEmpty (Cool Blue)
+                _ => (0.20_f32, 0.90_f32, 0.75_f32), // GarageBayOccupied (Emerald Cyan)
             };
             let a = (f32::from(ind.alpha) / 255.0).clamp(0.0, 1.0);
             let scale = u64::from(0.22_f32.to_bits());
@@ -792,8 +1316,9 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             }
             let mut ui = UI_STATE.lock();
             ui.last_rendered_prompt.clear();
-            let still_active =
-                !ui.watched.is_empty() || !ui.active_prompt.is_empty() || !ui.indicators.is_empty();
+            let still_active = ui.channels.values().any(|c| {
+                !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty()
+            }) || crate::dev_overlay::is_inspector_blocking_game_pad();
             PER_FRAME_UI_ACTIVE.store(still_active, Ordering::Release);
         }
     }
@@ -807,6 +1332,7 @@ mod tests {
     fn watched_action_latches_survive_submit_and_clear_on_poll() {
         let hash = 0x41AC_83D1;
         submit_world_ui(
+            1,
             &[WatchedActionV1 {
                 action_hash: hash,
                 suppress_vanilla: true,
@@ -815,17 +1341,31 @@ mod tests {
             "~INPUT_LOOT~ Enter",
             &[],
         );
+        submit_world_ui(
+            2,
+            &[WatchedActionV1 {
+                action_hash: hash,
+                suppress_vanilla: false,
+                ..Default::default()
+            }],
+            "~INPUT_LOOT~ Buy Garage",
+            &[],
+        );
         assert!(PER_FRAME_UI_ACTIVE.load(Ordering::Acquire));
 
         {
             let mut ui = UI_STATE.lock();
-            let entry = ui.watched.iter_mut().find(|w| w.action_hash == hash).unwrap();
-            entry.pressed = true;
-            entry.just_pressed = true;
+            for ch in ui.channels.values_mut() {
+                if let Some(entry) = ch.watched.iter_mut().find(|w| w.action_hash == hash) {
+                    entry.pressed = true;
+                    entry.just_pressed = true;
+                }
+            }
         }
 
-        // Re-submitting watched list must preserve unconsumed just_pressed latch.
+        // Re-submitting channel 1 preserves its unconsumed just_pressed latch.
         submit_world_ui(
+            1,
             &[WatchedActionV1 {
                 action_hash: hash,
                 suppress_vanilla: false,
@@ -835,22 +1375,88 @@ mod tests {
             &[],
         );
 
-        let mut polled = [WatchedActionV1 {
+        let mut polled1 = [WatchedActionV1 {
             action_hash: hash,
             ..Default::default()
         }];
-        assert_eq!(poll_watched_actions(&mut polled), 1);
-        assert!(polled[0].pressed);
-        assert!(polled[0].just_pressed);
+        let mut polled2 = [WatchedActionV1 {
+            action_hash: hash,
+            ..Default::default()
+        }];
+        assert_eq!(poll_watched_actions(1, &mut polled1), 1);
+        assert!(polled1[0].pressed);
+        assert!(polled1[0].just_pressed);
 
-        // Second poll sees pressed=true but just_pressed consumed.
-        assert_eq!(poll_watched_actions(&mut polled), 1);
-        assert!(polled[0].pressed);
-        assert!(!polled[0].just_pressed);
+        // Channel 2 must still have its independent just_pressed latch!
+        assert_eq!(poll_watched_actions(2, &mut polled2), 1);
+        assert!(polled2[0].pressed);
+        assert!(polled2[0].just_pressed);
 
-        // Clearing everything resets PER_FRAME_UI_ACTIVE.
-        submit_world_ui(&[], "", &[]);
+        // Second poll on channel 1 sees pressed=true but just_pressed consumed.
+        assert_eq!(poll_watched_actions(1, &mut polled1), 1);
+        assert!(polled1[0].pressed);
+        assert!(!polled1[0].just_pressed);
+
+        // Clearing all channels resets PER_FRAME_UI_ACTIVE.
+        submit_world_ui(1, &[], "", &[]);
+        submit_world_ui(2, &[], "", &[]);
         assert!(!PER_FRAME_UI_ACTIVE.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn derives_vehicle_bridge_sites_from_synthetic_pe() {
+        let mut img = vec![0u8; 0x3000];
+        let tbl_rva = 0x100usize;
+        let handler1_rva = 0x400usize;
+        let handler2_rva = 0x440usize;
+        let spawn_rva = 0x800usize;
+
+        // Slots 8 and 9 point to handler1 and handler2
+        img[tbl_rva + 8 * 8..tbl_rva + 9 * 8]
+            .copy_from_slice(&(0x1_4000_0000u64 + handler1_rva as u64).to_le_bytes());
+        img[tbl_rva + 9 * 8..tbl_rva + 10 * 8]
+            .copy_from_slice(&(0x1_4000_0000u64 + handler2_rva as u64).to_le_bytes());
+
+        for hrva in [handler1_rva, handler2_rva] {
+            img[hrva..hrva + 6].copy_from_slice(&[0x48, 0x83, 0xEC, 0x28, 0x48, 0xB9]);
+            img[hrva + 14] = 0xE8;
+            let rel = (spawn_rva as i32) - ((hrva + 19) as i32);
+            img[hrva + 15..hrva + 19].copy_from_slice(&rel.to_le_bytes());
+        }
+
+        let put_call = |buf: &mut [u8], at: usize, target: usize| {
+            buf[at] = 0xE8;
+            let rel = (target as i32) - ((at + 5) as i32);
+            buf[at + 1..at + 5].copy_from_slice(&rel.to_le_bytes());
+        };
+        put_call(&mut img, spawn_rva + 0x22, 0x1000);
+        img[spawn_rva + 0x3B..spawn_rva + 0x3D].copy_from_slice(&[0x8B, 0x0D]);
+        let eid_rel = (0x2000i32) - ((spawn_rva + 0x3B + 6) as i32);
+        img[spawn_rva + 0x3D..spawn_rva + 0x41].copy_from_slice(&eid_rel.to_le_bytes());
+        put_call(&mut img, spawn_rva + 0x41, 0x1100);
+        put_call(&mut img, spawn_rva + 0x50, 0x1200);
+        put_call(&mut img, spawn_rva + 0x81, 0x1300);
+        put_call(&mut img, spawn_rva + 0x89, 0x1400);
+        put_call(&mut img, spawn_rva + 0x251, 0x1500);
+
+        let ped_rva = 0x1800usize;
+        let helper_rva = 0x1900usize;
+        put_call(&mut img, ped_rva + 0x10, helper_rva);
+        img[ped_rva + 0x15..ped_rva + 0x19].copy_from_slice(&[0xC5, 0xF8, 0x10, 0x03]);
+        img[helper_rva + 0x1D] = 0xE9;
+        let e2s_rel = (0x1A00i32) - ((helper_rva + 0x1D + 5) as i32);
+        img[helper_rva + 0x1E..helper_rva + 0x22].copy_from_slice(&e2s_rel.to_le_bytes());
+
+        let derived = derive_vehicle_sites(&img, 0, img.len(), Some(tbl_rva), Some(ped_rva as u32));
+        assert_eq!(derived.vehicle_spawn_rva, Some(spawn_rva));
+        assert_eq!(derived.model_lookup_rva, Some(0x1000));
+        assert_eq!(derived.cheat_last_veh_id_rva, Some(0x2000));
+        assert_eq!(derived.veh_from_entity_id_rva, Some(0x1100));
+        assert_eq!(derived.delete_vehicle_rva, Some(0x1200));
+        assert_eq!(derived.model_request_rva, Some(0x1300));
+        assert_eq!(derived.model_loaded_rva, Some(0x1400));
+        assert_eq!(derived.model_release_rva, Some(0x1500));
+        assert_eq!(derived.entity_to_script_handle_rva, Some(0x1A00));
     }
 
     #[test]

@@ -115,3 +115,19 @@ There are **no** nagging recurring property-tax/utility arrears; all risk is act
 | 11 | **Legitimate Property Risks** | Heat-bleed search warrants & gang hits on homes + over-laundering audits & turf shakedowns on legal fronts + opportunistic NPC home burglaries (no nagging tax/utility arrears). |
 | 12 | **Fleet & Tracker Persistence** | Physical bays save exact mods/paint/plates/fuel; legally bought & Chop-Shop tracker-stripped (`_TRK_ADV`) vehicles get `Scooter Bros`, Impound, and `BuckMe` insurance; raw stolen cars stay uninsured and bleed heat. |
 | 13 | **Management UX & Alerts** | On-site upgrade desks + HQ Office Desk/Laptop for routes + read-only phone status + quiet SMS alerts for raids/burglaries (no forced phone calls), with player intervention or guard auto-resolve. |
+
+---
+
+## 10. Staged Implementation Roadmap & Stage 1 Status
+
+Mod 02 (`six_properties.asi`) is being built and shipped in 5 playable stages:
+
+1. **Stage 1 (Implemented):** **Garages, Multi-Bay Physical Vehicle Storage & Story-End Gate Override**
+   - Multi-plugin `six_core.dll` World UI multiplexing (`PLUGIN_CHANNEL_INTERIORS = 1`, `PLUGIN_CHANNEL_PROPERTIES = 2`) + unified `[F11]` Dev Inspector (`[PgUp]`/`[PgDn]` tab switching) and `[F9]` Debug Radar.
+   - Verified `v1.0.2.1` physical vehicle bridge in `six_core.dll`: live `*player_vehicle_global` telemetry (`64-bit model_key` + `entity_id`), 3-phase `MODEL_LOOKUP` -> `MODEL_REQUEST` -> `MODEL_LOADED` -> `vehicle_spawn_fn` -> detach `[cheat_last_veh_id] = 0x1_FFFF` -> `EntityToScriptHandle` + `SET_ENTITY_COORDS` / `SET_ENTITY_HEADING` bay placement, and safe `DeleteVehicle` despawn.
+   - `22` real Leonida garages/safehouses/hideouts (`60+` physical bays) mapped to `interiors_catalog.json` MLOs (`leonida_properties.json`), claiming Mod 01 interiors on purchase.
+   - Persistent `StoryGateOverride` (`AutoCampaign` / `PostStoryEndgame` / `EarlyPreBuckMe`) in `<slot>.six-mods.json` + `SIX_STORY_GATE_OVERRIDE` env var + `[F11]` Tab 2 controls (Story Gate Override, Garage Teleport Browser, Buy/Sell, Bay Summon/Store, 7-Model Test Vehicle Spawner, and `+$250k BuckMe / +$50k Dirty` Dev Funds Grant).
+2. **Stage 2 (Planned):** Cars, Chop Shops (`_TRK_ADV` tracker stripping & clean plates), `Scooter Bros` curb delivery, Police Impound / `BuckMe` insurance recovery, and raw stolen-car heat bleed.
+3. **Stage 3 (Planned):** Residential homes, apartments, penthouses, marinas & hangars + weekly ~15–20% rotating `"For Sale"` market + Jason/Lucia `SharedPortfolio` vs. `EstrangedSplit` lockout & Guest Keys.
+4. **Stage 4 (Planned):** On-site renovations (`CMloEntitySet`), Contraband Stash Vaults (Mod 01 carry-bag bulk storage), Fence Couriers, Hidden Safes & Home Security Upgrades.
+5. **Stage 5 (Planned):** Criminal Empire (`39 Compounds & Shop Fronts`), physical raid claims, autonomous supply-chain runners, money laundering (`Dirty Cash` -> Clean `BuckMe`), and systemic opsec risks / quiet SMS alerts.

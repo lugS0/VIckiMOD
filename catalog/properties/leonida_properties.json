@@ -13,28 +13,32 @@
       "enterprise_hash": 0,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "driveway", "pos": { "x": -6115.0, "y": 3174.0, "z": 4.0 } }
+        { "bay_id": 1, "kind": "driveway", "pos": { "x": -6115.0, "y": 3174.0, "z": 4.0 }, "heading_deg": 45.0 }
       ]
     },
     {
       "property_id": 1002,
-      "placement_id": 1002,
+      "placement_id": 454,
       "name": "7th Avenue Garage",
       "kind": "legitimate_garage",
       "price": 85000,
-      "pos": { "x": -780.0, "y": 420.0, "z": 3.5 },
+      "pos": { "x": -1234.66, "y": -2626.13, "z": 5.0 },
       "rotating_pool": false,
       "story_protect_flag": null,
       "enterprise_hash": 0,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "garage", "pos": { "x": -778.0, "y": 418.0, "z": 3.5 } },
-        { "bay_id": 2, "kind": "garage", "pos": { "x": -774.0, "y": 418.0, "z": 3.5 } }
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -1248.5, "y": -2605.5, "z": 2.6 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -1244.8, "y": -2605.5, "z": 2.6 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -1241.1, "y": -2605.5, "z": 2.6 }, "heading_deg": 0.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": -1248.5, "y": -2598.5, "z": 2.6 }, "heading_deg": 180.0 },
+        { "bay_id": 5, "kind": "garage", "pos": { "x": -1244.8, "y": -2598.5, "z": 2.6 }, "heading_deg": 180.0 },
+        { "bay_id": 6, "kind": "garage", "pos": { "x": -1241.1, "y": -2598.5, "z": 2.6 }, "heading_deg": 180.0 }
       ]
     },
     {
       "property_id": 1003,
-      "placement_id": 1003,
+      "placement_id": 1764,
       "name": "Raceway Garage",
       "kind": "legitimate_garage",
       "price": 145000,
@@ -44,40 +48,47 @@
       "enterprise_hash": 0,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "garage", "pos": { "x": -6784.0, "y": 2330.0, "z": 18.8 } },
-        { "bay_id": 2, "kind": "garage", "pos": { "x": -6780.0, "y": 2330.0, "z": 18.8 } }
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -6786.0, "y": 2338.0, "z": 18.4 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -6781.0, "y": 2338.0, "z": 18.4 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -6776.0, "y": 2338.0, "z": 18.4 }, "heading_deg": 0.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": -6786.0, "y": 2348.0, "z": 18.4 }, "heading_deg": 180.0 },
+        { "bay_id": 5, "kind": "garage", "pos": { "x": -6781.0, "y": 2348.0, "z": 18.4 }, "heading_deg": 180.0 },
+        { "bay_id": 6, "kind": "garage", "pos": { "x": -6776.0, "y": 2348.0, "z": 18.4 }, "heading_deg": 180.0 }
       ]
     },
     {
       "property_id": 1004,
-      "placement_id": 1004,
+      "placement_id": 90,
       "name": "Giorgio's Penthouse & Sky Garage",
       "kind": "flagship_estate",
       "price": 1850000,
-      "pos": { "x": -18.3, "y": -900.1, "z": 164.9 },
+      "pos": { "x": -18.31, "y": -900.08, "z": 164.92 },
       "rotating_pool": false,
       "story_protect_flag": "pegassi_penthouse_story_done",
       "enterprise_hash": 0,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "garage", "pos": { "x": -20.0, "y": -902.0, "z": 140.0 } },
-        { "bay_id": 2, "kind": "helipad_hangar", "pos": { "x": -18.3, "y": -900.1, "z": 175.0 } }
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -14.0, "y": -922.0, "z": 163.5 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -8.0, "y": -922.0, "z": 163.5 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -14.0, "y": -932.0, "z": 163.5 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "helipad_hangar", "pos": { "x": -8.0, "y": -910.0, "z": 169.5 }, "heading_deg": 90.0 }
       ]
     },
     {
       "property_id": 1005,
-      "placement_id": 1005,
+      "placement_id": 2288,
       "name": "Watson Bay Safehouse",
       "kind": "flagship_estate",
       "price": 620000,
-      "pos": { "x": -4582.7, "y": -2945.8, "z": 2.4 },
+      "pos": { "x": -4582.7, "y": -2945.79, "z": 2.4 },
       "rotating_pool": false,
       "story_protect_flag": "watson_bay_story_done",
       "enterprise_hash": 0,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "garage", "pos": { "x": -4580.0, "y": -2940.0, "z": 2.4 } },
-        { "bay_id": 2, "kind": "marina_dock", "pos": { "x": -4595.0, "y": -2955.0, "z": 0.5 } }
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -4584.0, "y": -2934.0, "z": 5.5 }, "heading_deg": 90.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -4578.0, "y": -2934.0, "z": 5.5 }, "heading_deg": 90.0 },
+        { "bay_id": 3, "kind": "marina_dock", "pos": { "x": -4595.0, "y": -2955.0, "z": 0.5 }, "heading_deg": 180.0 }
       ]
     },
     {
@@ -92,7 +103,289 @@
       "enterprise_hash": 0,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "driveway", "pos": { "x": 405.0, "y": -1425.0, "z": 3.0 } }
+        { "bay_id": 1, "kind": "driveway", "pos": { "x": 405.0, "y": -1425.0, "z": 3.0 }, "heading_deg": 0.0 }
+      ]
+    },
+    {
+      "property_id": 1007,
+      "placement_id": 1573,
+      "name": "Atlantic Court Garage",
+      "kind": "legitimate_garage",
+      "price": 95000,
+      "pos": { "x": -246.6, "y": -2537.9, "z": 4.1 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -255.0, "y": -2544.0, "z": 2.7 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -250.5, "y": -2544.0, "z": 2.7 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -255.0, "y": -2549.0, "z": 2.7 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": -250.5, "y": -2549.0, "z": 2.7 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1008,
+      "placement_id": 1527,
+      "name": "Bayside Drive Garage",
+      "kind": "legitimate_garage",
+      "price": 125000,
+      "pos": { "x": 737.5, "y": 565.6, "z": 4.5 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": 755.5, "y": 566.5, "z": 3.3 }, "heading_deg": 90.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": 761.0, "y": 566.5, "z": 3.3 }, "heading_deg": 90.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": 755.5, "y": 572.5, "z": 3.3 }, "heading_deg": 270.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": 761.0, "y": 572.5, "z": 3.3 }, "heading_deg": 270.0 }
+      ]
+    },
+    {
+      "property_id": 1009,
+      "placement_id": 1500,
+      "name": "Bonita Court Garage",
+      "kind": "legitimate_garage",
+      "price": 90000,
+      "pos": { "x": 984.5, "y": 1403.4, "z": 3.2 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": 973.0, "y": 1406.0, "z": 2.4 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": 977.5, "y": 1406.0, "z": 2.4 }, "heading_deg": 0.0 }
+      ]
+    },
+    {
+      "property_id": 1010,
+      "placement_id": 1510,
+      "name": "Del Rio Boulevard Garage",
+      "kind": "legitimate_garage",
+      "price": 115000,
+      "pos": { "x": 465.63, "y": 1458.69, "z": 4.54 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": 462.0, "y": 1446.0, "z": 2.1 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": 466.5, "y": 1446.0, "z": 2.1 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": 462.0, "y": 1451.0, "z": 2.1 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": 466.5, "y": 1451.0, "z": 2.1 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1011,
+      "placement_id": 826,
+      "name": "McClane Garage",
+      "kind": "legitimate_garage",
+      "price": 135000,
+      "pos": { "x": 335.58, "y": 2688.64, "z": 4.5 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": 354.5, "y": 2691.5, "z": 3.0 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": 359.5, "y": 2691.5, "z": 3.0 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": 354.5, "y": 2697.5, "z": 3.0 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": 359.5, "y": 2697.5, "z": 3.0 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1012,
+      "placement_id": 2326,
+      "name": "NE 15th Street Garage",
+      "kind": "legitimate_garage",
+      "price": 110000,
+      "pos": { "x": 32.01, "y": 3174.39, "z": 4.1 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": 31.0, "y": 3180.0, "z": 3.0 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": 36.0, "y": 3180.0, "z": 3.0 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": 31.0, "y": 3185.5, "z": 3.0 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": 36.0, "y": 3185.5, "z": 3.0 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1013,
+      "placement_id": 697,
+      "name": "Pegassi Residences Garage",
+      "kind": "legitimate_garage",
+      "price": 240000,
+      "pos": { "x": 719.61, "y": 3687.62, "z": 8.9 },
+      "rotating_pool": false,
+      "story_protect_flag": "story_complete",
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": 711.5, "y": 3690.0, "z": 7.6 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": 716.5, "y": 3690.0, "z": 7.6 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": 711.5, "y": 3695.5, "z": 7.6 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": 716.5, "y": 3695.5, "z": 7.6 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1014,
+      "placement_id": 2328,
+      "name": "Persistence Road Garage",
+      "kind": "legitimate_garage",
+      "price": 120000,
+      "pos": { "x": -53.71, "y": 3658.9, "z": 4.3 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -64.5, "y": 3656.5, "z": 3.2 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -59.5, "y": 3656.5, "z": 3.2 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -64.5, "y": 3662.0, "z": 3.2 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": -59.5, "y": 3662.0, "z": 3.2 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1015,
+      "placement_id": 2167,
+      "name": "Port Gellhorn Station Garage",
+      "kind": "legitimate_garage",
+      "price": 98000,
+      "pos": { "x": -7319.7, "y": 261.6, "z": 3.6 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -7312.0, "y": 256.5, "z": 2.3 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -7307.5, "y": 256.5, "z": 2.3 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -7312.0, "y": 261.5, "z": 2.3 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": -7307.5, "y": 261.5, "z": 2.3 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1016,
+      "placement_id": 711,
+      "name": "Scuttlebutt Drive Garage",
+      "kind": "legitimate_garage",
+      "price": 155000,
+      "pos": { "x": 277.55, "y": 4681.54, "z": 7.9 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": 302.5, "y": 4663.5, "z": 5.5 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": 306.5, "y": 4663.5, "z": 5.5 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": 310.5, "y": 4663.5, "z": 5.5 }, "heading_deg": 0.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": 302.5, "y": 4669.5, "z": 5.5 }, "heading_deg": 180.0 },
+        { "bay_id": 5, "kind": "garage", "pos": { "x": 306.5, "y": 4669.5, "z": 5.5 }, "heading_deg": 180.0 },
+        { "bay_id": 6, "kind": "garage", "pos": { "x": 310.5, "y": 4669.5, "z": 5.5 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1017,
+      "placement_id": 2290,
+      "name": "Thompson Court Garage",
+      "kind": "legitimate_garage",
+      "price": 130000,
+      "pos": { "x": -444.6, "y": 4223.54, "z": 5.33 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -438.5, "y": 4219.0, "z": 3.8 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -433.5, "y": 4219.0, "z": 3.8 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -438.5, "y": 4224.5, "z": 3.8 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": -433.5, "y": 4224.5, "z": 3.8 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1018,
+      "placement_id": 2178,
+      "name": "Vela Rota Drive Garage",
+      "kind": "legitimate_garage",
+      "price": 105000,
+      "pos": { "x": -6592.8, "y": -314.1, "z": 6.0 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -6607.0, "y": -313.5, "z": 4.8 }, "heading_deg": 90.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -6602.0, "y": -310.0, "z": 4.8 }, "heading_deg": 270.0 }
+      ]
+    },
+    {
+      "property_id": 1019,
+      "placement_id": 2168,
+      "name": "Paradise Garage",
+      "kind": "flagship_estate",
+      "price": 260000,
+      "pos": { "x": -7313.5, "y": 725.7, "z": 3.6 },
+      "rotating_pool": false,
+      "story_protect_flag": "story_complete",
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -7319.5, "y": 733.0, "z": 2.3 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -7314.5, "y": 733.0, "z": 2.3 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -7319.5, "y": 738.0, "z": 2.3 }, "heading_deg": 180.0 },
+        { "bay_id": 4, "kind": "garage", "pos": { "x": -7314.5, "y": 738.0, "z": 2.3 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1020,
+      "placement_id": 1704,
+      "name": "Caledonia Boulevard Garage",
+      "kind": "legitimate_garage",
+      "price": 175000,
+      "pos": { "x": -4978.75, "y": 2401.98, "z": 27.55 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -4985.0, "y": 2397.5, "z": 26.5 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -4980.5, "y": 2397.5, "z": 26.5 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -4982.8, "y": 2402.0, "z": 26.5 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1021,
+      "placement_id": 1976,
+      "name": "Shore Court Garage",
+      "kind": "legitimate_garage",
+      "price": 160000,
+      "pos": { "x": -963.7, "y": 2747.3, "z": 11.0 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -972.5, "y": 2736.5, "z": 10.5 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -968.0, "y": 2736.5, "z": 10.5 }, "heading_deg": 0.0 },
+        { "bay_id": 3, "kind": "garage", "pos": { "x": -970.2, "y": 2741.0, "z": 10.5 }, "heading_deg": 180.0 }
+      ]
+    },
+    {
+      "property_id": 1022,
+      "placement_id": 1997,
+      "name": "Wyman's Auto Salvage Hideout",
+      "kind": "off_the_books_hideout",
+      "price": 45000,
+      "pos": { "x": -5982.31, "y": -177.12, "z": 3.62 },
+      "rotating_pool": false,
+      "story_protect_flag": null,
+      "enterprise_hash": 0,
+      "daily_wash_cap": 0,
+      "bays": [
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -5978.0, "y": -172.0, "z": 3.6 }, "heading_deg": 90.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -5972.0, "y": -172.0, "z": 3.6 }, "heading_deg": 90.0 }
       ]
     },
     {
@@ -107,7 +400,7 @@
       "enterprise_hash": 10001,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "marina_dock", "pos": { "x": -6455.0, "y": 2955.0, "z": 0.5 } }
+        { "bay_id": 1, "kind": "marina_dock", "pos": { "x": -6455.0, "y": 2955.0, "z": 0.5 }, "heading_deg": 0.0 }
       ]
     },
     {
@@ -122,7 +415,7 @@
       "enterprise_hash": 10002,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "marina_dock", "pos": { "x": 930.0, "y": -2160.0, "z": 0.5 } }
+        { "bay_id": 1, "kind": "marina_dock", "pos": { "x": 930.0, "y": -2160.0, "z": 0.5 }, "heading_deg": 0.0 }
       ]
     },
     {
@@ -166,32 +459,34 @@
     },
     {
       "property_id": 2006,
-      "placement_id": 2006,
+      "placement_id": 1465,
       "name": "Slator Towing Inc",
       "kind": "chop_shop",
       "price": 290000,
-      "pos": { "x": -1420.0, "y": 1520.0, "z": 4.8 },
+      "pos": { "x": -1435.51, "y": -1347.37, "z": 4.1 },
       "rotating_pool": false,
       "story_protect_flag": null,
       "enterprise_hash": 10006,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "garage", "pos": { "x": -1418.0, "y": 1522.0, "z": 4.8 } }
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -1436.0, "y": -1353.0, "z": 3.4 }, "heading_deg": 0.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -1431.0, "y": -1353.0, "z": 3.4 }, "heading_deg": 0.0 }
       ]
     },
     {
       "property_id": 2007,
-      "placement_id": 2007,
+      "placement_id": 1220,
       "name": "Janjak's Garage",
       "kind": "chop_shop",
       "price": 340000,
-      "pos": { "x": -1250.5, "y": 1201.7, "z": 5.1 },
+      "pos": { "x": -1250.48, "y": 1201.71, "z": 5.1 },
       "rotating_pool": false,
       "story_protect_flag": null,
       "enterprise_hash": 10007,
       "daily_wash_cap": 0,
       "bays": [
-        { "bay_id": 1, "kind": "garage", "pos": { "x": -1248.0, "y": 1200.0, "z": 5.1 } }
+        { "bay_id": 1, "kind": "garage", "pos": { "x": -1266.0, "y": 1201.0, "z": 3.2 }, "heading_deg": 90.0 },
+        { "bay_id": 2, "kind": "garage", "pos": { "x": -1260.0, "y": 1201.0, "z": 3.2 }, "heading_deg": 90.0 }
       ]
     },
     {

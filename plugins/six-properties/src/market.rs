@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use six_sdk::state::OwnerId;
+use six_sdk::state::{OwnerId, StoryGateOverride};
 
 use crate::catalog::{PropertyCatalog, PropertyDef, PropertyKind, SecurityUpgrade};
 
@@ -69,6 +69,19 @@ pub struct ProgressionFlags {
     pub raided_compounds: BTreeSet<u32>,
 }
 
+impl ProgressionFlags {
+    /// Live runtime default: `BuckMe` is available for standard garages by Chapter 2+,
+    /// while story-protected safehouses/endgame estates remain gated unless `StoryGateOverride`
+    /// is set to `PostStoryEndgame`.
+    pub fn live_default() -> Self {
+        Self {
+            buckme_unlocked: true,
+            cleared_story_flags: BTreeSet::new(),
+            raided_compounds: BTreeSet::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarketError {
     NotFound,
@@ -93,8 +106,20 @@ impl PropertyMarket {
     /// Weekly rotation: ~20% of rotating residential properties are on the market each week,
     /// leaving ~80% NPC-occupied for Mod 01 burglaries.
     pub fn is_for_sale(&self, prop: &PropertyDef, epoch_sec: i64) -> bool {
+        self.is_for_sale_with_override(prop, epoch_sec, StoryGateOverride::AutoCampaign)
+    }
+
+    pub fn is_for_sale_with_override(
+        &self,
+        prop: &PropertyDef,
+        epoch_sec: i64,
+        gate: StoryGateOverride,
+    ) -> bool {
         if self.owned.contains_key(&prop.property_id) {
             return false;
+        }
+        if gate == StoryGateOverride::PostStoryEndgame {
+            return true;
         }
         if prop.kind.is_criminal_empire() {
             return self.flags.raided_compounds.contains(&prop.property_id);
@@ -113,13 +138,36 @@ impl PropertyMarket {
         buyer: OwnerId,
         channel: PurchaseChannel,
         epoch_sec: i64,
+        pay_fn: impl FnMut(bool, i64) -> bool,
+    ) -> Result<&OwnedPropertyState, MarketError> {
+        self.buy_property_with_override(
+            catalog,
+            property_id,
+            buyer,
+            channel,
+            epoch_sec,
+            StoryGateOverride::AutoCampaign,
+            pay_fn,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn buy_property_with_override(
+        &mut self,
+        catalog: &PropertyCatalog,
+        property_id: u32,
+        buyer: OwnerId,
+        channel: PurchaseChannel,
+        epoch_sec: i64,
+        gate: StoryGateOverride,
         mut pay_fn: impl FnMut(bool, i64) -> bool,
     ) -> Result<&OwnedPropertyState, MarketError> {
         let prop = catalog.find(property_id).ok_or(MarketError::NotFound)?;
         if self.owned.contains_key(&property_id) {
             return Err(MarketError::AlreadyOwned);
         }
-        if let Some(flag) = &prop.story_protect_flag
+        if gate != StoryGateOverride::PostStoryEndgame
+            && let Some(flag) = &prop.story_protect_flag
             && !self.flags.cleared_story_flags.contains(flag)
         {
             return Err(MarketError::StoryProtected);
@@ -129,7 +177,9 @@ impl PropertyMarket {
             if channel == PurchaseChannel::ViceCityRealEstateApp {
                 return Err(MarketError::CriminalNotListedOnApp);
             }
-            if !self.flags.raided_compounds.contains(&property_id) {
+            if gate != StoryGateOverride::PostStoryEndgame
+                && !self.flags.raided_compounds.contains(&property_id)
+            {
                 return Err(MarketError::CompoundNotRaided);
             }
             if !pay_fn(false, prop.price) && !pay_fn(true, prop.price) {
@@ -143,11 +193,15 @@ impl PropertyMarket {
                 return Err(MarketError::InsufficientFunds);
             }
         } else {
-            // Legitimate real estate requires BuckMe and Clean BuckMe funds only.
-            if !self.flags.buckme_unlocked {
+            let buckme_ok = match gate {
+                StoryGateOverride::PostStoryEndgame => true,
+                StoryGateOverride::EarlyPreBuckMe => false,
+                StoryGateOverride::AutoCampaign => self.flags.buckme_unlocked,
+            };
+            if !buckme_ok {
                 return Err(MarketError::BuckMeLocked);
             }
-            if !self.is_for_sale(prop, epoch_sec) {
+            if !self.is_for_sale_with_override(prop, epoch_sec, gate) {
                 return Err(MarketError::NotOnMarketThisWeek);
             }
             if !pay_fn(true, prop.price) {

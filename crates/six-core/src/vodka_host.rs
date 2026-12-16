@@ -7,41 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-/// Matches `larp_gpu::overlay::perf::Size`: `Off = 0`, `Simple = 1`, `Full = 2`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[repr(u8)]
-pub enum PerfMonitorState {
-    #[default]
-    Off = 0,
-    Simple = 1,
-    Full = 2,
-}
-
-impl PerfMonitorState {
-    pub const fn is_visible(self) -> bool {
-        !matches!(self, Self::Off)
-    }
-
-    pub const fn is_full(self) -> bool {
-        matches!(self, Self::Full)
-    }
-
-    pub const fn cycle_next(self) -> Self {
-        match self {
-            Self::Off => Self::Simple,
-            Self::Simple => Self::Full,
-            Self::Full => Self::Off,
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Simple => "Simple",
-            Self::Full => "Full",
-        }
-    }
-}
+use six_sdk::abi::PerfMonitorState;
 
 /// Snapshot of VODKA host overlay/menu state for a single frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

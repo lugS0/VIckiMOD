@@ -1,7 +1,7 @@
 param(
     [switch]$SkipBuild,
     [string]$TargetModsDir = "",
-    [string[]]$Plugins = @("six_interiors"),
+    [string[]]$Plugins = @("six_interiors", "six_properties"),
     [switch]$AllPlugins
 )
 

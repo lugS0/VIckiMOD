@@ -1,16 +1,20 @@
-//! Win32 transparent `UpdateLayeredWindow` dev-only overlay (`[F7/F8]` Inspector & `[F9]` Radar).
-//! Player-facing prompts, notifications, and 3D door indicators render natively inside GTA VI.
+//! Unified dev-only layered Win32 overlay for `six_core.dll`:
+//! - `[F11]` Multi-tab Dev Inspector (`[PgUp]/[PgDn]` switches between Mod 01 / Mod 02 / ...)
+//! - `[F9]` Discovered Interiors / Garages Debug Radar synced with VODKA's 3-state monitor
+//! - Automatically hides and isolates keys whenever VODKA's `[F10]` Settings Menu is open.
 
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
+use six_sdk::abi::{DevInspectorInputV1, PerfMonitorState};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DeleteDC, DeleteObject, ETO_CLIPPED, ExtTextOutW,
-    FW_SEMIBOLD, GetDC, HBITMAP, HDC, HFONT, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    ETO_CLIPPED, ExtTextOutW, FW_SEMIBOLD, GetDC, HBITMAP, HDC, HFONT, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -27,33 +31,41 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::gameplay::{HudRenderModel, UiInputSnapshot};
-use crate::vodka_host::{self, HostOverlayStatus, PerfMonitorState};
+use crate::vodka_host::{self, HostOverlayStatus};
 
-static SHARED_HUD: Mutex<HudRenderModel> = Mutex::new(HudRenderModel {
-    visible: false,
-    native_prompt: None,
-    watched_actions: Vec::new(),
-    door_indicators: Vec::new(),
-    carry_bag_items: 0,
-    carry_bag_value: 0,
-    dirty_cash: 0,
-    game_hour: 0,
+const VK_PRIOR_KEY: i32 = 0x21; // Page Up
+const VK_NEXT_KEY: i32 = 0x22; // Page Down
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DevTabModel {
+    pub tab_name: String,
+    pub status_line: String,
+    pub rows: Vec<String>,
+    pub selected_row: usize,
+    pub radar_lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OverlayState {
+    tabs: BTreeMap<u32, DevTabModel>,
+    active_channel: u32,
+    inspector_open: bool,
+    perf_monitor: PerfMonitorState,
+    f10_menu_open: bool,
+    nav_up: bool,
+    nav_down: bool,
+    nav_left: bool,
+    nav_right: bool,
+    nav_confirm: bool,
+    nav_back: bool,
+}
+
+static STATE: Mutex<OverlayState> = Mutex::new(OverlayState {
+    tabs: BTreeMap::new(),
+    active_channel: 0,
     inspector_open: false,
-    inspector_lines: Vec::new(),
-    discovery_radar_lines: Vec::new(),
-    nearest_summary: String::new(),
-});
-static PENDING_INPUT: Mutex<UiInputSnapshot> = Mutex::new(UiInputSnapshot {
-    toggle_inspector: false,
     perf_monitor: PerfMonitorState::Off,
     f10_menu_open: false,
-    press_e: false,
-    press_g: false,
-    press_r: false,
-    press_x: false,
-    cycle_floor: false,
-    hold_f: false,
     nav_up: false,
     nav_down: false,
     nav_left: false,
@@ -62,36 +74,90 @@ static PENDING_INPUT: Mutex<UiInputSnapshot> = Mutex::new(UiInputSnapshot {
     nav_back: false,
 });
 static INSPECTOR_OPEN: AtomicBool = AtomicBool::new(false);
+static F10_OPEN: AtomicBool = AtomicBool::new(false);
 static UI_STARTED: AtomicBool = AtomicBool::new(false);
 
-pub fn publish_hud(model: HudRenderModel) {
-    INSPECTOR_OPEN.store(model.inspector_open, Ordering::Relaxed);
-    *SHARED_HUD.lock() = model;
+pub fn is_inspector_blocking_game_pad() -> bool {
+    INSPECTOR_OPEN.load(Ordering::Relaxed) && !F10_OPEN.load(Ordering::Relaxed)
 }
 
-pub fn take_input_snapshot() -> UiInputSnapshot {
-    let mut g = PENDING_INPUT.lock();
-    let out = g.clone();
-    g.toggle_inspector = false;
-    g.nav_up = false;
-    g.nav_down = false;
-    g.nav_left = false;
-    g.nav_right = false;
-    g.nav_confirm = false;
-    g.nav_back = false;
+pub fn publish_tab(channel_id: u32, model: DevTabModel) {
+    let mut g = STATE.lock();
+    g.tabs.insert(channel_id, model);
+    if g.active_channel == 0 || !g.tabs.contains_key(&g.active_channel) {
+        g.active_channel = g.tabs.keys().copied().next().unwrap_or(0);
+    }
+}
+
+pub fn poll_input_for_channel(channel_id: u32) -> DevInspectorInputV1 {
+    let mut g = STATE.lock();
+    let is_active_tab = g.active_channel == channel_id;
+    let mut out = DevInspectorInputV1 {
+        inspector_open: g.inspector_open,
+        is_active_tab,
+        perf_monitor: g.perf_monitor as u8,
+        f10_menu_open: g.f10_menu_open,
+        nav_up: false,
+        nav_down: false,
+        nav_left: false,
+        nav_right: false,
+        nav_confirm: false,
+        nav_back: false,
+    };
+    if is_active_tab {
+        out.nav_up = g.nav_up;
+        out.nav_down = g.nav_down;
+        out.nav_left = g.nav_left;
+        out.nav_right = g.nav_right;
+        out.nav_confirm = g.nav_confirm;
+        out.nav_back = g.nav_back;
+        g.nav_up = false;
+        g.nav_down = false;
+        g.nav_left = false;
+        g.nav_right = false;
+        g.nav_confirm = false;
+        g.nav_back = false;
+    }
     out
 }
 
+fn cycle_active_tab(st: &mut OverlayState, forward: bool) {
+    let keys: Vec<u32> = st.tabs.keys().copied().collect();
+    if keys.is_empty() {
+        st.active_channel = 0;
+        return;
+    }
+    let pos = keys
+        .iter()
+        .position(|&k| k == st.active_channel)
+        .unwrap_or(0);
+    let next = if forward {
+        (pos + 1) % keys.len()
+    } else {
+        (pos + keys.len() - 1) % keys.len()
+    };
+    st.active_channel = keys[next];
+    st.nav_up = false;
+    st.nav_down = false;
+    st.nav_left = false;
+    st.nav_right = false;
+    st.nav_confirm = false;
+    st.nav_back = false;
+}
+
 pub fn start_overlay_thread() {
+    if std::env::var("SIX_CORE_NO_OVERLAY").as_deref() == Ok("1") {
+        return;
+    }
     if UI_STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
     let _ = std::thread::Builder::new()
-        .name("six-interiors-ui".into())
+        .name("six-core-dev-ui".into())
         .spawn(overlay_thread_main);
 }
 
-/// Fixes GDI `TextOutW` zeroed alpha channel over pre-filled translucent ARGB card pixels.
+/// Fixes GDI `ExtTextOutW` zeroed alpha channel over pre-filled translucent ARGB card pixels.
 pub fn fixup_gdi_text_alpha_region(
     pixels: &mut [u32],
     buf_w: usize,
@@ -173,7 +239,10 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> i32 {
         return 1;
     }
     let mut rc = RECT::default();
-    if unsafe { GetClientRect(hwnd, &mut rc) } != 0 && (rc.right - rc.left) >= 640 && (rc.bottom - rc.top) >= 480 {
+    if unsafe { GetClientRect(hwnd, &mut rc) } != 0
+        && (rc.right - rc.left) >= 640
+        && (rc.bottom - rc.top) >= 480
+    {
         st.found = hwnd;
         return 0;
     }
@@ -214,20 +283,21 @@ fn inspector_toggle_vk() -> i32 {
 }
 
 fn poll_dev_keys(
-    prev: &mut [bool; 8],
-    inspector_open: bool,
+    prev: &mut [bool; 10],
     inspector_vk: i32,
     host: HostOverlayStatus,
     fallback_perf: &mut PerfMonitorState,
 ) {
+    F10_OPEN.store(host.f10_menu_open, Ordering::Relaxed);
     if host.f10_menu_open {
-        *prev = [false; 8];
-        let mut g = PENDING_INPUT.lock();
+        *prev = [false; 10];
+        let mut g = STATE.lock();
         g.f10_menu_open = true;
         g.perf_monitor = host.perf_monitor;
         return;
     }
 
+    let inspector_open = INSPECTOR_OPEN.load(Ordering::Relaxed);
     let vks = [
         inspector_vk,
         i32::from(VK_F9),
@@ -237,14 +307,16 @@ fn poll_dev_keys(
         i32::from(VK_RIGHT),
         i32::from(VK_RETURN),
         i32::from(VK_BACK),
+        VK_PRIOR_KEY,
+        VK_NEXT_KEY,
     ];
-    let mut now = [false; 8];
-    let count = if inspector_open { 8 } else { 2 };
+    let mut now = [false; 10];
+    let count = if inspector_open { 10 } else { 2 };
     for i in 0..count {
         now[i] = (unsafe { GetAsyncKeyState(vks[i]) } as u16 & 0x8000) != 0;
     }
 
-    let mut g = PENDING_INPUT.lock();
+    let mut g = STATE.lock();
     g.f10_menu_open = false;
     if host.live_host_probed {
         g.perf_monitor = host.perf_monitor;
@@ -256,26 +328,35 @@ fn poll_dev_keys(
     }
 
     if now[0] && !prev[0] {
-        g.toggle_inspector = true;
+        g.inspector_open = !g.inspector_open;
+        INSPECTOR_OPEN.store(g.inspector_open, Ordering::Relaxed);
     }
-    if inspector_open {
-        if now[2] && !prev[2] {
-            g.nav_up = true;
-        }
-        if now[3] && !prev[3] {
-            g.nav_down = true;
-        }
-        if now[4] && !prev[4] {
-            g.nav_left = true;
-        }
-        if now[5] && !prev[5] {
-            g.nav_right = true;
-        }
-        if now[6] && !prev[6] {
-            g.nav_confirm = true;
-        }
-        if now[7] && !prev[7] {
-            g.nav_back = true;
+    if g.inspector_open {
+        if now[8] && !prev[8] {
+            cycle_active_tab(&mut g, false);
+        } else if now[9] && !prev[9] {
+            cycle_active_tab(&mut g, true);
+        } else {
+            if now[2] && !prev[2] {
+                g.nav_up = true;
+            }
+            if now[3] && !prev[3] {
+                g.nav_down = true;
+            }
+            if now[4] && !prev[4] {
+                g.nav_left = true;
+            }
+            if now[5] && !prev[5] {
+                g.nav_right = true;
+            }
+            if now[6] && !prev[6] {
+                g.nav_confirm = true;
+            }
+            if now[7] && !prev[7] {
+                g.nav_back = true;
+                g.inspector_open = false;
+                INSPECTOR_OPEN.store(false, Ordering::Relaxed);
+            }
         }
     }
     *prev = now;
@@ -305,10 +386,17 @@ fn draw_text_clipped(
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct RenderSnapshot {
+    inspector_open: bool,
+    active_channel: u32,
+    tabs: BTreeMap<u32, DevTabModel>,
+}
+
 fn overlay_thread_main() {
     unsafe { SetThreadDpiAwarenessContext(-4isize as _) };
     let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
-    let class_name: Vec<u16> = "SixInteriorsOverlayClass\0".encode_utf16().collect();
+    let class_name: Vec<u16> = "SixCoreDevOverlayClass\0".encode_utf16().collect();
     let wc = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
         style: 0,
@@ -325,7 +413,7 @@ fn overlay_thread_main() {
     };
     unsafe { RegisterClassExW(&wc) };
 
-    let title: Vec<u16> = "six_interiors_hud\0".encode_utf16().collect();
+    let title: Vec<u16> = "six_core_dev_hud\0".encode_utf16().collect();
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -339,17 +427,17 @@ fn overlay_thread_main() {
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             hinst,
-            std::ptr::null(),
+            std::ptr::null_mut(),
         )
     };
     if hwnd.is_null() {
         return;
     }
 
-    let font_face: Vec<u16> = "Segoe UI Semibold\0".encode_utf16().collect();
+    let font_face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
     let font: HFONT = unsafe {
         CreateFontW(
-            -18,
+            18,
             0,
             0,
             0,
@@ -357,10 +445,10 @@ fn overlay_thread_main() {
             0,
             0,
             0,
-            1,
             0,
             0,
-            4,
+            0,
+            0,
             0,
             font_face.as_ptr(),
         )
@@ -371,8 +459,8 @@ fn overlay_thread_main() {
     let mut mem_dc: HDC = std::ptr::null_mut();
     let mut dib_bmp: HBITMAP = std::ptr::null_mut();
     let mut dib_bits: *mut c_void = std::ptr::null_mut();
+    let mut prev_keys = [false; 10];
     let inspector_vk = inspector_toggle_vk();
-    let mut prev_keys = [false; 8];
     let mut fallback_perf = vodka_host::initial_perf_state_from_env_val(
         std::env::var("LARP_PERF_OVERLAY").ok().as_deref(),
     );
@@ -380,7 +468,7 @@ fn overlay_thread_main() {
     let mut enum_cooldown = 0u32;
     let mut window_shown = false;
     let mut last_win_rect = (0i32, 0i32, 0i32, 0i32);
-    let mut last_rendered: Option<(HudRenderModel, (i32, i32, i32, i32))> = None;
+    let mut last_rendered: Option<(RenderSnapshot, (i32, i32, i32, i32))> = None;
     let mut dirty_rects: Vec<(i32, i32, i32, i32)> = Vec::new();
 
     loop {
@@ -410,19 +498,23 @@ fn overlay_thread_main() {
 
         let host = vodka_host::query_host_overlays();
         if fg_ok {
-            poll_dev_keys(
-                &mut prev_keys,
-                INSPECTOR_OPEN.load(Ordering::Relaxed),
-                inspector_vk,
-                host,
-                &mut fallback_perf,
-            );
+            poll_dev_keys(&mut prev_keys, inspector_vk, host, &mut fallback_perf);
         } else {
-            prev_keys = [false; 8];
+            prev_keys = [false; 10];
         }
 
-        let hud = SHARED_HUD.lock().clone();
-        if !fg_ok || !hud.visible || host.f10_menu_open {
+        let snap = {
+            let g = STATE.lock();
+            RenderSnapshot {
+                inspector_open: g.inspector_open,
+                active_channel: g.active_channel,
+                tabs: g.tabs.clone(),
+            }
+        };
+        let has_radar = snap.tabs.values().any(|t| !t.radar_lines.is_empty());
+        let visible = !host.f10_menu_open && (snap.inspector_open || has_radar);
+
+        if !fg_ok || !visible {
             if window_shown {
                 unsafe { ShowWindow(hwnd, SW_HIDE) };
                 window_shown = false;
@@ -500,16 +592,16 @@ fn overlay_thread_main() {
                     }
                     SetBkMode(mem_dc, TRANSPARENT as i32);
                 }
+                dib_w = w;
+                dib_h = h;
+                dirty_rects.clear();
+                last_rendered = None;
             }
-            dib_w = w;
-            dib_h = h;
-            dirty_rects.clear();
-            last_rendered = None;
         }
 
-        if last_rendered
-            .as_ref()
-            .is_some_and(|(prev_hud, pr)| prev_hud == &hud && *pr == rect)
+        if let Some((prev_snap, prev_rect)) = &last_rendered
+            && *prev_snap == snap
+            && *prev_rect == rect
         {
             std::thread::sleep(std::time::Duration::from_millis(16));
             continue;
@@ -524,46 +616,55 @@ fn overlay_thread_main() {
 
             let card_bg = premul_argb(215, 14, 18, 26);
 
-            // Optional [F9] Discovered Interiors radar card (top-right).
-            if !hud.discovery_radar_lines.is_empty() {
-                let rw = 340;
+            // Top-right [F9] radar cards stacked across registered plugin tabs.
+            let mut ry_cursor = 24;
+            for tab in snap.tabs.values() {
+                if tab.radar_lines.is_empty() {
+                    continue;
+                }
+                let rw = 360;
                 let rx = dib_w - rw - 28;
-                let ry = 24;
-                let rh = 34 + (hud.discovery_radar_lines.len() as i32 * 22);
+                let rh = 34 + (tab.radar_lines.len() as i32 * 22);
                 let rclip = RECT {
                     left: rx,
-                    top: ry,
+                    top: ry_cursor,
                     right: rx + rw,
-                    bottom: ry + rh,
+                    bottom: ry_cursor + rh,
                 };
-                fill_premul_rect(pixels, uw, uh, rx, ry, rw, rh, card_bg);
-                fill_premul_rect(pixels, uw, uh, rx, ry, rw, 26, premul_argb(235, 25, 42, 74));
-                draw_text_clipped(
-                    mem_dc,
-                    rx + 12,
-                    ry + 4,
-                    &rclip,
-                    "DISCOVERED INTERIORS [F9]",
-                    0x008A_E0FF,
+                fill_premul_rect(pixels, uw, uh, rx, ry_cursor, rw, rh, card_bg);
+                fill_premul_rect(
+                    pixels,
+                    uw,
+                    uh,
+                    rx,
+                    ry_cursor,
+                    rw,
+                    26,
+                    premul_argb(235, 25, 42, 74),
                 );
-                for (idx, line) in hud.discovery_radar_lines.iter().enumerate() {
+                let title = format!("{} RADAR [F9]", tab.tab_name);
+                draw_text_clipped(mem_dc, rx + 12, ry_cursor + 4, &rclip, &title, 0x008A_E0FF);
+                for (idx, line) in tab.radar_lines.iter().enumerate() {
                     draw_text_clipped(
                         mem_dc,
                         rx + 12,
-                        ry + 30 + (idx as i32 * 22),
+                        ry_cursor + 30 + (idx as i32 * 22),
                         &rclip,
                         line,
                         0x00E0_E6F0,
                     );
                 }
-                fixup_gdi_text_alpha_region(pixels, uw, uh, rx, ry, rw, rh);
-                dirty_rects.push((rx, ry, rw, rh));
+                fixup_gdi_text_alpha_region(pixels, uw, uh, rx, ry_cursor, rw, rh);
+                dirty_rects.push((rx, ry_cursor, rw, rh));
+                ry_cursor += rh + 12;
             }
 
-            // Left panel: [F11] Dev Inspector only (includes Carry Bag & Dirty Cash in header).
-            if hud.inspector_open {
-                let mw = 540;
-                let mh = 76 + (hud.inspector_lines.len() as i32 * 28);
+            // Top-left [F11] Dev Inspector card for the active plugin tab.
+            if snap.inspector_open
+                && let Some(tab) = snap.tabs.get(&snap.active_channel)
+            {
+                let mw = 600;
+                let mh = 76 + (tab.rows.len() as i32 * 28);
                 let clip = RECT {
                     left: 28,
                     top: 64,
@@ -572,26 +673,29 @@ fn overlay_thread_main() {
                 };
                 fill_premul_rect(pixels, uw, uh, 28, 64, mw, mh, card_bg);
                 fill_premul_rect(pixels, uw, uh, 28, 64, mw, 60, premul_argb(235, 25, 42, 74));
-                draw_text_clipped(
-                    mem_dc,
-                    42,
-                    70,
-                    &clip,
-                    "MOD 01 DEV INSPECTOR [F11]",
-                    0x008A_E0FF,
-                );
-                let status_line = format!(
-                    "Bag: {}/8 (${}) | Dirty: ${} | {:02}:00 | {}",
-                    hud.carry_bag_items,
-                    hud.carry_bag_value,
-                    hud.dirty_cash,
-                    hud.game_hour,
-                    hud.nearest_summary
-                );
-                draw_text_clipped(mem_dc, 42, 94, &clip, &status_line, 0x00D8_DCE6);
-                for (idx, (line, sel)) in hud.inspector_lines.iter().enumerate() {
+
+                let tab_keys: Vec<u32> = snap.tabs.keys().copied().collect();
+                let tab_idx = tab_keys
+                    .iter()
+                    .position(|&k| k == snap.active_channel)
+                    .unwrap_or(0)
+                    + 1;
+                let header = if tab_keys.len() > 1 {
+                    format!(
+                        "SIX-MODS DEV INSPECTOR [F11]  |  [PgUp/PgDn] < {}/{} {} >",
+                        tab_idx,
+                        tab_keys.len(),
+                        tab.tab_name
+                    )
+                } else {
+                    format!("SIX-MODS DEV INSPECTOR [F11]  |  {}", tab.tab_name)
+                };
+                draw_text_clipped(mem_dc, 42, 70, &clip, &header, 0x008A_E0FF);
+                draw_text_clipped(mem_dc, 42, 94, &clip, &tab.status_line, 0x00D8_DCE6);
+                for (idx, line) in tab.rows.iter().enumerate() {
                     let ry = 132 + (idx as i32 * 28);
-                    if *sel {
+                    let sel = idx == tab.selected_row;
+                    if sel {
                         fill_premul_rect(
                             pixels,
                             uw,
@@ -603,7 +707,7 @@ fn overlay_thread_main() {
                             premul_argb(220, 52, 82, 130),
                         );
                     }
-                    let col = if *sel { 0x00FF_FFFF } else { 0x00C8_D0DE };
+                    let col = if sel { 0x00FF_FFFF } else { 0x00C8_D0DE };
                     draw_text_clipped(mem_dc, 44, ry, &clip, line, col);
                 }
                 fixup_gdi_text_alpha_region(pixels, uw, uh, 28, 64, mw, mh);
@@ -632,7 +736,7 @@ fn overlay_thread_main() {
                     ULW_ALPHA,
                 );
             }
-            last_rendered = Some((hud, rect));
+            last_rendered = Some((snap, rect));
         }
 
         std::thread::sleep(std::time::Duration::from_millis(16));
@@ -646,7 +750,6 @@ mod tests {
     #[test]
     fn gdi_text_alpha_fixup_restores_opaque_glyphs_over_card_pixels() {
         let mut pixels = vec![premul_argb(215, 14, 18, 26); 16];
-        // Simulate GDI TextOutW writing white (0x00FF_FFFF) with alpha=0 at (1, 1)
         pixels[5] = 0x00FF_FFFF;
         fixup_gdi_text_alpha_region(&mut pixels, 4, 4, 0, 0, 4, 4);
         assert_eq!(pixels[5], 0xFFFF_FFFF);
@@ -667,5 +770,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn tab_switching_routes_navigation_only_to_active_plugin_tab() {
+        let mut g = STATE.lock();
+        *g = OverlayState::default();
+        g.inspector_open = true;
+        drop(g);
+
+        publish_tab(
+            1,
+            DevTabModel {
+                tab_name: "MOD 01: INTERIORS".to_owned(),
+                ..Default::default()
+            },
+        );
+        publish_tab(
+            2,
+            DevTabModel {
+                tab_name: "MOD 02: PROPERTIES".to_owned(),
+                ..Default::default()
+            },
+        );
+
+        {
+            let mut g = STATE.lock();
+            g.nav_down = true;
+        }
+        let in1 = poll_input_for_channel(1);
+        let in2 = poll_input_for_channel(2);
+        assert!(in1.is_active_tab);
+        assert!(in1.nav_down);
+        assert!(!in2.is_active_tab);
+        assert!(!in2.nav_down);
+
+        {
+            let mut g = STATE.lock();
+            cycle_active_tab(&mut g, true);
+            g.nav_confirm = true;
+        }
+        let in1_after = poll_input_for_channel(1);
+        let in2_after = poll_input_for_channel(2);
+        assert!(!in1_after.is_active_tab);
+        assert!(!in1_after.nav_confirm);
+        assert!(in2_after.is_active_tab);
+        assert!(in2_after.nav_confirm);
     }
 }

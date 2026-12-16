@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use six_sdk::abi::{DoorIndicatorV1, MAX_DOOR_INDICATORS, WatchedActionV1};
+use six_sdk::abi::{DoorIndicatorV1, MAX_DOOR_INDICATORS, PerfMonitorState, WatchedActionV1};
 use six_sdk::catalog::{
     InteriorOverride, InteriorProfile, LootKind, NpcRole, PropInteractionKind, VenueCategory,
 };
@@ -21,7 +21,6 @@ use crate::engine::{
     active_schedules_for_hour, evaluate_door_policy, interior_step_in_pos,
 };
 use crate::stealth::{StealthEvent, StealthMachine, StealthState};
-use crate::vodka_host::PerfMonitorState;
 
 pub const ENTRY_INTERACT_RADIUS_M: f32 = 8.0;
 pub const ELEVATOR_RADIUS_M: f32 = 14.0;
@@ -62,6 +61,7 @@ pub const INSPECTOR_SUPPRESS_ACTIONS: &[u32] = &[
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UiInputSnapshot {
+    pub inspector_open_override: Option<bool>,
     pub toggle_inspector: bool,
     pub perf_monitor: PerfMonitorState,
     pub f10_menu_open: bool,
@@ -386,7 +386,9 @@ impl GameplayController {
         let mut effects = Vec::new();
         let dt = dt.clamp(0.0, 0.25);
 
-        if input.toggle_inspector && !input.f10_menu_open {
+        if let Some(open) = input.inspector_open_override {
+            self.inspector.open = open;
+        } else if input.toggle_inspector && !input.f10_menu_open {
             self.inspector.open = !self.inspector.open;
         }
         if input.press_x && self.carry_bag_items > 0 {

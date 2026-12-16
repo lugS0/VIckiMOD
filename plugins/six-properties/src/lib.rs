@@ -5,6 +5,7 @@
 pub mod catalog;
 pub mod empire;
 pub mod fleet;
+pub mod gameplay;
 pub mod market;
 pub mod risk;
 
@@ -16,15 +17,21 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use six_sdk::abi::{
-    GameClockSnapshot, PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
-    connect_core_from_plugin, resolve_six_mods_dir,
+    DevInspectorInputV1, GameClockSnapshot, PLUGIN_CHANNEL_PROPERTIES, PerfMonitorState,
+    PlayerKinematics, PlayerVehicleSnapshot, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
+    WatchedActionV1, connect_core_from_plugin, owner_from_u8, resolve_six_mods_dir,
+    story_gate_from_u8,
 };
 use six_sdk::state::OwnerId;
 
 use crate::catalog::PropertyCatalog;
 use crate::empire::EmpireLogistics;
 use crate::fleet::FleetManager;
-use crate::market::PropertyMarket;
+use crate::gameplay::{
+    ACTION_CYCLE_BAY, ACTION_ONFOOT_INTERACT, ACTION_SECONDARY, ACTION_VEH_STORE, PropUiInput,
+    PropertyEffect, PropertyGameplay,
+};
+use crate::market::{ProgressionFlags, PropertyMarket};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PropertiesSidecar {
@@ -37,6 +44,8 @@ struct PluginState {
     api: &'static SixCoreApiV1,
     catalog: PropertyCatalog,
     sidecar: PropertiesSidecar,
+    gameplay: PropertyGameplay,
+    watched_actions: Vec<WatchedActionV1>,
     sidecar_dir: PathBuf,
     active_slot: String,
 }
@@ -55,10 +64,55 @@ fn load_catalog(mods_dir: &Path) -> PropertyCatalog {
 
 fn load_sidecar(dir: &Path, slot: &str) -> PropertiesSidecar {
     let path = dir.join(format!("{slot}.properties.json"));
-    fs::read_to_string(&path)
+    let mut sc = fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<PropertiesSidecar>(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if !sc.market.flags.buckme_unlocked {
+        sc.market.flags.buckme_unlocked = ProgressionFlags::live_default().buckme_unlocked;
+    }
+    sc
+}
+
+fn save_sidecar_atomic(dir: &Path, slot: &str, sidecar: &PropertiesSidecar) {
+    let _ = fs::create_dir_all(dir);
+    let path = dir.join(format!("{slot}.properties.json"));
+    let tmp = dir.join(format!("{slot}.properties.tmp"));
+    if let Ok(json) = serde_json::to_string_pretty(sidecar)
+        && fs::write(&tmp, json).is_ok()
+    {
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
+        let _ = fs::rename(&tmp, &path);
+    }
+}
+
+fn sync_owned_claims_to_core(
+    api: &'static SixCoreApiV1,
+    catalog: &PropertyCatalog,
+    market: &PropertyMarket,
+) {
+    for (pid, owned) in &market.owned {
+        let Some(prop) = catalog.find(*pid) else {
+            continue;
+        };
+        if prop.kind.is_criminal_empire() {
+            unsafe {
+                (api.claim_syndicate_interior)(prop.placement_id, prop.enterprise_hash, 0, 0)
+            };
+        } else {
+            unsafe {
+                (api.claim_personal_interior)(
+                    prop.placement_id,
+                    owned.original_buyer as u8,
+                    owned.guest_keys_mask,
+                    0,
+                    0,
+                )
+            };
+        }
+    }
 }
 
 unsafe extern "system" fn on_tick(
@@ -78,6 +132,184 @@ unsafe extern "system" fn on_tick(
     };
     let mut kin = PlayerKinematics::default();
     let _ = unsafe { (st.api.get_player_kinematics)(&mut kin) };
+    let mut pveh = PlayerVehicleSnapshot::default();
+    let _ = unsafe { (st.api.get_player_vehicle)(&mut pveh) };
+    let active_actor = owner_from_u8(kin.active_actor);
+    let mut dirty_cash = 0i64;
+    let mut clean_buckme = 0i64;
+    let _ = unsafe {
+        (st.api.get_wallet)(active_actor as u8, &mut dirty_cash, &mut clean_buckme)
+    };
+    let mut story_gate = story_gate_from_u8(unsafe { (st.api.get_story_gate_override)() });
+
+    for tag in st.gameplay.active_spawn_tags() {
+        let mut eid = 0u32;
+        let res = unsafe { (st.api.poll_vehicle_spawn_result)(tag, &mut eid) };
+        if res > 0 {
+            st.gameplay.on_spawn_completed(tag, Ok(eid));
+        } else if res < 0 {
+            st.gameplay.on_spawn_completed(tag, Err(()));
+        }
+    }
+
+    let mut dev_in = DevInspectorInputV1::default();
+    let _ = unsafe { (st.api.poll_dev_inspector)(PLUGIN_CHANNEL_PROPERTIES, &mut dev_in) };
+    let mut ui_in = PropUiInput {
+        inspector_open: dev_in.inspector_open,
+        is_active_tab: dev_in.is_active_tab,
+        perf_monitor: PerfMonitorState::from_u8(dev_in.perf_monitor),
+        f10_menu_open: dev_in.f10_menu_open,
+        nav_up: dev_in.nav_up,
+        nav_down: dev_in.nav_down,
+        nav_left: dev_in.nav_left,
+        nav_right: dev_in.nav_right,
+        nav_confirm: dev_in.nav_confirm,
+        ..Default::default()
+    };
+    if !st.watched_actions.is_empty() {
+        let _ = unsafe {
+            (st.api.poll_input_actions)(
+                PLUGIN_CHANNEL_PROPERTIES,
+                st.watched_actions.as_mut_ptr(),
+                st.watched_actions.len(),
+            )
+        };
+        for w in &st.watched_actions {
+            match w.action_hash {
+                ACTION_ONFOOT_INTERACT => ui_in.press_interact |= w.just_pressed,
+                ACTION_VEH_STORE => ui_in.press_veh_store |= w.just_pressed,
+                ACTION_SECONDARY => ui_in.press_secondary |= w.just_pressed,
+                ACTION_CYCLE_BAY => ui_in.press_cycle_bay |= w.just_pressed,
+                _ => {}
+            }
+        }
+    }
+
+    let api = st.api;
+    let (ui_out, effects) = {
+        let (market, fleet) = (&mut st.sidecar.market, &mut st.sidecar.fleet);
+        st.gameplay.tick(
+            &st.catalog,
+            market,
+            fleet,
+            &mut story_gate,
+            active_actor,
+            kin.pos,
+            kin.heading_deg,
+            &pveh,
+            dirty_cash,
+            clean_buckme,
+            clock.on_mission,
+            clock.epoch_seconds,
+            clock.frame_dt,
+            &ui_in,
+        )
+    };
+
+    st.watched_actions = ui_out.watched_actions;
+    let prompt_bytes = ui_out.native_prompt.as_deref().unwrap_or("").as_bytes();
+    let _ = unsafe {
+        (api.submit_world_ui)(
+            PLUGIN_CHANNEL_PROPERTIES,
+            st.watched_actions.as_ptr(),
+            st.watched_actions.len(),
+            prompt_bytes.as_ptr().cast(),
+            prompt_bytes.len(),
+            ui_out.markers.as_ptr(),
+            ui_out.markers.len(),
+        )
+    };
+
+    let tab_name = "MOD 02: PROPERTIES";
+    let rows_nl = ui_out.inspector_rows.join("\n");
+    let radar_nl = ui_out.radar_lines.join("\n");
+    let _ = unsafe {
+        (api.publish_dev_inspector)(
+            PLUGIN_CHANNEL_PROPERTIES,
+            tab_name.as_ptr().cast(),
+            tab_name.len(),
+            ui_out.inspector_status.as_ptr().cast(),
+            ui_out.inspector_status.len(),
+            rows_nl.as_ptr().cast(),
+            rows_nl.len(),
+            ui_out.selected_row,
+            radar_nl.as_ptr().cast(),
+            radar_nl.len(),
+        )
+    };
+
+    let mut persist_needed = false;
+    for eff in effects {
+        match eff {
+            PropertyEffect::ClaimPersonalInterior {
+                placement_id,
+                owner,
+            } => {
+                unsafe { (api.claim_personal_interior)(placement_id, owner as u8, 0, 0, 0) };
+            }
+            PropertyEffect::ClaimSyndicateInterior {
+                placement_id,
+                enterprise_hash,
+            } => {
+                unsafe { (api.claim_syndicate_interior)(placement_id, enterprise_hash, 0, 0) };
+            }
+            PropertyEffect::ReleaseInterior(placement_id) => {
+                unsafe { (api.release_interior)(placement_id) };
+            }
+            PropertyEffect::TeleportPlayer(pos) => {
+                unsafe { (api.teleport_player)(pos) };
+            }
+            PropertyEffect::RequestVehicleSpawn {
+                tag,
+                model_key,
+                pos,
+                heading_deg,
+            } => {
+                unsafe { (api.request_vehicle_spawn)(tag, model_key, pos, heading_deg) };
+            }
+            PropertyEffect::DespawnVehicle(eid) => {
+                unsafe { (api.despawn_vehicle_by_id)(eid) };
+            }
+            PropertyEffect::SetStoryGateOverride(mode) => {
+                unsafe { (api.set_story_gate_override)(mode as u8) };
+            }
+            PropertyEffect::CreditDevFunds {
+                actor: target,
+                dirty_delta,
+                buckme_delta,
+            } => {
+                unsafe { (api.credit_wallet)(target as u8, dirty_delta, buckme_delta) };
+            }
+            PropertyEffect::SpendWallet {
+                actor: target,
+                use_buckme,
+                amount,
+            } => {
+                unsafe { (api.spend_wallet)(target as u8, u8::from(use_buckme), amount) };
+            }
+            PropertyEffect::CreditResale {
+                actor: target,
+                use_buckme,
+                amount,
+            } => {
+                let (d, b) = if use_buckme { (0, amount) } else { (amount, 0) };
+                unsafe { (api.credit_wallet)(target as u8, d, b) };
+            }
+            PropertyEffect::PostHudNotification(msg) => {
+                if !msg.is_empty() {
+                    let _ = unsafe { (api.post_hud_notification)(msg.as_ptr().cast(), msg.len()) };
+                }
+            }
+            PropertyEffect::PersistSidecar => {
+                persist_needed = true;
+            }
+        }
+    }
+    if persist_needed {
+        save_sidecar_atomic(&st.sidecar_dir, &st.active_slot, &st.sidecar);
+        unsafe { (api.persist_sidecar_now)() };
+    }
+
     let (market, empire) = (&mut st.sidecar.market, &mut st.sidecar.empire);
     empire.tick_accum_sec += clock.frame_dt.max(0.0);
     if empire.tick_accum_sec >= 2.0 {
@@ -129,6 +361,8 @@ unsafe extern "system" fn on_save_slot_changed(
     if let Some(st) = guard.as_mut() {
         st.active_slot = slot.clone();
         st.sidecar = load_sidecar(&st.sidecar_dir, &slot);
+        st.gameplay.bay_runtime.clear();
+        sync_owned_claims_to_core(st.api, &st.catalog, &st.sidecar.market);
         let msg = format!("six_properties: loaded sidecar for {slot}");
         if let Ok(c) = CString::new(msg.as_str()) {
             unsafe { (st.api.log_message)(2, c.as_ptr(), msg.len()) };
@@ -139,11 +373,7 @@ unsafe extern "system" fn on_save_slot_changed(
 unsafe extern "system" fn on_shutdown(_user_data: *mut c_void) {
     let mut guard = STATE.lock();
     if let Some(st) = guard.as_ref() {
-        let _ = fs::create_dir_all(&st.sidecar_dir);
-        let path = st.sidecar_dir.join(format!("{}.properties.json", st.active_slot));
-        if let Ok(json) = serde_json::to_string_pretty(&st.sidecar) {
-            let _ = fs::write(path, json);
-        }
+        save_sidecar_atomic(&st.sidecar_dir, &st.active_slot, &st.sidecar);
     }
     *guard = None;
 }
@@ -160,6 +390,7 @@ fn init_plugin() {
     let catalog = load_catalog(&mods_dir);
     let sidecar_dir = mods_dir.join("saves");
     let sidecar = load_sidecar(&sidecar_dir, "SARC0000");
+    sync_owned_claims_to_core(api, &catalog, &sidecar.market);
 
     {
         let mut guard = STATE.lock();
@@ -167,6 +398,8 @@ fn init_plugin() {
             api,
             catalog,
             sidecar,
+            gameplay: PropertyGameplay::default(),
+            watched_actions: Vec::new(),
             sidecar_dir,
             active_slot: "SARC0000".to_owned(),
         });
@@ -312,7 +545,8 @@ mod tests {
                 property_id: 1002,
                 bay_id: 1,
                 original_owner: OwnerId::Lucia,
-                model_hash: 0x1122_3344,
+                model_key: 0x1122_3344,
+                display_name: String::new(),
                 primary_color: 12,
                 secondary_color: 0,
                 livery_id: -1,

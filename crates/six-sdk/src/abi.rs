@@ -9,11 +9,61 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use crate::math::Vec3;
-use crate::state::{AccessDisposition, OwnerId};
+use crate::state::{AccessDisposition, OwnerId, StoryGateOverride};
 
-pub const SIX_CORE_ABI_VERSION: u32 = 6;
+pub const SIX_CORE_ABI_VERSION: u32 = 7;
 pub const MAX_WATCHED_ACTIONS: usize = 16;
-pub const MAX_DOOR_INDICATORS: usize = 6;
+pub const MAX_DOOR_INDICATORS: usize = 12;
+
+pub const PLUGIN_CHANNEL_INTERIORS: u32 = 1;
+pub const PLUGIN_CHANNEL_PROPERTIES: u32 = 2;
+pub const PLUGIN_CHANNEL_ROBBERIES: u32 = 3;
+pub const PLUGIN_CHANNEL_ACTIVITIES: u32 = 4;
+pub const PLUGIN_CHANNEL_COOP: u32 = 5;
+
+/// Matches `larp_gpu::overlay::perf::Size`: `Off = 0`, `Simple = 1`, `Full = 2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum PerfMonitorState {
+    #[default]
+    Off = 0,
+    Simple = 1,
+    Full = 2,
+}
+
+impl PerfMonitorState {
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Simple,
+            2 => Self::Full,
+            _ => Self::Off,
+        }
+    }
+
+    pub const fn is_visible(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    pub const fn is_full(self) -> bool {
+        matches!(self, Self::Full)
+    }
+
+    pub const fn cycle_next(self) -> Self {
+        match self {
+            Self::Off => Self::Simple,
+            Self::Simple => Self::Full,
+            Self::Full => Self::Off,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Simple => "Simple",
+            Self::Full => "Full",
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -29,9 +79,37 @@ pub struct WatchedActionV1 {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DoorIndicatorV1 {
     pub pos: Vec3,
-    pub state: u8, // 0 = OpenUnlocked, 1 = LockedBreachable
+    /// `0 = OpenUnlocked` (Green), `1 = LockedBreachable` (Amber),
+    /// `2 = PropertyForSaleLegal` (Sky Cyan), `3 = PropertyForSaleDirty` (Gold),
+    /// `4 = GarageBayEmpty` (Cool Blue), `5 = GarageBayOccupied` (Emerald Cyan).
+    pub state: u8,
     pub alpha: u8, // 0..=255
     pub _pad: [u8; 2],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PlayerVehicleSnapshot {
+    pub in_vehicle: bool,
+    pub entity_id: u32,
+    pub model_key: u64,
+    pub pos: Vec3,
+    pub heading_deg: f32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DevInspectorInputV1 {
+    pub inspector_open: bool,
+    pub is_active_tab: bool,
+    pub perf_monitor: u8,
+    pub f10_menu_open: bool,
+    pub nav_up: bool,
+    pub nav_down: bool,
+    pub nav_left: bool,
+    pub nav_right: bool,
+    pub nav_confirm: bool,
+    pub nav_back: bool,
 }
 
 #[repr(C)]
@@ -100,8 +178,9 @@ pub struct SixCoreApiV1 {
     pub set_player_pose: unsafe extern "system" fn(Vec3, f32) -> bool,
     pub heal_player: unsafe extern "system" fn() -> bool,
     pub set_active_actor: unsafe extern "system" fn(u8),
-    pub poll_input_actions: unsafe extern "system" fn(*mut WatchedActionV1, usize) -> usize,
+    pub poll_input_actions: unsafe extern "system" fn(u32, *mut WatchedActionV1, usize) -> usize,
     pub submit_world_ui: unsafe extern "system" fn(
+        u32,
         *const WatchedActionV1,
         usize,
         *const c_char,
@@ -110,6 +189,25 @@ pub struct SixCoreApiV1 {
         usize,
     ) -> bool,
     pub post_hud_notification: unsafe extern "system" fn(*const c_char, usize) -> bool,
+    pub get_story_gate_override: unsafe extern "system" fn() -> u8,
+    pub set_story_gate_override: unsafe extern "system" fn(u8),
+    pub get_player_vehicle: unsafe extern "system" fn(*mut PlayerVehicleSnapshot) -> bool,
+    pub request_vehicle_spawn: unsafe extern "system" fn(u64, u64, Vec3, f32) -> bool,
+    pub poll_vehicle_spawn_result: unsafe extern "system" fn(u64, *mut u32) -> i8,
+    pub despawn_vehicle_by_id: unsafe extern "system" fn(u32) -> bool,
+    pub poll_dev_inspector: unsafe extern "system" fn(u32, *mut DevInspectorInputV1) -> bool,
+    pub publish_dev_inspector: unsafe extern "system" fn(
+        u32,
+        *const c_char,
+        usize,
+        *const c_char,
+        usize,
+        *const c_char,
+        usize,
+        usize,
+        *const c_char,
+        usize,
+    ) -> bool,
 }
 
 /// Helper for plugins to resolve the shared `six_mods` root directory via `SixCoreApiV1::get_mods_root_utf8`.
@@ -145,6 +243,10 @@ pub fn owner_from_u8(v: u8) -> OwnerId {
         3 => OwnerId::Associate4,
         _ => OwnerId::Lucia,
     }
+}
+
+pub fn story_gate_from_u8(v: u8) -> StoryGateOverride {
+    StoryGateOverride::from_u8(v)
 }
 
 /// Locates and loads `six_core.dll` beside the calling `.asi` plugin (or already

@@ -9,20 +9,22 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 use six_sdk::abi::{
-    DoorIndicatorV1, GameClockSnapshot, MAX_DOOR_INDICATORS, MAX_WATCHED_ACTIONS,
-    PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1, WatchedActionV1,
-    owner_from_u8,
+    DevInspectorInputV1, DoorIndicatorV1, GameClockSnapshot, MAX_DOOR_INDICATORS,
+    MAX_WATCHED_ACTIONS, PlayerKinematics, PlayerVehicleSnapshot, PluginVTableV1,
+    SIX_CORE_ABI_VERSION, SixCoreApiV1, WatchedActionV1, owner_from_u8, story_gate_from_u8,
 };
 use six_sdk::math::Vec3;
 use six_sdk::state::{
     AccessDisposition, OwnerId, OwnershipClaim, RelationshipMode, SidecarSaveFile,
-    discover_latest_sarc_slot, evaluate_access,
+    StoryGateOverride, discover_latest_sarc_slot, evaluate_access,
 };
 
 use crate::bridge::{CommandBus, EngineCommand};
+use crate::dev_overlay::{DevTabModel, poll_input_for_channel, publish_tab};
 use crate::game_thread::{
     GameThreadRequest, ORIG_CHEATS_UPDATE, enqueue_request, hook_cheats_update,
-    install_bridge_state, last_probe, live_wanted_level, poll_watched_actions, submit_world_ui,
+    install_bridge_state, last_probe, live_player_vehicle, live_wanted_level,
+    poll_vehicle_spawn_result, poll_watched_actions, request_vehicle_spawn, submit_world_ui,
 };
 use crate::memory::{DetourManager, DetourSpec, find_mapped_title_image};
 use crate::title_v1021::{
@@ -364,6 +366,14 @@ impl CoreHost {
         self.relationship
     }
 
+    pub fn set_story_gate_override(&mut self, mode: StoryGateOverride) {
+        self.sidecar.story_gate_override = mode;
+    }
+
+    pub fn story_gate_override(&self) -> StoryGateOverride {
+        self.sidecar.story_gate_override
+    }
+
     pub fn get_wallet(&self, actor: OwnerId) -> (i64, i64) {
         let w = self.sidecar.wallets.get(&actor).copied().unwrap_or_default();
         (w.dirty_cash, w.clean_buckme)
@@ -480,6 +490,8 @@ pub fn start_watcher_thread() {
     if WATCHER_STARTED.swap(1, Ordering::AcqRel) != 0 {
         return;
     }
+    #[cfg(not(test))]
+    crate::dev_overlay::start_overlay_thread();
     let _ = std::thread::Builder::new()
         .name("six-core-watcher".into())
         .spawn(|| {
@@ -549,7 +561,15 @@ pub unsafe extern "system" fn api_register_plugin(vtable: *const PluginVTableV1)
     if vtable.is_null() {
         return false;
     }
-    with_host(|h| h.register_plugin(unsafe { *vtable }))
+    let vt = unsafe { *vtable };
+    let (ok, slot) = with_host(|h| (h.register_plugin(vt), h.active_slot.clone()));
+    if ok
+        && let Some(cb) = vt.on_save_slot_changed
+        && let Ok(cslot) = CString::new(slot.as_str())
+    {
+        unsafe { cb(vt.user_data, cslot.as_ptr()) };
+    }
+    ok
 }
 
 /// # Safety
@@ -841,6 +861,7 @@ pub unsafe extern "system" fn api_set_active_actor(actor: u8) {
 /// # Safety
 /// `actions_ptr` must be writable for `len` `WatchedActionV1` items when `len > 0`.
 pub unsafe extern "system" fn api_poll_input_actions(
+    channel_id: u32,
     actions_ptr: *mut WatchedActionV1,
     len: usize,
 ) -> usize {
@@ -848,12 +869,13 @@ pub unsafe extern "system" fn api_poll_input_actions(
         return 0;
     }
     let slice = unsafe { std::slice::from_raw_parts_mut(actions_ptr, len.min(MAX_WATCHED_ACTIONS)) };
-    poll_watched_actions(slice)
+    poll_watched_actions(channel_id, slice)
 }
 
 /// # Safety
 /// Pointer parameters must be readable for their respective lengths when non-zero.
 pub unsafe extern "system" fn api_submit_world_ui(
+    channel_id: u32,
     watched_ptr: *const WatchedActionV1,
     watched_len: usize,
     prompt_ptr: *const c_char,
@@ -877,7 +899,7 @@ pub unsafe extern "system" fn api_submit_world_ui(
     } else {
         &[]
     };
-    submit_world_ui(watched, &prompt, indicators)
+    submit_world_ui(channel_id, watched, &prompt, indicators)
 }
 
 /// # Safety
@@ -892,6 +914,129 @@ pub unsafe extern "system" fn api_post_hud_notification(
     let bytes = unsafe { std::slice::from_raw_parts(utf8_ptr.cast::<u8>(), utf8_len.min(512)) };
     let msg = String::from_utf8_lossy(bytes).into_owned();
     enqueue_request(GameThreadRequest::PostHudNotification(msg))
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_get_story_gate_override() -> u8 {
+    with_host(|h| h.story_gate_override() as u8)
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_set_story_gate_override(mode: u8) {
+    with_host(|h| {
+        h.set_story_gate_override(story_gate_from_u8(mode));
+        h.persist_sidecar();
+    });
+}
+
+/// # Safety
+/// `out` must be a valid writable pointer to `PlayerVehicleSnapshot`.
+pub unsafe extern "system" fn api_get_player_vehicle(out: *mut PlayerVehicleSnapshot) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    let snap = live_player_vehicle();
+    unsafe { *out = snap };
+    snap.in_vehicle
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_request_vehicle_spawn(
+    tag: u64,
+    model_key: u64,
+    pos: Vec3,
+    heading_deg: f32,
+) -> bool {
+    request_vehicle_spawn(tag, model_key, pos, heading_deg)
+}
+
+/// # Safety
+/// `out_entity_id` must be a valid writable pointer when non-null.
+pub unsafe extern "system" fn api_poll_vehicle_spawn_result(
+    tag: u64,
+    out_entity_id: *mut u32,
+) -> i8 {
+    match poll_vehicle_spawn_result(tag) {
+        Some(Ok(eid)) => {
+            if !out_entity_id.is_null() {
+                unsafe { *out_entity_id = eid };
+            }
+            1
+        }
+        Some(Err(())) => -1,
+        None => 0,
+    }
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_despawn_vehicle_by_id(entity_id: u32) -> bool {
+    enqueue_request(GameThreadRequest::DespawnVehicle(entity_id))
+}
+
+/// # Safety
+/// `out` must be a valid writable pointer to `DevInspectorInputV1`.
+pub unsafe extern "system" fn api_poll_dev_inspector(
+    channel_id: u32,
+    out: *mut DevInspectorInputV1,
+) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    let snap = poll_input_for_channel(channel_id);
+    unsafe { *out = snap };
+    true
+}
+
+/// # Safety
+/// String pointer parameters must be readable for their respective byte lengths when non-zero.
+pub unsafe extern "system" fn api_publish_dev_inspector(
+    channel_id: u32,
+    tab_name_ptr: *const c_char,
+    tab_name_len: usize,
+    status_ptr: *const c_char,
+    status_len: usize,
+    rows_nl_ptr: *const c_char,
+    rows_nl_len: usize,
+    selected_row: usize,
+    radar_nl_ptr: *const c_char,
+    radar_nl_len: usize,
+) -> bool {
+    let read_utf8 = |ptr: *const c_char, len: usize, cap: usize| -> String {
+        if ptr.is_null() || len == 0 {
+            return String::new();
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len.min(cap)) };
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let tab_name = read_utf8(tab_name_ptr, tab_name_len, 64);
+    let status_line = read_utf8(status_ptr, status_len, 256);
+    let rows_raw = read_utf8(rows_nl_ptr, rows_nl_len, 4096);
+    let radar_raw = read_utf8(radar_nl_ptr, radar_nl_len, 4096);
+    let rows: Vec<String> = if rows_raw.is_empty() {
+        Vec::new()
+    } else {
+        rows_raw.lines().map(ToOwned::to_owned).collect()
+    };
+    let radar_lines: Vec<String> = if radar_raw.is_empty() {
+        Vec::new()
+    } else {
+        radar_raw.lines().map(ToOwned::to_owned).collect()
+    };
+    publish_tab(
+        channel_id,
+        DevTabModel {
+            tab_name,
+            status_line,
+            rows,
+            selected_row,
+            radar_lines,
+        },
+    );
+    true
 }
 
 pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
@@ -926,6 +1071,14 @@ pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     poll_input_actions: api_poll_input_actions,
     submit_world_ui: api_submit_world_ui,
     post_hud_notification: api_post_hud_notification,
+    get_story_gate_override: api_get_story_gate_override,
+    set_story_gate_override: api_set_story_gate_override,
+    get_player_vehicle: api_get_player_vehicle,
+    request_vehicle_spawn: api_request_vehicle_spawn,
+    poll_vehicle_spawn_result: api_poll_vehicle_spawn_result,
+    despawn_vehicle_by_id: api_despawn_vehicle_by_id,
+    poll_dev_inspector: api_poll_dev_inspector,
+    publish_dev_inspector: api_publish_dev_inspector,
 };
 
 #[cfg(test)]

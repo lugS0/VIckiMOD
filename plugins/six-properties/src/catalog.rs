@@ -53,6 +53,8 @@ pub struct BaySlotDef {
     pub bay_id: u8,
     pub kind: BayKind,
     pub pos: Vec3,
+    #[serde(default)]
+    pub heading_deg: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
