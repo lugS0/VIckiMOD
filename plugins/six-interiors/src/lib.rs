@@ -8,6 +8,7 @@ pub mod inspector;
 pub mod overlay;
 pub mod stealth;
 
+use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -18,14 +19,14 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use six_sdk::abi::{
     GameClockSnapshot, PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
-    connect_core_from_plugin, resolve_six_mods_dir,
+    connect_core_from_plugin, disposition_from_u8, owner_from_u8, resolve_six_mods_dir,
 };
 use six_sdk::catalog::InteriorCatalog;
 use six_sdk::math::Vec3;
 use six_sdk::state::OwnerId;
 
 use crate::engine::{FramePlan, InteriorsEngine};
-use crate::gameplay::{GameplayController, GameplayEffect};
+use crate::gameplay::{GameplayController, GameplayEffect, WorldQueryCtx};
 use crate::inspector::DevInspectorSnapshot;
 
 struct PluginState {
@@ -62,23 +63,42 @@ unsafe extern "system" fn on_tick(
     let mut kin = PlayerKinematics::default();
     let _ = unsafe { (st.api.get_player_kinematics)(&mut kin) };
     let hour = clock.hour.clamp(0, 23) as u8;
-    let plan = st.engine.tick_streaming(
+    let mut core_overrides = HashMap::new();
+    for pid in st.engine.nearby_candidates(kin.pos, 220.0) {
+        let mut ov_hash = 0u32;
+        if unsafe { (st.api.get_effective_entity_set_override)(pid, &mut ov_hash) } {
+            core_overrides.insert(pid, ov_hash);
+        }
+    }
+    let plan = st.engine.tick_streaming_with_overrides(
         kin.pos,
         kin.vel,
         clock.on_mission,
         clock.frame_dt,
         hour,
         &st.gameplay.save_records,
+        &core_overrides,
     );
 
+    let active_actor = owner_from_u8(kin.active_actor);
     let mut dirty_cash = 0i64;
     let mut clean_buckme = 0i64;
     let _ = unsafe {
-        (st.api.get_wallet)(OwnerId::Lucia as u8, &mut dirty_cash, &mut clean_buckme)
+        (st.api.get_wallet)(active_actor as u8, &mut dirty_cash, &mut clean_buckme)
+    };
+
+    let api_ref = st.api;
+    let query_fn = |pid: u32, actor: OwnerId| {
+        disposition_from_u8(unsafe { (api_ref.query_interior_access)(pid, actor as u8) })
+    };
+    let ctx = WorldQueryCtx {
+        active_actor,
+        inside_interior_collision: kin.inside_interior_collision,
+        query_access: &query_fn,
     };
 
     let input = overlay::take_input_snapshot();
-    let (hud, effects) = st.gameplay.tick(
+    let (hud, effects) = st.gameplay.tick_with_ctx(
         &st.engine,
         &plan,
         kin.pos,
@@ -89,6 +109,7 @@ unsafe extern "system" fn on_tick(
         clock.frame_dt,
         dirty_cash,
         &input,
+        &ctx,
     );
     overlay::publish_hud(hud);
     st.last_plan = plan;
@@ -99,6 +120,15 @@ unsafe extern "system" fn on_tick(
             GameplayEffect::TeleportPlayer(pos) => {
                 unsafe { (st.api.teleport_player)(pos) };
             }
+            GameplayEffect::SetPlayerPose(pos, heading_deg) => {
+                unsafe { (st.api.set_player_pose)(pos, heading_deg) };
+            }
+            GameplayEffect::HealPlayer => {
+                unsafe { (st.api.heal_player)() };
+            }
+            GameplayEffect::SetActiveActor(actor) => {
+                unsafe { (st.api.set_active_actor)(actor) };
+            }
             GameplayEffect::SetWantedLevel(lvl) => {
                 unsafe { (st.api.set_wanted_level)(lvl) };
             }
@@ -106,7 +136,7 @@ unsafe extern "system" fn on_tick(
                 unsafe { (st.api.set_time_of_day)(h, m, s) };
             }
             GameplayEffect::CreditDirtyCash(amt) => {
-                unsafe { (st.api.credit_wallet)(OwnerId::Lucia as u8, amt, 0) };
+                unsafe { (st.api.credit_wallet)(active_actor as u8, amt, 0) };
             }
             GameplayEffect::PersistSaves => {
                 SAVE_DIRTY.store(true, Ordering::Release);

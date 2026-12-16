@@ -11,12 +11,13 @@ use parking_lot::Mutex;
 use six_sdk::math::Vec3;
 
 use crate::natives::{
-    CLEAR_PLAYER_WANTED_LEVEL, GET_ENTITY_COORDS, Natives, PLAYER_PED_ID, SET_ENTITY_COORDS,
-    call_native, pe_sections,
+    CLEAR_PLAYER_WANTED_LEVEL, GET_ENTITY_COORDS, IS_COLLISION_MARKED_OUTSIDE_CANDIDATE, Natives,
+    PLAYER_PED_ID, SET_ENTITY_COORDS, SET_ENTITY_HEADING, call_native, pe_sections,
 };
 
 const CHEAT_QUEUE: u32 = 4;
 const ENTITY_ID_AT: usize = 0x9C;
+const ENTITY_FORWARD_AT: usize = 0x50;
 
 #[repr(C)]
 struct DeferClosure {
@@ -29,6 +30,8 @@ struct DeferClosure {
 #[derive(Debug, Clone)]
 pub enum GameThreadRequest {
     Teleport(Vec3),
+    SetPose { pos: Vec3, heading_deg: f32 },
+    HealPlayer,
     SetWanted(u8),
     SetTime { hour: i32, minute: i32, second: i32 },
     ProbeNative { hash: u64, args: Vec<u64> },
@@ -38,6 +41,7 @@ pub enum GameThreadRequest {
 pub struct ResolvedSites {
     pub cheats_update: Option<usize>,
     pub defer_fn: Option<usize>,
+    pub cheat_dispatch: Option<usize>,
     pub player_ped_global: Option<usize>,
     pub wanted_set: Option<usize>,
     pub wanted_get: Option<usize>,
@@ -50,6 +54,7 @@ pub struct ResolvedSites {
 pub struct CachedBridgeAddrs {
     pub base: usize,
     pub image_size: usize,
+    pub cheat_dispatch_addr: Option<usize>,
     pub player_ped_rva: Option<usize>,
     pub wanted_set_addr: Option<usize>,
     pub wanted_get_addr: Option<usize>,
@@ -58,6 +63,8 @@ pub struct CachedBridgeAddrs {
     pub ped_fn: Option<usize>,
     pub get_coords_fn: Option<usize>,
     pub set_coords_fn: Option<usize>,
+    pub set_heading_fn: Option<usize>,
+    pub is_outside_fn: Option<usize>,
     pub clear_wanted_fn: Option<usize>,
 }
 
@@ -153,6 +160,8 @@ pub fn resolve_sites_from_pe(bytes: &[u8], image_size: usize, use_raw: bool) -> 
         "48 83 EC 28 E8 07 00 00 00 B0 01 48 83 C4 28 C3 56 57 53 48 83 EC 30 8B 35";
     const PAT_DEFER: &str =
         "B9 04 00 00 00 4C 8D 0D ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 01 48 89 02 4C 89 42 08 4C 8D 05 ?? ?? ?? ?? 4C 89 4A 10 C7 00 00 00 00 00 4C 89 42 18 E8 ?? ?? ?? ??";
+    const PAT_CHEAT_DISPATCH: &str =
+        "8B 01 48 8D 48 F0 48 83 F9 03 73 0C 48 8D 0D ?? ?? ?? ?? 80 34 08 01 C3 48 8D 0D ?? ?? ?? ?? 48 FF 24 C1";
     const PAT_PED: &str = "48 83 EC 38 48 8B 05 ?? ?? ?? ?? 48 89 CA 48 85 C0 74 1B C5 F8 28 40 70";
     const PAT_WANTED: &str =
         "8B 9E 9C 00 00 00 40 8A AC 24 ?? ?? ?? ?? 89 D7 45 89 C7 45 89 CD 89 D9 E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 44 8B A0 ?? ?? 00 00";
@@ -164,6 +173,7 @@ pub fn resolve_sites_from_pe(bytes: &[u8], image_size: usize, use_raw: bool) -> 
     ResolvedSites {
         cheats_update: resolve_place(&code, image_size, PAT_CHEATS, Take::At(16)),
         defer_fn: resolve_place(&code, image_size, PAT_DEFER, Take::Rel { at: 48, next: 52 }),
+        cheat_dispatch: resolve_place(&code, image_size, PAT_CHEAT_DISPATCH, Take::At(0)),
         player_ped_global: resolve_place(&code, image_size, PAT_PED, Take::Rel { at: 7, next: 11 }),
         wanted_set: resolve_place(&code, image_size, PAT_WANTED, Take::Back(39)),
         wanted_get: resolve_place(&code, image_size, PAT_WANTED, Take::Rel { at: 25, next: 29 }),
@@ -185,6 +195,7 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
     let addrs = CachedBridgeAddrs {
         base: title_base,
         image_size,
+        cheat_dispatch_addr: sites.cheat_dispatch.map(|r| title_base + r),
         player_ped_rva: sites.player_ped_global,
         wanted_set_addr: sites.wanted_set.map(|r| title_base + r),
         wanted_get_addr: sites.wanted_get.map(|r| title_base + r),
@@ -193,6 +204,10 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
         ped_fn: natives.find(PLAYER_PED_ID).map(|r| title_base + r as usize),
         get_coords_fn: natives.find(GET_ENTITY_COORDS).map(|r| title_base + r as usize),
         set_coords_fn: natives.find(SET_ENTITY_COORDS).map(|r| title_base + r as usize),
+        set_heading_fn: natives.find(SET_ENTITY_HEADING).map(|r| title_base + r as usize),
+        is_outside_fn: natives
+            .find(IS_COLLISION_MARKED_OUTSIDE_CANDIDATE)
+            .map(|r| title_base + r as usize),
         clear_wanted_fn: natives
             .find(CLEAR_PLAYER_WANTED_LEVEL)
             .map(|r| title_base + r as usize),
@@ -327,7 +342,30 @@ fn run_deferred_body() {
         sampled_pos = crate::title_v1021::read_gameplay_camera_pos(addrs.base);
     }
     if sampled_pos.is_some() {
-        crate::host::with_host(|h| h.consume_accum_dt_and_update_kinematics(sampled_pos, 0.1));
+        let mut heading_deg = 0.0f32;
+        if let Some(ped) = player_ped
+            && let Some(fwd) = crate::memory::peek_val::<[f32; 3]>(ped + ENTITY_FORWARD_AT)
+            && fwd[0].is_finite()
+            && fwd[1].is_finite()
+            && (fwd[0].abs() > 1e-4 || fwd[1].abs() > 1e-4)
+        {
+            heading_deg = (-fwd[0]).atan2(fwd[1]).to_degrees().rem_euclid(360.0);
+        }
+        let mut inside_collision = false;
+        if let (Some(pos), Some(is_out_fn)) = (sampled_pos, addrs.is_outside_fn) {
+            let xy = u64::from(pos.x.to_bits()) | (u64::from(pos.y.to_bits()) << 32);
+            let z = u64::from(pos.z.to_bits());
+            let res = unsafe { call_native(is_out_fn, &[xy, z]) };
+            inside_collision = (res[0] & 0xFF) == 0;
+        }
+        crate::host::with_host(|h| {
+            h.consume_accum_dt_and_update_kinematics_ext(
+                sampled_pos,
+                heading_deg,
+                inside_collision,
+                0.1,
+            );
+        });
     }
 
     // Read live wanted level via WantedGet(ped_entity_id) + wanted_level_at.
@@ -366,6 +404,33 @@ fn run_deferred_body() {
                             call_native(set_coords_fn, &[me[0], me[1], xy, z, 0, 0, 0, 1, 0]);
                         }
                     }
+                }
+            }
+            GameThreadRequest::SetPose { pos, heading_deg } => {
+                if let (Some(ped_fn), Some(set_coords_fn)) = (addrs.ped_fn, addrs.set_coords_fn) {
+                    let me = unsafe { call_native(ped_fn, &[]) };
+                    if me[0] != 0 {
+                        let xy = u64::from(pos.x.to_bits()) | (u64::from(pos.y.to_bits()) << 32);
+                        let z = u64::from(pos.z.to_bits());
+                        unsafe {
+                            call_native(set_coords_fn, &[me[0], me[1], xy, z, 0, 0, 0, 1, 0]);
+                        }
+                        if let Some(sh_fn) = addrs.set_heading_fn {
+                            unsafe {
+                                call_native(sh_fn, &[me[0], me[1], u64::from(heading_deg.to_bits())]);
+                            }
+                        }
+                    }
+                }
+            }
+            GameThreadRequest::HealPlayer => {
+                if player_ped.is_some()
+                    && let Some(cd_addr) = addrs.cheat_dispatch_addr
+                {
+                    let idx: u32 = 2;
+                    let dispatch: unsafe extern "system" fn(*const u32) =
+                        unsafe { std::mem::transmute(cd_addr) };
+                    unsafe { dispatch(&raw const idx) };
                 }
             }
             GameThreadRequest::SetWanted(level) => {

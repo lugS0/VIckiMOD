@@ -17,7 +17,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_BACK, VK_DOWN, VK_F7, VK_F8, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
+    GetAsyncKeyState, VK_BACK, VK_DOWN, VK_F7, VK_F8, VK_F9, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetClientRect,
@@ -43,12 +43,16 @@ static SHARED_HUD: Mutex<HudRenderModel> = Mutex::new(HudRenderModel {
     floor_picker_lines: Vec::new(),
     inspector_open: false,
     inspector_lines: Vec::new(),
+    discovery_radar_lines: Vec::new(),
     nearest_summary: String::new(),
 });
 static PENDING_INPUT: Mutex<UiInputSnapshot> = Mutex::new(UiInputSnapshot {
     toggle_f8: false,
+    toggle_f9: false,
     press_e: false,
+    press_g: false,
     press_r: false,
+    press_x: false,
     hold_f: false,
     nav_up: false,
     nav_down: false,
@@ -67,8 +71,11 @@ pub fn take_input_snapshot() -> UiInputSnapshot {
     let mut g = PENDING_INPUT.lock();
     let out = g.clone();
     g.toggle_f8 = false;
+    g.toggle_f9 = false;
     g.press_e = false;
+    g.press_g = false;
     g.press_r = false;
+    g.press_x = false;
     g.nav_up = false;
     g.nav_down = false;
     g.nav_left = false;
@@ -195,7 +202,7 @@ unsafe extern "system" fn wnd_proc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-fn poll_keys(prev: &mut [bool; 11]) {
+fn poll_keys(prev: &mut [bool; 14]) {
     let vks = [
         i32::from(VK_F8),
         0x45, // E
@@ -208,8 +215,11 @@ fn poll_keys(prev: &mut [bool; 11]) {
         i32::from(VK_RETURN),
         i32::from(VK_BACK),
         i32::from(VK_F7),
+        0x47, // G
+        0x58, // X
+        i32::from(VK_F9),
     ];
-    let mut now = [false; 11];
+    let mut now = [false; 14];
     for (i, &vk) in vks.iter().enumerate() {
         now[i] = (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0;
     }
@@ -241,6 +251,15 @@ fn poll_keys(prev: &mut [bool; 11]) {
     }
     if now[9] && !prev[9] {
         g.nav_back = true;
+    }
+    if now[11] && !prev[11] {
+        g.press_g = true;
+    }
+    if now[12] && !prev[12] {
+        g.press_x = true;
+    }
+    if now[13] && !prev[13] {
+        g.toggle_f9 = true;
     }
     *prev = now;
 }
@@ -335,7 +354,7 @@ fn overlay_thread_main() {
     let mut mem_dc: HDC = std::ptr::null_mut();
     let mut dib_bmp: HBITMAP = std::ptr::null_mut();
     let mut dib_bits: *mut c_void = std::ptr::null_mut();
-    let mut prev_keys = [false; 11];
+    let mut prev_keys = [false; 14];
     let mut cached_game_hwnd: HWND = std::ptr::null_mut();
     let mut enum_cooldown = 0u32;
     let mut window_shown = false;
@@ -371,7 +390,7 @@ fn overlay_thread_main() {
         if fg_ok {
             poll_keys(&mut prev_keys);
         } else {
-            prev_keys = [false; 11];
+            prev_keys = [false; 14];
         }
 
         let hud = SHARED_HUD.lock().clone();
@@ -489,15 +508,23 @@ fn overlay_thread_main() {
             };
             fill_premul_rect(pixels, uw, uh, badge_x, 24, badge_w, 56, card_bg);
             fill_premul_rect(pixels, uw, uh, badge_x, 24, 4, 56, accent);
+            let bag_line = if hud.carry_bag_items > 0 {
+                format!(
+                    "Bag: {} (${}) [X] Drop | Dirty: ${}",
+                    hud.carry_bag_items, hud.carry_bag_value, hud.dirty_cash
+                )
+            } else {
+                format!(
+                    "Bag: {} (${}) | Dirty: ${}",
+                    hud.carry_bag_items, hud.carry_bag_value, hud.dirty_cash
+                )
+            };
             draw_text_clipped(
                 mem_dc,
                 badge_x + 14,
                 30,
                 &badge_clip,
-                &format!(
-                    "Bag: {} (${}) | Dirty: ${}",
-                    hud.carry_bag_items, hud.carry_bag_value, hud.dirty_cash
-                ),
+                &bag_line,
                 0x008A_E0FF,
             );
             draw_text_clipped(
@@ -510,6 +537,42 @@ fn overlay_thread_main() {
             );
             fixup_gdi_text_alpha_region(pixels, uw, uh, badge_x, 24, badge_w, 56);
             dirty_rects.push((badge_x, 24, badge_w, 56));
+
+            // Optional [F9] Discovered Interiors radar card below top-right badge
+            if !hud.discovery_radar_lines.is_empty() {
+                let rw = 340;
+                let rx = dib_w - rw - 28;
+                let ry = 88;
+                let rh = 34 + (hud.discovery_radar_lines.len() as i32 * 22);
+                let rclip = RECT {
+                    left: rx,
+                    top: ry,
+                    right: rx + rw,
+                    bottom: ry + rh,
+                };
+                fill_premul_rect(pixels, uw, uh, rx, ry, rw, rh, card_bg);
+                fill_premul_rect(pixels, uw, uh, rx, ry, rw, 26, premul_argb(235, 25, 42, 74));
+                draw_text_clipped(
+                    mem_dc,
+                    rx + 12,
+                    ry + 4,
+                    &rclip,
+                    "DISCOVERED INTERIORS [F9]",
+                    0x008A_E0FF,
+                );
+                for (idx, line) in hud.discovery_radar_lines.iter().enumerate() {
+                    draw_text_clipped(
+                        mem_dc,
+                        rx + 12,
+                        ry + 30 + (idx as i32 * 22),
+                        &rclip,
+                        line,
+                        0x00E0_E6F0,
+                    );
+                }
+                fixup_gdi_text_alpha_region(pixels, uw, uh, rx, ry, rw, rh);
+                dirty_rects.push((rx, ry, rw, rh));
+            }
 
             // Top-center location banner
             if let Some(banner) = &hud.banner_text {

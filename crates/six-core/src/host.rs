@@ -274,12 +274,27 @@ impl CoreHost {
     }
 
     pub fn consume_accum_dt_and_update_kinematics(&mut self, pos: Option<Vec3>, fallback_dt: f32) {
+        self.consume_accum_dt_and_update_kinematics_ext(
+            pos,
+            self.kinematics.heading_deg,
+            self.kinematics.inside_interior_collision,
+            fallback_dt,
+        );
+    }
+
+    pub fn consume_accum_dt_and_update_kinematics_ext(
+        &mut self,
+        pos: Option<Vec3>,
+        heading_deg: f32,
+        inside_interior_collision: bool,
+        fallback_dt: f32,
+    ) {
         let dt = if self.kin_dt_accum > 0.0 {
             std::mem::replace(&mut self.kin_dt_accum, 0.0)
         } else {
             fallback_dt
         };
-        self.update_kinematics(pos, dt);
+        self.update_kinematics_ext(pos, heading_deg, inside_interior_collision, dt);
     }
 
     pub fn dispatch_tick(&self, snap: &GameClockSnapshot) {
@@ -295,6 +310,21 @@ impl CoreHost {
     }
 
     pub fn update_kinematics(&mut self, pos: Option<Vec3>, dt: f32) {
+        self.update_kinematics_ext(
+            pos,
+            self.kinematics.heading_deg,
+            self.kinematics.inside_interior_collision,
+            dt,
+        );
+    }
+
+    pub fn update_kinematics_ext(
+        &mut self,
+        pos: Option<Vec3>,
+        heading_deg: f32,
+        inside_interior_collision: bool,
+        dt: f32,
+    ) {
         let Some(pos) = pos else {
             return;
         };
@@ -315,7 +345,13 @@ impl CoreHost {
             pos,
             vel,
             active_actor: self.kinematics.active_actor,
+            heading_deg,
+            inside_interior_collision,
         };
+    }
+
+    pub fn set_active_actor(&mut self, actor: OwnerId) {
+        self.kinematics.active_actor = actor as u8;
     }
 
     pub fn set_relationship_mode(&mut self, mode: RelationshipMode) {
@@ -783,6 +819,24 @@ pub unsafe extern "system" fn api_persist_sidecar_now() {
     with_host(|h| h.persist_sidecar());
 }
 
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_set_player_pose(pos: Vec3, heading_deg: f32) -> bool {
+    enqueue_request(GameThreadRequest::SetPose { pos, heading_deg })
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_heal_player() -> bool {
+    enqueue_request(GameThreadRequest::HealPlayer)
+}
+
+/// # Safety
+/// Safe to call from any registered plugin thread.
+pub unsafe extern "system" fn api_set_active_actor(actor: u8) {
+    with_host(|h| h.set_active_actor(owner_from_u8(actor)));
+}
+
 pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     abi_version: SIX_CORE_ABI_VERSION,
     register_plugin: api_register_plugin,
@@ -809,6 +863,9 @@ pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     probe_native_async: api_probe_native_async,
     get_last_native_probe: api_get_last_native_probe,
     persist_sidecar_now: api_persist_sidecar_now,
+    set_player_pose: api_set_player_pose,
+    heal_player: api_heal_player,
+    set_active_actor: api_set_active_actor,
 };
 
 #[cfg(test)]

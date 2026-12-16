@@ -115,6 +115,46 @@ class BuildInteriorCatalogTests(unittest.TestCase):
         self.assertEqual(loc_lookup[h_sky], "Bk04 Sky 1")
         self.assertEqual(key_names[h_sky], "BK04_SKY_1_GFA_BESPOKE")
 
+    def test_generates_schedules_furniture_anchors_all_loot_kinds_and_enriches_existing(self):
+        limbo = bic.LIMBO_JOAAT
+        rooms = [
+            [limbo, [-6, -6, -2], [6, 6, 4], 0],
+            [0x1111_0001, [-5, -5, 0], [0, 0, 3], 1],
+            [0x1111_0002, [0, 0, 0], [5, 5, 3], 2],
+            [0x1111_0003, [-5, 0, 0], [0, 5, 3], 3],
+            [0x1111_0004, [0, -5, 0], [5, 0, 3], 4],
+        ]
+        archetypes = {
+            201: {"name": 201, "key_name": "shorefront_bank_1", "tags": ["bank"], "bb_min": [-6, -6, -2], "bb_max": [6, 6, 4], "rooms": rooms},
+            202: {"name": 202, "key_name": "vice_gang_stash", "tags": ["gang"], "bb_min": [-6, -6, -2], "bb_max": [6, 6, 4], "rooms": rooms},
+            203: {"name": 203, "key_name": "ocean_house_01", "tags": ["house"], "bb_min": [-6, -6, -2], "bb_max": [6, 6, 4], "rooms": rooms},
+        }
+        placements = [
+            {"archetype": 201, "position": [0.0, 0.0, 5.0], "rotation": [0, 0, 0, 1]},
+            {"archetype": 202, "position": [50.0, 0.0, 5.0], "rotation": [0, 0, 0, 1]},
+            {"archetype": 203, "position": [100.0, 0.0, 5.0], "rotation": [0, 0, 0, 1]},
+        ]
+        cat = bic.build_catalog_from_records(archetypes, placements, {})
+        all_loot_kinds = {l["kind"] for p in cat["interiors"] for l in p["loot_spawns"]}
+        self.assertEqual(all_loot_kinds, {"loose_cash", "ammo", "medical_snack", "drug_brick", "jewelry", "safe"})
+        house = cat["interiors"][2]
+        self.assertEqual({a["kind"] for a in house["prop_anchors"]}, {"sleep_bed", "wardrobe_mirror", "radio_toggle", "sit"})
+        self.assertEqual(house["npc_schedules"][0]["role"], "resident")
+
+        # Verify --enrich-existing upgrades an un-enriched catalog cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            cat_file = Path(tmp) / "cat.json"
+            stripped = json.loads(json.dumps(cat))
+            for entry in stripped["interiors"]:
+                entry["prop_anchors"] = []
+                entry["npc_schedules"] = []
+            cat_file.write_text(json.dumps(stripped), encoding="utf-8")
+            rc = bic.main(["--enrich-existing", str(cat_file), "--out", str(cat_file)])
+            self.assertEqual(rc, 0)
+            enriched = json.loads(cat_file.read_text(encoding="utf-8"))
+            self.assertTrue(all(len(e["prop_anchors"]) >= 2 for e in enriched["interiors"]))
+            self.assertTrue(all(len(e["npc_schedules"]) >= 1 for e in enriched["interiors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

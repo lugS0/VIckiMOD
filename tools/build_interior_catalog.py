@@ -118,6 +118,31 @@ def _aabb_distance(p: list[float], world_aabb: dict) -> float:
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 
 
+def _room_world_points(
+    rooms: list[dict],
+    pos: list[float],
+    rot: list[float],
+    scale_xy: float,
+    scale_z: float,
+    z_offset: float = 0.85,
+) -> list[list[float]]:
+    """Returns world-space points inside non-limbo rooms (falling back to placement pos)."""
+    non_limbo = [r for r in rooms if r.get("name_hash") != LIMBO_JOAAT]
+    centers: list[list[float]] = []
+    wrot = quat_conjugate(rot)
+    for r in non_limbo[:4]:
+        lmin = r["local_aabb"]["min"]
+        lmax = r["local_aabb"]["max"]
+        lx = 0.5 * (lmin["x"] + lmax["x"]) * scale_xy
+        ly = 0.5 * (lmin["y"] + lmax["y"]) * scale_xy
+        lz = (lmin["z"] + z_offset) * scale_z
+        rx, ry, rz = quat_rotate_vec3(wrot, [lx, ly, lz])
+        centers.append([pos[0] + rx, pos[1] + ry, pos[2] + rz])
+    if not centers:
+        centers = [[pos[0], pos[1], pos[2] + 0.5]]
+    return centers
+
+
 def _auto_loot_spawns(
     category: str,
     rooms: list[dict],
@@ -126,33 +151,21 @@ def _auto_loot_spawns(
     scale_xy: float,
     scale_z: float,
 ) -> list[dict]:
-    """Generates 1..=4 room-accurate loot spawns when an interior has none."""
-    non_limbo = [r for r in rooms if r["name_hash"] != LIMBO_JOAAT]
-    centers: list[list[float]] = []
-    wrot = quat_conjugate(rot)
-    for r in non_limbo[:4]:
-        lmin = r["local_aabb"]["min"]
-        lmax = r["local_aabb"]["max"]
-        lx = 0.5 * (lmin["x"] + lmax["x"]) * scale_xy
-        ly = 0.5 * (lmin["y"] + lmax["y"]) * scale_xy
-        lz = (lmin["z"] + 0.85) * scale_z
-        rx, ry, rz = quat_rotate_vec3(wrot, [lx, ly, lz])
-        centers.append([pos[0] + rx, pos[1] + ry, pos[2] + rz])
-    if not centers:
-        centers = [[pos[0], pos[1], pos[2] + 0.5]]
+    """Generates 1..=4 room-accurate loot spawns across all 6 LootKinds."""
+    centers = _room_world_points(rooms, pos, rot, scale_xy, scale_z, z_offset=0.85)
 
     if category == "high_security_bank":
-        kinds = [("safe", 45000), ("jewelry", 12000), ("loose_cash", 6500), ("loose_cash", 4000)]
+        kinds = [("safe", 45000), ("jewelry", 12000), ("loose_cash", 6500), ("ammo", 2500)]
     elif category in ("gang_compound", "illegal_shop_front"):
-        kinds = [("drug_brick", 8500), ("safe", 18000), ("loose_cash", 3500), ("jewelry", 5000)]
+        kinds = [("drug_brick", 8500), ("safe", 18000), ("ammo", 2200), ("medical_snack", 900)]
     elif category == "penthouse_high_rise":
-        kinds = [("jewelry", 14000), ("safe", 25000), ("loose_cash", 4500), ("jewelry", 9000)]
+        kinds = [("jewelry", 14000), ("safe", 25000), ("loose_cash", 4500), ("medical_snack", 1200)]
     elif category == "public_commercial":
-        kinds = [("loose_cash", 1800), ("safe", 7500), ("jewelry", 3200), ("loose_cash", 1200)]
+        kinds = [("loose_cash", 1800), ("safe", 7500), ("medical_snack", 600), ("ammo", 1400)]
     elif category == "private_residence":
-        kinds = [("jewelry", 3500), ("loose_cash", 1400), ("safe", 6000), ("jewelry", 2200)]
+        kinds = [("jewelry", 3500), ("loose_cash", 1400), ("medical_snack", 500), ("safe", 6000)]
     else:
-        kinds = [("loose_cash", 1500), ("jewelry", 2500), ("safe", 5500), ("loose_cash", 1100)]
+        kinds = [("loose_cash", 1500), ("ammo", 1200), ("jewelry", 2500), ("medical_snack", 500)]
 
     out = []
     for idx, center in enumerate(centers[:4]):
@@ -165,6 +178,127 @@ def _auto_loot_spawns(
             "base_value": val,
         })
     return out
+
+
+def _quat_yaw_deg(rot: list[float]) -> float:
+    wrot = quat_conjugate(rot)
+    x, y, z, w = wrot
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    return math.degrees(math.atan2(siny_cosp, cosy_cosp)) % 360.0
+
+
+def _auto_prop_anchors(
+    category: str,
+    rooms: list[dict],
+    pos: list[float],
+    rot: list[float],
+    scale_xy: float,
+    scale_z: float,
+) -> list[dict]:
+    """Generates diegetic furniture interaction anchors (`Sit`, `SleepBed`, `WardrobeMirror`, `RadioToggle`)."""
+    non_limbo_count = sum(1 for r in rooms if r.get("name_hash") != LIMBO_JOAAT)
+    centers = _room_world_points(rooms, pos, rot, scale_xy, scale_z, z_offset=0.6)
+    heading = _quat_yaw_deg(rot)
+
+    if category in ("private_residence", "penthouse_high_rise"):
+        kinds = ["sleep_bed", "wardrobe_mirror", "radio_toggle", "sit"]
+        cap = min(4, max(2, non_limbo_count))
+    elif category == "public_commercial":
+        kinds = ["sit", "radio_toggle", "wardrobe_mirror"]
+        cap = min(3, max(2, non_limbo_count))
+    else:
+        kinds = ["sit", "radio_toggle"]
+        cap = 2
+
+    out = []
+    for idx in range(cap):
+        base_pt = centers[idx % len(centers)]
+        ox = 1.2 if (idx % 2 == 0) else -1.2
+        oy = 0.8 if (idx < 2) else -0.8
+        out.append({
+            "kind": kinds[idx % len(kinds)],
+            "prop_hash": 0,
+            "pos": {"x": base_pt[0] + ox, "y": base_pt[1] + oy, "z": base_pt[2]},
+            "heading_deg": heading,
+        })
+    return out
+
+
+def _auto_npc_schedules(
+    category: str,
+    open_hour: int,
+    close_hour: int,
+    rooms: list[dict],
+    pos: list[float],
+    rot: list[float],
+    scale_xy: float,
+    scale_z: float,
+) -> list[dict]:
+    """Generates day/night ambient NPC schedule shifts matching venue category & open hours."""
+    if category == "keypad_garage":
+        return []
+    centers = _room_world_points(rooms, pos, rot, scale_xy, scale_z, z_offset=0.9)
+
+    if category == "high_security_bank":
+        shifts = [("clerk", 9, 17), ("armed_guard", 9, 17), ("armed_guard", 17, 9)]
+    elif category in ("gang_compound", "illegal_shop_front"):
+        shifts = [("gang_member", 0, 0), ("armed_guard", 0, 0)]
+    elif category == "public_commercial":
+        shifts = [
+            ("clerk", open_hour, close_hour),
+            ("patron", open_hour, close_hour),
+            ("janitor", close_hour, (close_hour + 2) % 24),
+        ]
+    elif category in ("private_residence", "penthouse_high_rise"):
+        shifts = [("resident", 19, 8)]
+    elif category == "industrial_warehouse":
+        shifts = [("clerk", 7, 19), ("armed_guard", 19, 7)]
+    else:
+        shifts = [("janitor", 10, 18)]
+
+    out = []
+    for idx, (role, sh, eh) in enumerate(shifts):
+        pt = centers[idx % len(centers)]
+        out.append({
+            "role": role,
+            "ped_model_hash": 0,
+            "start_hour": int(sh),
+            "end_hour": int(eh),
+            "spawn_pos": {"x": pt[0], "y": pt[1], "z": pt[2]},
+            "scenario_hash": 0,
+        })
+    return out
+
+
+def enrich_existing_catalog(catalog: dict) -> dict:
+    """Populates `loot_spawns`, `prop_anchors`, and `npc_schedules` for an existing catalog JSON."""
+    for entry in catalog.get("interiors", []):
+        tr = entry.get("transform") or {}
+        p_obj = tr.get("pos") or {}
+        r_obj = tr.get("rot") or {}
+        pos = [float(p_obj.get("x", 0.0)), float(p_obj.get("y", 0.0)), float(p_obj.get("z", 0.0))]
+        rot = [
+            float(r_obj.get("x", 0.0)),
+            float(r_obj.get("y", 0.0)),
+            float(r_obj.get("z", 0.0)),
+            float(r_obj.get("w", 1.0)),
+        ]
+        scale_xy = float(tr.get("scale_xy", 1.0))
+        scale_z = float(tr.get("scale_z", 1.0))
+        rooms = entry.get("rooms") or []
+        cat = entry.get("category", "unknown_unlisted")
+        open_h = int(entry.get("open_hour", 8))
+        close_h = int(entry.get("close_hour", 20))
+
+        entry["loot_spawns"] = _auto_loot_spawns(cat, rooms, pos, rot, scale_xy, scale_z)
+        if not entry.get("prop_anchors"):
+            entry["prop_anchors"] = _auto_prop_anchors(cat, rooms, pos, rot, scale_xy, scale_z)
+        if not entry.get("npc_schedules"):
+            entry["npc_schedules"] = _auto_npc_schedules(
+                cat, open_h, close_h, rooms, pos, rot, scale_xy, scale_z
+            )
+    return catalog
 
 
 def build_catalog_from_records(
@@ -232,6 +366,10 @@ def build_catalog_from_records(
         fence_haystack = f"{key_name} {display_name}".lower()
         is_fence = any(tok in fence_haystack for tok in ("pawn", "empenos", "empeños", "fence", "salvage"))
         loot_spawns = _auto_loot_spawns(category, room_profiles, pos, rot, scale_xy, scale_z)
+        prop_anchors = _auto_prop_anchors(category, room_profiles, pos, rot, scale_xy, scale_z)
+        npc_schedules = _auto_npc_schedules(
+            category, open_h, close_h, room_profiles, pos, rot, scale_xy, scale_z
+        )
 
         interiors.append({
             "placement_id": next_pid,
@@ -258,9 +396,9 @@ def build_catalog_from_records(
             "entity_sets": [int(x) for x in arch.get("default_entity_sets", [])],
             "conflicting_entity_sets": [int(x) for x in arch.get("conflicting_entity_sets", [])],
             "rooms": room_profiles,
-            "prop_anchors": [],
+            "prop_anchors": prop_anchors,
             "loot_spawns": loot_spawns,
-            "npc_schedules": [],
+            "npc_schedules": npc_schedules,
         })
         next_pid += 1
 
@@ -492,6 +630,7 @@ def main(argv: list[str] | None = None) -> int:
     src_group = parser.add_mutually_exclusive_group(required=True)
     src_group.add_argument("--summary-json", help="Input summary JSON (archetypes, placements, names).")
     src_group.add_argument("--game-dir", help="Local game directory containing common.rpf and levels.rpf.")
+    src_group.add_argument("--enrich-existing", help="Existing interiors_catalog.json to enrich in-place.")
     parser.add_argument(
         "--mandy-tools-dir",
         default=os.environ.get("MANDY_TOOLS_DIR")
@@ -505,12 +644,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     entry_points_by_hash: dict[int, list[list[float]]] | None = None
-    if args.summary_json:
+    if args.enrich_existing:
+        with open(args.enrich_existing, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+        catalog = enrich_existing_catalog(existing)
+    elif args.summary_json:
         with open(args.summary_json, "r", encoding="utf-8") as f:
             src = json.load(f)
         archetypes = {int(a["name"]): a for a in src.get("archetypes", [])}
         placements = src.get("placements", [])
         loc_lookup = {int(k): v for k, v in src.get("location_lookup", {}).items()}
+        catalog = build_catalog_from_records(archetypes, placements, loc_lookup, entry_points_by_hash)
     else:
         game_dir = Path(args.game_dir)
         common_rpf = game_dir / "common.rpf"
@@ -526,8 +670,8 @@ def main(argv: list[str] | None = None) -> int:
             args.limit,
             args.jobs,
         )
+        catalog = build_catalog_from_records(archetypes, placements, loc_lookup, entry_points_by_hash)
 
-    catalog = build_catalog_from_records(archetypes, placements, loc_lookup, entry_points_by_hash)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:

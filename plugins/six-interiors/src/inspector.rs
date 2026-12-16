@@ -148,6 +148,7 @@ mod tests {
             yielded_to_mission: false,
             prestream_placements: vec![42],
             active_room_placements: vec![42],
+            resolved_entity_sets: Vec::new(),
             active_npc_budget_used: 3,
             active_prop_budget_used: 5,
         };

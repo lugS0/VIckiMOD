@@ -46,6 +46,7 @@ pub struct FramePlan {
     pub yielded_to_mission: bool,
     pub prestream_placements: Vec<u32>,
     pub active_room_placements: Vec<u32>,
+    pub resolved_entity_sets: Vec<(u32, u32)>,
     pub active_npc_budget_used: usize,
     pub active_prop_budget_used: usize,
 }
@@ -243,6 +244,28 @@ impl InteriorsEngine {
         hour: u8,
         save_records: &HashMap<u32, InteriorSaveRecord>,
     ) -> FramePlan {
+        self.tick_streaming_with_overrides(
+            pos,
+            vel,
+            on_mission,
+            dt,
+            hour,
+            save_records,
+            &HashMap::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_streaming_with_overrides(
+        &mut self,
+        pos: Vec3,
+        vel: Vec3,
+        on_mission: bool,
+        dt: f32,
+        hour: u8,
+        save_records: &HashMap<u32, InteriorSaveRecord>,
+        core_overrides: &HashMap<u32, u32>,
+    ) -> FramePlan {
         if self.is_mission_yielding(on_mission, dt) {
             self.active_prestream.clear();
             self.active_rooms.clear();
@@ -276,6 +299,11 @@ impl InteriorsEngine {
         for &(pid, _) in &q.outer_prestream {
             self.active_prestream.insert(pid);
             plan.prestream_placements.push(pid);
+            if let Some(profile) = self.profile(pid)
+                && let Some(es_hash) = self.resolve_entity_set(profile, core_overrides.get(&pid).copied())
+            {
+                plan.resolved_entity_sets.push((pid, es_hash));
+            }
         }
 
         self.active_rooms.clear();
@@ -388,6 +416,38 @@ pub fn evaluate_door_policy(
             difficulty_tier: 1u8.saturating_add(heat).min(3),
             balcony_bypass_open: profile.has_balcony_or_roof_entry,
         },
+    }
+}
+
+/// Computes a safe interior step-in point just inside the first non-`limbo` room
+/// (or 2.2 m inside the shell AABB center) for sealed/static door threshold traversal.
+pub fn interior_step_in_pos(profile: &InteriorProfile) -> Vec3 {
+    const LIMBO_JOAAT: u32 = 0xE69E_4C84;
+    if let Some(room) = profile.rooms.iter().find(|r| r.name_hash != LIMBO_JOAAT) {
+        let local = Vec3::new(
+            0.5 * (room.local_aabb.min.x + room.local_aabb.max.x) * profile.transform.scale_xy,
+            0.5 * (room.local_aabb.min.y + room.local_aabb.max.y) * profile.transform.scale_xy,
+            (room.local_aabb.min.z + 1.0) * profile.transform.scale_z,
+        );
+        return profile.transform.pos + profile.transform.rot.conjugate().rotate_vec3(local);
+    }
+    let entry = profile.effective_entry_pos();
+    let center = Vec3::new(
+        0.5 * (profile.world_aabb.min.x + profile.world_aabb.max.x),
+        0.5 * (profile.world_aabb.min.y + profile.world_aabb.max.y),
+        entry.z,
+    );
+    let delta = Vec3::new(center.x - entry.x, center.y - entry.y, 0.0);
+    let len = delta.length();
+    if len > 0.25 {
+        let step = 2.2f32.min(len);
+        Vec3::new(
+            entry.x + (delta.x / len) * step,
+            entry.y + (delta.y / len) * step,
+            entry.z,
+        )
+    } else {
+        entry
     }
 }
 

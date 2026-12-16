@@ -11,7 +11,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 use crate::math::Vec3;
 use crate::state::{AccessDisposition, OwnerId};
 
-pub const SIX_CORE_ABI_VERSION: u32 = 3;
+pub const SIX_CORE_ABI_VERSION: u32 = 4;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -33,6 +33,8 @@ pub struct PlayerKinematics {
     pub pos: Vec3,
     pub vel: Vec3,
     pub active_actor: u8,
+    pub heading_deg: f32,
+    pub inside_interior_collision: bool,
 }
 
 #[repr(C)]
@@ -74,6 +76,9 @@ pub struct SixCoreApiV1 {
     pub probe_native_async: unsafe extern "system" fn(u64, *const u64, usize) -> bool,
     pub get_last_native_probe: unsafe extern "system" fn(*mut u64, *mut [u64; 4]) -> bool,
     pub persist_sidecar_now: unsafe extern "system" fn(),
+    pub set_player_pose: unsafe extern "system" fn(Vec3, f32) -> bool,
+    pub heal_player: unsafe extern "system" fn() -> bool,
+    pub set_active_actor: unsafe extern "system" fn(u8),
 }
 
 /// Helper for plugins to resolve the shared `six_mods` root directory via `SixCoreApiV1::get_mods_root_utf8`.
