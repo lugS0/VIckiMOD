@@ -144,12 +144,12 @@ pub enum GameplayEffect {
     WriteDevOverride(InteriorOverride),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HudRenderModel {
     pub visible: bool,
     pub banner_text: Option<String>,
     pub prompt_text: Option<String>,
-    pub progress_frac: Option<f32>,
+    pub progress_pct: Option<u8>,
     pub stealth_alert: Option<String>,
     pub carry_bag_items: usize,
     pub carry_bag_value: i64,
@@ -173,6 +173,10 @@ pub struct GameplayController {
     pub floor_picker: Option<FloorPickerMenu>,
     pub inspector: InspectorMenuState,
     prev_police_dispatched: bool,
+    cached_nearest_pos: Vec3,
+    cached_nearest_valid: bool,
+    cached_nearest_cat_len: usize,
+    cached_nearest_id: Option<u32>,
 }
 
 impl Default for GameplayController {
@@ -189,6 +193,10 @@ impl Default for GameplayController {
             floor_picker: None,
             inspector: InspectorMenuState::default(),
             prev_police_dispatched: false,
+            cached_nearest_pos: Vec3::ZERO,
+            cached_nearest_valid: false,
+            cached_nearest_cat_len: 0,
+            cached_nearest_id: None,
         }
     }
 }
@@ -201,11 +209,14 @@ impl GameplayController {
             .unwrap_or_default()
     }
 
-    pub fn save_sidecar(&self, path: &Path) -> Result<(), String> {
+    pub fn write_records_atomic(
+        records: &HashMap<u32, InteriorSaveRecord>,
+        path: &Path,
+    ) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
         }
-        let json = serde_json::to_string_pretty(&self.save_records)
+        let json = serde_json::to_string_pretty(records)
             .map_err(|e| format!("serialize interiors sidecar: {e}"))?;
         let tmp = path.with_extension("tmp");
         fs::write(&tmp, json.as_bytes()).map_err(|e| format!("write tmp: {e}"))?;
@@ -213,6 +224,10 @@ impl GameplayController {
             let _ = fs::remove_file(path);
         }
         fs::rename(&tmp, path).map_err(|e| format!("rename sidecar: {e}"))
+    }
+
+    pub fn save_sidecar(&self, path: &Path) -> Result<(), String> {
+        Self::write_records_atomic(&self.save_records, path)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -306,7 +321,7 @@ impl GameplayController {
 
         // Handle [F8] Inspector Menu navigation if open.
         if self.inspector.open {
-            self.handle_inspector_input(engine, player_pos, hour, input, &mut effects);
+            self.handle_inspector_input(engine, nearest.map(|(pid, _)| pid), hour, input, &mut effects);
         }
 
         // Handle Floor Picker if open.
@@ -342,7 +357,7 @@ impl GameplayController {
 
         // Context prompts & interactions (when menus are closed).
         let mut prompt_text = None;
-        let mut progress_frac = None;
+        let mut progress_pct: Option<u8> = None;
 
         if self.floor_picker.is_none()
             && !self.inspector.open
@@ -411,7 +426,7 @@ impl GameplayController {
                 if input.hold_f {
                     let needed = 1.2 + 0.6 * f32::from(difficulty_tier);
                     self.lockpick_progress = (self.lockpick_progress + dt / needed).min(1.0);
-                    progress_frac = Some(self.lockpick_progress);
+                    progress_pct = Some((self.lockpick_progress * 100.0).round() as u8);
                     if self.lockpick_progress >= 1.0 {
                         self.lockpick_progress = 0.0;
                         let rec = self.save_records.entry(pid).or_default();
@@ -443,7 +458,7 @@ impl GameplayController {
                         ));
                         if input.hold_f {
                             self.safe_crack_progress = (self.safe_crack_progress + dt / 3.5).min(1.0);
-                            progress_frac = Some(self.safe_crack_progress);
+                            progress_pct = Some((self.safe_crack_progress * 100.0).round() as u8);
                             if self.safe_crack_progress >= 1.0 {
                                 self.safe_crack_progress = 0.0;
                                 self.collect_loot(
@@ -498,25 +513,33 @@ impl GameplayController {
             StealthState::PoliceDispatched => Some("POLICE DISPATCHED (2 Stars)".to_owned()),
         };
 
-        let nearest_summary = if let Some((pid, dist)) = nearest
+        let visible = self.inspector.open
+            || !floor_picker_lines.is_empty()
+            || self.banner.is_some()
+            || prompt_text.is_some()
+            || stealth_alert.is_some()
+            || self.carry_bag_items > 0;
+
+        let nearest_summary = if visible
+            && let Some((pid, dist)) = nearest
             && let Some(p) = engine.profile(pid)
         {
-            format!("{} (#{} | {:.1}m)", p.display_name, pid, dist)
+            format!("{} (#{} | {:.0}m)", p.display_name, pid, dist)
         } else {
-            "None nearby".to_owned()
+            String::new()
         };
 
         let inspector_lines = if self.inspector.open {
-            self.build_inspector_lines(engine, player_pos)
+            self.build_inspector_lines(engine, player_pos, nearest.map(|(pid, _)| pid))
         } else {
             Vec::new()
         };
 
         let hud = HudRenderModel {
-            visible: true,
+            visible,
             banner_text: self.banner.as_ref().map(|(t, _)| t.clone()),
             prompt_text,
-            progress_frac,
+            progress_pct,
             stealth_alert,
             carry_bag_items: self.carry_bag_items,
             carry_bag_value: self.carry_bag_value,
@@ -569,16 +592,32 @@ impl GameplayController {
         ));
     }
 
-    fn find_nearest_interior(&self, engine: &InteriorsEngine, pos: Vec3) -> Option<(u32, f32)> {
+    fn find_nearest_interior(&mut self, engine: &InteriorsEngine, pos: Vec3) -> Option<(u32, f32)> {
+        let cat_len = engine.catalog().interiors.len();
+        if self.cached_nearest_valid
+            && self.cached_nearest_cat_len == cat_len
+            && (pos - self.cached_nearest_pos).length_sq() < 0.25
+        {
+            return self.cached_nearest_id.and_then(|pid| {
+                let p = engine.profile(pid)?;
+                let d = p.effective_entry_pos().dist_sq_2d(pos).sqrt();
+                Some((pid, d))
+            });
+        }
         let cands = engine.nearby_candidates(pos, 180.0);
-        cands
+        let res = cands
             .into_iter()
             .filter_map(|pid| {
                 let p = engine.profile(pid)?;
                 let d2 = p.effective_entry_pos().dist_sq_2d(pos);
                 Some((pid, d2.sqrt()))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        self.cached_nearest_pos = pos;
+        self.cached_nearest_valid = true;
+        self.cached_nearest_cat_len = cat_len;
+        self.cached_nearest_id = res.map(|(pid, _)| pid);
+        res
     }
 
     fn filtered_interiors<'a>(&self, engine: &'a InteriorsEngine) -> Vec<&'a InteriorProfile> {
@@ -594,7 +633,7 @@ impl GameplayController {
     fn handle_inspector_input(
         &mut self,
         engine: &InteriorsEngine,
-        player_pos: Vec3,
+        nearest_pid: Option<u32>,
         hour: u8,
         input: &UiInputSnapshot,
         effects: &mut Vec<GameplayEffect>,
@@ -646,7 +685,7 @@ impl GameplayController {
             }
             2 => {
                 if input.nav_confirm
-                    && let Some((pid, _)) = self.find_nearest_interior(engine, player_pos)
+                    && let Some(pid) = nearest_pid
                     && let Some(p) = engine.profile(pid)
                 {
                     effects.push(GameplayEffect::TeleportPlayer(p.effective_entry_pos()));
@@ -680,7 +719,7 @@ impl GameplayController {
                 }
             }
             5 => {
-                if let Some((pid, _)) = self.find_nearest_interior(engine, player_pos)
+                if let Some(pid) = nearest_pid
                     && let Some(p) = engine.profile(pid)
                     && !p.entity_sets.is_empty()
                 {
@@ -721,6 +760,7 @@ impl GameplayController {
         &self,
         engine: &InteriorsEngine,
         player_pos: Vec3,
+        nearest_pid: Option<u32>,
     ) -> Vec<(String, bool)> {
         let filter = BrowserFilter::ALL[self.inspector.filter_idx % BrowserFilter::ALL.len()];
         let filtered = self.filtered_interiors(engine);
@@ -737,7 +777,7 @@ impl GameplayController {
             "Teleport: < No matches >".to_owned()
         };
         let preset = TimePreset::ALL[self.inspector.time_preset_idx % TimePreset::ALL.len()];
-        let es_line = if let Some((pid, _)) = self.find_nearest_interior(engine, player_pos)
+        let es_line = if let Some(pid) = nearest_pid
             && let Some(p) = engine.profile(pid)
             && !p.entity_sets.is_empty()
         {
@@ -978,5 +1018,81 @@ mod tests {
             },
         );
         assert!(tp_eff.contains(&GameplayEffect::TeleportPlayer(shop_pos)));
+    }
+
+    #[test]
+    fn hud_auto_hides_in_idle_freeroam_and_shows_on_activity() {
+        let engine = InteriorsEngine::new(test_catalog());
+        let plan = FramePlan::default();
+        let mut ctrl = GameplayController::default();
+        let far_pos = Vec3::new(9_000.0, 9_000.0, 5.0);
+
+        let (idle_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            far_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot::default(),
+        );
+        assert!(!idle_hud.visible);
+
+        // Toggle inspector open -> HUD becomes visible
+        let (insp_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            far_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                toggle_f8: true,
+                ..Default::default()
+            },
+        );
+        assert!(insp_hud.visible);
+        assert!(insp_hud.inspector_open);
+
+        // Toggle inspector closed -> HUD hides again
+        let (closed_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            far_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                toggle_f8: true,
+                ..Default::default()
+            },
+        );
+        assert!(!closed_hud.visible);
+
+        // Carrying loot keeps HUD visible even in freeroam
+        ctrl.carry_bag_items = 1;
+        ctrl.carry_bag_value = 500;
+        let (bag_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            far_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot::default(),
+        );
+        assert!(bag_hud.visible);
     }
 }

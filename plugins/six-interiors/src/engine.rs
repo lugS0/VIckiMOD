@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use six_sdk::catalog::{
@@ -11,7 +11,7 @@ use six_sdk::catalog::{
     NpcSchedule, VenueCategory,
 };
 use six_sdk::math::Vec3;
-use six_sdk::spatial::SpatialGrid2D;
+use six_sdk::spatial::{RingQueryResult, SpatialGrid2D};
 use six_sdk::state::{AccessDisposition, InteriorSaveRecord};
 
 pub const OUTER_PRESTREAM_RADIUS_M: f32 = 160.0;
@@ -62,6 +62,7 @@ pub struct InteriorsEngine {
     active_prestream: BTreeSet<u32>,
     active_rooms: BTreeSet<u32>,
     dev_entity_set_overrides: HashMap<u32, u32>,
+    cached_rings: Option<(Vec3, Vec3, RingQueryResult)>,
 }
 
 impl InteriorsEngine {
@@ -78,6 +79,7 @@ impl InteriorsEngine {
             active_prestream: BTreeSet::new(),
             active_rooms: BTreeSet::new(),
             dev_entity_set_overrides: HashMap::new(),
+            cached_rings: None,
         };
         engine.rebuild_index(catalog);
         engine
@@ -86,6 +88,18 @@ impl InteriorsEngine {
     pub fn set_watch_paths(&mut self, catalog_path: PathBuf, overrides_dir: PathBuf) {
         self.catalog_path = Some(catalog_path);
         self.overrides_dir = Some(overrides_dir);
+    }
+
+    pub fn watch_paths(&self) -> (Option<&Path>, Option<&Path>) {
+        (self.catalog_path.as_deref(), self.overrides_dir.as_deref())
+    }
+
+    pub fn last_reload_stamp(&self) -> Option<SystemTime> {
+        self.last_reload_stamp
+    }
+
+    pub fn set_last_reload_stamp(&mut self, stamp: SystemTime) {
+        self.last_reload_stamp = Some(stamp);
     }
 
     pub fn rebuild_index(&mut self, catalog: InteriorCatalog) {
@@ -98,6 +112,7 @@ impl InteriorsEngine {
         self.catalog = catalog;
         self.by_placement = by_placement;
         self.grid = grid;
+        self.cached_rings = None;
     }
 
     pub fn profile(&self, placement_id: u32) -> Option<&InteriorProfile> {
@@ -119,18 +134,13 @@ impl InteriorsEngine {
             .collect()
     }
 
-    /// Hot-reloads the baseline catalog and all `*.json` files in `overrides_dir`
-    /// if any file's modification timestamp advanced.
-    pub fn hot_reload_if_changed(&mut self) -> Result<bool, String> {
-        let Some(cat_path) = self.catalog_path.clone() else {
-            return Ok(false);
-        };
-        let mut latest = fs::metadata(&cat_path)
+    pub fn check_watch_mtime(cat_path: &Path, ov_dir: Option<&Path>) -> (SystemTime, Vec<PathBuf>) {
+        let mut latest = fs::metadata(cat_path)
             .and_then(|m| m.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH);
 
         let mut override_files = Vec::new();
-        if let Some(dir) = &self.overrides_dir
+        if let Some(dir) = ov_dir
             && let Ok(entries) = fs::read_dir(dir)
         {
             for entry in entries.flatten() {
@@ -146,16 +156,35 @@ impl InteriorsEngine {
             }
         }
         override_files.sort();
+        (latest, override_files)
+    }
+
+    pub fn load_merged_catalog(
+        cat_path: &Path,
+        override_files: &[PathBuf],
+    ) -> Result<InteriorCatalog, String> {
+        let mut catalog = InteriorCatalog::load_json(cat_path)?;
+        for ov_path in override_files {
+            let ovs = InteriorCatalog::load_overrides_json(ov_path)?;
+            catalog.apply_overrides(&ovs);
+        }
+        Ok(catalog)
+    }
+
+    /// Hot-reloads the baseline catalog and all `*.json` files in `overrides_dir`
+    /// if any file's modification timestamp advanced.
+    pub fn hot_reload_if_changed(&mut self) -> Result<bool, String> {
+        let Some(cat_path) = self.catalog_path.clone() else {
+            return Ok(false);
+        };
+        let (latest, override_files) =
+            Self::check_watch_mtime(&cat_path, self.overrides_dir.as_deref());
 
         if self.last_reload_stamp.is_some_and(|prev| latest <= prev) {
             return Ok(false);
         }
 
-        let mut catalog = InteriorCatalog::load_json(&cat_path)?;
-        for ov_path in override_files {
-            let ovs = InteriorCatalog::load_overrides_json(&ov_path)?;
-            catalog.apply_overrides(&ovs);
-        }
+        let catalog = Self::load_merged_catalog(&cat_path, &override_files)?;
         self.rebuild_index(catalog);
         self.last_reload_stamp = Some(latest);
         Ok(true)
@@ -223,24 +252,34 @@ impl InteriorsEngine {
             };
         }
 
-        let q = self.grid.query_two_rings(
-            pos,
-            vel,
-            OUTER_PRESTREAM_RADIUS_M,
-            INNER_ROOM_LIFE_RADIUS_M,
-            LOOKAHEAD_SECS,
-            MAX_LOOKAHEAD_SHIFT_M,
-        );
+        let cache_hit = self
+            .cached_rings
+            .as_ref()
+            .is_some_and(|(last_pos, last_vel, _)| {
+                (pos - *last_pos).length_sq() < 1.0 && (vel - *last_vel).length_sq() < 4.0
+            });
+        if !cache_hit {
+            let res = self.grid.query_two_rings(
+                pos,
+                vel,
+                OUTER_PRESTREAM_RADIUS_M,
+                INNER_ROOM_LIFE_RADIUS_M,
+                LOOKAHEAD_SECS,
+                MAX_LOOKAHEAD_SHIFT_M,
+            );
+            self.cached_rings = Some((pos, vel, res));
+        }
+        let q = &self.cached_rings.as_ref().expect("cached_rings populated").2;
 
         let mut plan = FramePlan::default();
         self.active_prestream.clear();
-        for (pid, _) in q.outer_prestream {
+        for &(pid, _) in &q.outer_prestream {
             self.active_prestream.insert(pid);
             plan.prestream_placements.push(pid);
         }
 
         self.active_rooms.clear();
-        for (pid, _) in q.inner_room_life {
+        for &(pid, _) in &q.inner_room_life {
             let Some(profile) = self.profile(pid) else {
                 continue;
             };

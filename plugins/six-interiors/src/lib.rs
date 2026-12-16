@@ -10,7 +10,10 @@ pub mod stealth;
 
 use std::ffi::{CString, c_char, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::thread::Thread;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use six_sdk::abi::{
@@ -18,9 +21,10 @@ use six_sdk::abi::{
     connect_core_from_plugin, resolve_six_mods_dir,
 };
 use six_sdk::catalog::InteriorCatalog;
+use six_sdk::math::Vec3;
 use six_sdk::state::OwnerId;
 
-use crate::engine::InteriorsEngine;
+use crate::engine::{FramePlan, InteriorsEngine};
 use crate::gameplay::{GameplayController, GameplayEffect};
 use crate::inspector::DevInspectorSnapshot;
 
@@ -31,12 +35,15 @@ struct PluginState {
     mods_dir: PathBuf,
     active_slot: String,
     inspector_path: PathBuf,
-    last_inspector: Option<DevInspectorSnapshot>,
-    tick_counter: u64,
+    last_plan: FramePlan,
+    last_pos: Vec3,
 }
 
 static STATE: Mutex<Option<PluginState>> = Mutex::new(None);
 static INITIALIZED: AtomicU8 = AtomicU8::new(0);
+static SAVE_DIRTY: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+static MAINT_THREAD: OnceLock<Thread> = OnceLock::new();
 static PLUGIN_NAME: &[u8] = b"six_interiors\0";
 
 unsafe extern "system" fn on_tick(
@@ -51,10 +58,6 @@ unsafe extern "system" fn on_tick(
     let Some(st) = guard.as_mut() else {
         return;
     };
-    st.tick_counter = st.tick_counter.wrapping_add(1);
-    if st.tick_counter.is_multiple_of(60) {
-        let _ = st.engine.hot_reload_if_changed();
-    }
 
     let mut kin = PlayerKinematics::default();
     let _ = unsafe { (st.api.get_player_kinematics)(&mut kin) };
@@ -88,6 +91,8 @@ unsafe extern "system" fn on_tick(
         &input,
     );
     overlay::publish_hud(hud);
+    st.last_plan = plan;
+    st.last_pos = kin.pos;
 
     for eff in effects {
         match eff {
@@ -104,12 +109,10 @@ unsafe extern "system" fn on_tick(
                 unsafe { (st.api.credit_wallet)(OwnerId::Lucia as u8, amt, 0) };
             }
             GameplayEffect::PersistSaves => {
-                let save_path = st
-                    .mods_dir
-                    .join("saves")
-                    .join(format!("{}.interiors.json", st.active_slot));
-                let _ = st.gameplay.save_sidecar(&save_path);
-                unsafe { (st.api.persist_sidecar_now)() };
+                SAVE_DIRTY.store(true, Ordering::Release);
+                if let Some(t) = MAINT_THREAD.get() {
+                    t.unpark();
+                }
             }
             GameplayEffect::ProbeEntitySetNative(es_hash) => {
                 let args = [u64::from(es_hash)];
@@ -124,20 +127,6 @@ unsafe extern "system" fn on_tick(
             GameplayEffect::WriteDevOverride(ov) => {
                 let _ = st.engine.save_dev_override(ov);
             }
-        }
-    }
-
-    if st.tick_counter.is_multiple_of(30) {
-        let snap = DevInspectorSnapshot::capture(
-            &st.engine,
-            &plan,
-            kin.pos,
-            st.gameplay.stealth.state,
-            None,
-        );
-        if st.last_inspector.as_ref() != Some(&snap) {
-            let _ = snap.write_atomic(&st.inspector_path);
-            st.last_inspector = Some(snap);
         }
     }
 }
@@ -168,6 +157,10 @@ unsafe extern "system" fn on_save_slot_changed(
 }
 
 unsafe extern "system" fn on_shutdown(_user_data: *mut c_void) {
+    SHUTDOWN.store(true, Ordering::Release);
+    if let Some(t) = MAINT_THREAD.get() {
+        t.unpark();
+    }
     let mut guard = STATE.lock();
     if let Some(st) = guard.as_ref() {
         let path = st
@@ -177,6 +170,83 @@ unsafe extern "system" fn on_shutdown(_user_data: *mut c_void) {
         let _ = st.gameplay.save_sidecar(&path);
     }
     *guard = None;
+}
+
+fn maintenance_thread_main() {
+    let mut last_inspector: Option<DevInspectorSnapshot> = None;
+    loop {
+        if SHUTDOWN.load(Ordering::Acquire) {
+            break;
+        }
+
+        if SAVE_DIRTY.swap(false, Ordering::AcqRel) {
+            let save_job = {
+                let guard = STATE.lock();
+                guard.as_ref().map(|st| {
+                    (
+                        st.api,
+                        st.mods_dir
+                            .join("saves")
+                            .join(format!("{}.interiors.json", st.active_slot)),
+                        st.gameplay.save_records.clone(),
+                    )
+                })
+            };
+            if let Some((api, path, records)) = save_job {
+                let _ = GameplayController::write_records_atomic(&records, &path);
+                unsafe { (api.persist_sidecar_now)() };
+            }
+        }
+
+        let watch_job = {
+            let guard = STATE.lock();
+            guard.as_ref().and_then(|st| {
+                let (cat, ov) = st.engine.watch_paths();
+                Some((
+                    cat?.to_path_buf(),
+                    ov.map(PathBuf::from),
+                    st.engine.last_reload_stamp(),
+                ))
+            })
+        };
+        if let Some((cat_path, ov_dir, prev_stamp)) = watch_job {
+            let (latest, override_files) =
+                InteriorsEngine::check_watch_mtime(&cat_path, ov_dir.as_deref());
+            if !prev_stamp.is_some_and(|prev| latest <= prev)
+                && let Ok(catalog) = InteriorsEngine::load_merged_catalog(&cat_path, &override_files)
+            {
+                let mut guard = STATE.lock();
+                if let Some(st) = guard.as_mut() {
+                    st.engine.rebuild_index(catalog);
+                    st.engine.set_last_reload_stamp(latest);
+                }
+            }
+        }
+
+        let insp_job = {
+            let guard = STATE.lock();
+            guard.as_ref().map(|st| {
+                (
+                    st.inspector_path.clone(),
+                    DevInspectorSnapshot::capture(
+                        &st.engine,
+                        &st.last_plan,
+                        st.last_pos,
+                        st.gameplay.stealth.state,
+                        None,
+                    ),
+                )
+            })
+        };
+        if let Some((path, snap)) = insp_job
+            && last_inspector.as_ref() != Some(&snap)
+        {
+            let _ = snap.write_atomic(&path);
+            last_inspector = Some(snap);
+        }
+
+        std::thread::park_timeout(Duration::from_millis(2500));
+    }
 }
 
 fn init_plugin() {
@@ -210,9 +280,16 @@ fn init_plugin() {
             mods_dir,
             active_slot: "SARC0000".to_owned(),
             inspector_path,
-            last_inspector: None,
-            tick_counter: 0,
+            last_plan: FramePlan::default(),
+            last_pos: Vec3::ZERO,
         });
+    }
+
+    if let Ok(handle) = std::thread::Builder::new()
+        .name("six-interiors-maint".into())
+        .spawn(maintenance_thread_main)
+    {
+        let _ = MAINT_THREAD.set(handle.thread().clone());
     }
 
     overlay::start_overlay_thread();

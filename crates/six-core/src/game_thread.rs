@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 use six_sdk::math::Vec3;
@@ -46,10 +46,26 @@ pub struct ResolvedSites {
     pub player_vehicle_global: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CachedBridgeAddrs {
+    pub base: usize,
+    pub image_size: usize,
+    pub player_ped_rva: Option<usize>,
+    pub wanted_set_addr: Option<usize>,
+    pub wanted_get_addr: Option<usize>,
+    pub wanted_level_at: Option<usize>,
+    pub clock_set_addr: Option<usize>,
+    pub ped_fn: Option<usize>,
+    pub get_coords_fn: Option<usize>,
+    pub set_coords_fn: Option<usize>,
+    pub clear_wanted_fn: Option<usize>,
+}
+
 pub struct GameBridge {
     pub title_base: usize,
     pub sites: ResolvedSites,
     pub natives: Natives,
+    pub addrs: CachedBridgeAddrs,
 }
 
 static BRIDGE: Mutex<Option<GameBridge>> = Mutex::new(None);
@@ -59,9 +75,10 @@ static IN_TICK: AtomicBool = AtomicBool::new(false);
 static TICK_SEQ: AtomicU64 = AtomicU64::new(0);
 static TICKET: AtomicU32 = AtomicU32::new(0);
 static LIVE_WANTED: AtomicU8 = AtomicU8::new(0);
+static FAST_DEFER_ADDR: AtomicUsize = AtomicUsize::new(0);
+static PENDING_REQ_COUNT: AtomicUsize = AtomicUsize::new(0);
 static LAST_PROBE: Mutex<Option<(u64, [u64; 4])>> = Mutex::new(None);
-pub static ORIG_CHEATS_UPDATE: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+pub static ORIG_CHEATS_UPDATE: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy)]
 enum Take {
@@ -165,10 +182,30 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
     let sites = resolve_sites_from_pe(img, image_size, false);
     let natives = unsafe { Natives::scan_mapped(title_base, image_size) };
     let count = natives.len();
+    let addrs = CachedBridgeAddrs {
+        base: title_base,
+        image_size,
+        player_ped_rva: sites.player_ped_global,
+        wanted_set_addr: sites.wanted_set.map(|r| title_base + r),
+        wanted_get_addr: sites.wanted_get.map(|r| title_base + r),
+        wanted_level_at: sites.wanted_level_at,
+        clock_set_addr: sites.clock_set.map(|r| title_base + r),
+        ped_fn: natives.find(PLAYER_PED_ID).map(|r| title_base + r as usize),
+        get_coords_fn: natives.find(GET_ENTITY_COORDS).map(|r| title_base + r as usize),
+        set_coords_fn: natives.find(SET_ENTITY_COORDS).map(|r| title_base + r as usize),
+        clear_wanted_fn: natives
+            .find(CLEAR_PLAYER_WANTED_LEVEL)
+            .map(|r| title_base + r as usize),
+    };
+    FAST_DEFER_ADDR.store(
+        sites.defer_fn.map_or(0, |r| title_base + r),
+        Ordering::Release,
+    );
     *BRIDGE.lock() = Some(GameBridge {
         title_base,
         sites: sites.clone(),
         natives,
+        addrs,
     });
     (sites, count)
 }
@@ -177,7 +214,9 @@ pub fn enqueue_request(req: GameThreadRequest) -> bool {
     if BROKEN.load(Ordering::Relaxed) || BRIDGE.lock().is_none() {
         return false;
     }
-    REQUESTS.lock().push_back(req);
+    let mut q = REQUESTS.lock();
+    q.push_back(req);
+    PENDING_REQ_COUNT.store(q.len(), Ordering::Release);
     true
 }
 
@@ -197,38 +236,22 @@ pub extern "system" fn hook_cheats_update() {
     }
 
     let seq = TICK_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-    let snap = crate::host::with_host(|h| crate::title_v1021::read_clock_snapshot(h.title_base()));
-    if let Some(snap) = snap {
-        crate::host::with_host(|h| {
-            if seq.is_multiple_of(120) {
-                let data_dir = std::env::var_os("LARP_DATA_DIR")
-                    .map(std::path::PathBuf::from)
-                    .or_else(|| {
-                        std::env::current_exe()
-                            .ok()
-                            .and_then(|p| p.parent().map(|d| d.join("data")))
-                    });
-                h.sync_save_slot(data_dir.as_deref());
-            }
-            h.dispatch_tick(&snap);
-        });
+    let (base, size) = crate::host::fast_title_image();
+    if let Some(snap) = crate::title_v1021::read_clock_snapshot_fast(base, size) {
+        crate::host::record_frame_and_dispatch_tick(&snap);
     }
 
     if BROKEN.load(Ordering::Relaxed) {
         return;
     }
-    let needs_work = seq.is_multiple_of(4) || !REQUESTS.lock().is_empty();
+    let needs_work = seq.is_multiple_of(6) || PENDING_REQ_COUNT.load(Ordering::Acquire) != 0;
     if !needs_work {
         return;
     }
-    let defer_addr = {
-        let g = BRIDGE.lock();
-        g.as_ref()
-            .and_then(|b| b.sites.defer_fn.map(|r| b.title_base + r))
-    };
-    let Some(defer_addr) = defer_addr else {
+    let defer_addr = FAST_DEFER_ADDR.load(Ordering::Acquire);
+    if defer_addr == 0 {
         return;
-    };
+    }
 
     let closure = DeferClosure {
         data: (&raw const TICKET).cast_mut().cast::<u32>(),
@@ -265,34 +288,24 @@ unsafe extern "system" fn deferred_worker(_ticket: *mut u32) {
 }
 
 fn run_deferred_body() {
-    let (base, sites, ped_fn, get_coords_fn, set_coords_fn, clear_wanted_fn) = {
+    let addrs = {
         let g = BRIDGE.lock();
         let Some(b) = g.as_ref() else {
             return;
         };
-        (
-            b.title_base,
-            b.sites.clone(),
-            b.natives.find(PLAYER_PED_ID).map(|r| b.title_base + r as usize),
-            b.natives
-                .find(GET_ENTITY_COORDS)
-                .map(|r| b.title_base + r as usize),
-            b.natives
-                .find(SET_ENTITY_COORDS)
-                .map(|r| b.title_base + r as usize),
-            b.natives
-                .find(CLEAR_PLAYER_WANTED_LEVEL)
-                .map(|r| b.title_base + r as usize),
-        )
+        b.addrs
     };
 
-    let player_ped = sites
-        .player_ped_global
-        .and_then(|r| crate::memory::peek_val::<usize>(base + r))
+    let player_ped = addrs
+        .player_ped_rva
+        .and_then(|r| unsafe {
+            crate::memory::read_in_image::<usize>(addrs.base, addrs.image_size, r)
+        })
         .filter(|&p| p > 0x10000);
 
     // Sample world coords via PLAYER_PED_ID + GET_ENTITY_COORDS when available.
-    if let (Some(ped_fn), Some(get_coords_fn)) = (ped_fn, get_coords_fn)
+    let mut sampled_pos = None;
+    if let (Some(ped_fn), Some(get_coords_fn)) = (addrs.ped_fn, addrs.get_coords_fn)
         && player_ped.is_some()
     {
         let me = unsafe { call_native(ped_fn, &[]) };
@@ -301,25 +314,29 @@ fn run_deferred_body() {
             let x = f32::from_bits(out[0] as u32);
             let y = f32::from_bits((out[0] >> 32) as u32);
             let z = f32::from_bits(out[1] as u32);
-            if x.is_finite() && y.is_finite() && z.is_finite() && x.abs() < 50_000.0 && y.abs() < 50_000.0 {
-                let dt = crate::host::with_host(|h| {
-                    let dt = crate::title_v1021::read_clock_snapshot(h.title_base())
-                        .map_or(0.016, |s| s.frame_dt);
-                    h.update_kinematics(Some(Vec3::new(x, y, z)), dt);
-                    dt
-                });
-                let _ = dt;
+            if x.is_finite()
+                && y.is_finite()
+                && z.is_finite()
+                && x.abs() < 50_000.0
+                && y.abs() < 50_000.0
+            {
+                sampled_pos = Some(Vec3::new(x, y, z));
             }
         }
+    } else if player_ped.is_none() {
+        sampled_pos = crate::title_v1021::read_gameplay_camera_pos(addrs.base);
+    }
+    if sampled_pos.is_some() {
+        crate::host::with_host(|h| h.consume_accum_dt_and_update_kinematics(sampled_pos, 0.1));
     }
 
     // Read live wanted level via WantedGet(ped_entity_id) + wanted_level_at.
-    if let (Some(ped), Some(wg), Some(off)) =
-        (player_ped, sites.wanted_get, sites.wanted_level_at)
+    if let (Some(ped), Some(wg_addr), Some(off)) =
+        (player_ped, addrs.wanted_get_addr, addrs.wanted_level_at)
         && let Some(entity_id) = crate::memory::peek_val::<u32>(ped + ENTITY_ID_AT)
     {
         let get_fn: unsafe extern "system" fn(u32) -> usize =
-            unsafe { std::mem::transmute(base + wg) };
+            unsafe { std::mem::transmute(wg_addr) };
         let state_ptr = unsafe { get_fn(entity_id) };
         if state_ptr > 0x10000
             && let Some(stars) = crate::memory::peek_val::<i32>(state_ptr + off)
@@ -328,11 +345,19 @@ fn run_deferred_body() {
         }
     }
 
-    let pending: Vec<GameThreadRequest> = REQUESTS.lock().drain(..).collect();
+    if PENDING_REQ_COUNT.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let pending: Vec<GameThreadRequest> = {
+        let mut q = REQUESTS.lock();
+        let out: Vec<GameThreadRequest> = q.drain(..).collect();
+        PENDING_REQ_COUNT.store(0, Ordering::Release);
+        out
+    };
     for req in pending {
         match req {
             GameThreadRequest::Teleport(pos) => {
-                if let (Some(ped_fn), Some(set_coords_fn)) = (ped_fn, set_coords_fn) {
+                if let (Some(ped_fn), Some(set_coords_fn)) = (addrs.ped_fn, addrs.set_coords_fn) {
                     let me = unsafe { call_native(ped_fn, &[]) };
                     if me[0] != 0 {
                         let xy = u64::from(pos.x.to_bits()) | (u64::from(pos.y.to_bits()) << 32);
@@ -345,13 +370,13 @@ fn run_deferred_body() {
             }
             GameThreadRequest::SetWanted(level) => {
                 let lvl = i32::from(level.min(6));
-                if let (Some(ped), Some(ws)) = (player_ped, sites.wanted_set) {
+                if let (Some(ped), Some(ws_addr)) = (player_ped, addrs.wanted_set_addr) {
                     let now = i32::from(LIVE_WANTED.load(Ordering::Relaxed));
                     let set_fn: unsafe extern "system" fn(usize, i32, u32, u32, u32) =
-                        unsafe { std::mem::transmute(base + ws) };
+                        unsafe { std::mem::transmute(ws_addr) };
                     unsafe { set_fn(ped, lvl, u32::from(lvl < now), 1, 1) };
                     if lvl == 0
-                        && let (Some(ped_fn), Some(cw_fn)) = (ped_fn, clear_wanted_fn)
+                        && let (Some(ped_fn), Some(cw_fn)) = (addrs.ped_fn, addrs.clear_wanted_fn)
                     {
                         let me = unsafe { call_native(ped_fn, &[]) };
                         if me[0] != 0 {
@@ -371,10 +396,10 @@ fn run_deferred_body() {
                     && (0..24).contains(&hour)
                     && (0..60).contains(&minute)
                     && (0..60).contains(&second)
-                    && let Some(cs) = sites.clock_set
+                    && let Some(cs_addr) = addrs.clock_set_addr
                 {
                     let set_fn: unsafe extern "system" fn(i32, i32, i32) =
-                        unsafe { std::mem::transmute(base + cs) };
+                        unsafe { std::mem::transmute(cs_addr) };
                     unsafe { set_fn(hour, minute, second) };
                 }
             }

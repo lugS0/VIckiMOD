@@ -26,12 +26,21 @@ use crate::game_thread::{
 use crate::memory::{DetourManager, DetourSpec, find_mapped_title_image};
 use crate::title_v1021::{
     ENTRY_LOAD_CLOCK, ENTRY_SAVE_CLOCK, ENTRY_TICK_OVERTIME, RVA_LOAD_CLOCK, RVA_SAVE_CLOCK,
-    RVA_TICK_OVERTIME, read_clock_snapshot, read_gameplay_camera_pos,
+    RVA_TICK_OVERTIME, read_clock_snapshot, read_clock_snapshot_fast, read_gameplay_camera_pos,
 };
 
 static ORIG_TICK_OVERTIME: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SAVE_CLOCK: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LOAD_CLOCK: AtomicUsize = AtomicUsize::new(0);
+static FAST_TITLE_BASE: AtomicUsize = AtomicUsize::new(0);
+static FAST_TITLE_SIZE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn fast_title_image() -> (usize, usize) {
+    (
+        FAST_TITLE_BASE.load(Ordering::Acquire),
+        FAST_TITLE_SIZE.load(Ordering::Acquire),
+    )
+}
 
 struct RegisteredPlugin {
     name: String,
@@ -42,6 +51,7 @@ unsafe impl Send for RegisteredPlugin {}
 
 pub struct CoreHost {
     title_base: usize,
+    title_size: usize,
     mods_root: PathBuf,
     sidecar_dir: PathBuf,
     log_path: PathBuf,
@@ -52,6 +62,7 @@ pub struct CoreHost {
     active_slot: String,
     sidecar: SidecarSaveFile,
     kinematics: PlayerKinematics,
+    kin_dt_accum: f32,
     command_bus: CommandBus,
 }
 
@@ -61,6 +72,7 @@ impl CoreHost {
         let log_path = mods_root.join("six_mods").join("logs").join("six_core.log");
         Self {
             title_base: 0,
+            title_size: 0,
             mods_root,
             sidecar_dir,
             log_path,
@@ -71,6 +83,7 @@ impl CoreHost {
             active_slot: "SARC0000".to_owned(),
             sidecar: SidecarSaveFile::new("SARC0000"),
             kinematics: PlayerKinematics::default(),
+            kin_dt_accum: 0.0,
             command_bus: CommandBus::default(),
         }
     }
@@ -139,6 +152,17 @@ impl CoreHost {
     }
 
     pub fn switch_slot(&mut self, slot: &str) {
+        let vtables = self.switch_slot_state(slot);
+        if let Ok(cstr) = CString::new(slot) {
+            for vt in vtables {
+                if let Some(cb) = vt.on_save_slot_changed {
+                    unsafe { cb(vt.user_data, cstr.as_ptr()) };
+                }
+            }
+        }
+    }
+
+    pub fn switch_slot_state(&mut self, slot: &str) -> Vec<PluginVTableV1> {
         self.active_slot = slot.to_owned();
         let path = self.sidecar_dir.join(format!("{slot}.six-mods.json"));
         self.sidecar = SidecarSaveFile::load_or_default(&path, slot);
@@ -149,14 +173,7 @@ impl CoreHost {
             .iter()
             .map(|(&k, &v)| (k, v))
             .collect();
-
-        if let Ok(cstr) = CString::new(slot) {
-            for p in &self.plugins {
-                if let Some(cb) = p.vtable.on_save_slot_changed {
-                    unsafe { cb(p.vtable.user_data, cstr.as_ptr()) };
-                }
-            }
-        }
+        self.plugins.iter().map(|p| p.vtable).collect()
     }
 
     pub fn persist_sidecar(&self) {
@@ -172,6 +189,9 @@ impl CoreHost {
 
     pub fn attach_title_with_size(&mut self, base: usize, image_size: usize, install_hooks: bool) {
         self.title_base = base;
+        self.title_size = image_size;
+        FAST_TITLE_BASE.store(base, Ordering::Release);
+        FAST_TITLE_SIZE.store(image_size, Ordering::Release);
         self.log(
             2,
             &format!("attached mapped title image at {base:#x} (size={image_size:#x})"),
@@ -180,6 +200,7 @@ impl CoreHost {
             return;
         }
 
+        let mut cheats_hooked = false;
         if image_size >= 64 * 1024 * 1024 {
             let (sites, native_count) = unsafe { install_bridge_state(base, image_size) };
             self.log(
@@ -200,46 +221,65 @@ impl CoreHost {
                     original: &ORIG_CHEATS_UPDATE,
                 }];
                 match self.detours.install_all_atomic(&cu_spec) {
-                    Ok(_) => self.log(2, "installed CheatsUpdate -> Defer(4) game-thread bridge"),
+                    Ok(_) => {
+                        cheats_hooked = true;
+                        self.log(2, "installed CheatsUpdate -> Defer(4) game-thread bridge");
+                    }
                     Err(e) => self.log(1, &format!("CheatsUpdate detour skipped: {e}")),
                 }
             }
         }
 
-        let specs = [
-            DetourSpec {
-                name: "update_overtime",
-                target: base + RVA_TICK_OVERTIME,
-                entry: ENTRY_TICK_OVERTIME,
-                rip_relative: &[],
-                hook: hook_tick_overtime as *const () as usize,
-                original: &ORIG_TICK_OVERTIME,
-            },
-            DetourSpec {
-                name: "weather_clock_save",
-                target: base + RVA_SAVE_CLOCK,
-                entry: ENTRY_SAVE_CLOCK,
-                rip_relative: &[],
-                hook: hook_save_clock as *const () as usize,
-                original: &ORIG_SAVE_CLOCK,
-            },
-            DetourSpec {
-                name: "weather_clock_load",
-                target: base + RVA_LOAD_CLOCK,
-                entry: ENTRY_LOAD_CLOCK,
-                rip_relative: &[],
-                hook: hook_load_clock as *const () as usize,
-                original: &ORIG_LOAD_CLOCK,
-            },
-        ];
+        let save_spec = DetourSpec {
+            name: "weather_clock_save",
+            target: base + RVA_SAVE_CLOCK,
+            entry: ENTRY_SAVE_CLOCK,
+            rip_relative: &[],
+            hook: hook_save_clock as *const () as usize,
+            original: &ORIG_SAVE_CLOCK,
+        };
+        let load_spec = DetourSpec {
+            name: "weather_clock_load",
+            target: base + RVA_LOAD_CLOCK,
+            entry: ENTRY_LOAD_CLOCK,
+            rip_relative: &[],
+            hook: hook_load_clock as *const () as usize,
+            original: &ORIG_LOAD_CLOCK,
+        };
+        let specs: Vec<DetourSpec<'_>> = if cheats_hooked {
+            vec![save_spec, load_spec]
+        } else {
+            vec![
+                DetourSpec {
+                    name: "update_overtime",
+                    target: base + RVA_TICK_OVERTIME,
+                    entry: ENTRY_TICK_OVERTIME,
+                    rip_relative: &[],
+                    hook: hook_tick_overtime as *const () as usize,
+                    original: &ORIG_TICK_OVERTIME,
+                },
+                save_spec,
+                load_spec,
+            ]
+        };
+        let total = specs.len();
         match self.detours.install_all_atomic(&specs) {
-            Ok(n) => self.log(2, &format!("installed {n}/3 v1.0.2.1 clock detours atomically")),
+            Ok(n) => self.log(2, &format!("installed {n}/{total} v1.0.2.1 clock detours atomically")),
             Err(e) => self.log(1, &format!("clock detours skipped (safe fallback): {e}")),
         }
     }
 
     pub fn title_base(&self) -> usize {
         self.title_base
+    }
+
+    pub fn consume_accum_dt_and_update_kinematics(&mut self, pos: Option<Vec3>, fallback_dt: f32) {
+        let dt = if self.kin_dt_accum > 0.0 {
+            std::mem::replace(&mut self.kin_dt_accum, 0.0)
+        } else {
+            fallback_dt
+        };
+        self.update_kinematics(pos, dt);
     }
 
     pub fn dispatch_tick(&self, snap: &GameClockSnapshot) {
@@ -345,6 +385,60 @@ pub fn with_host<R>(f: impl FnOnce(&mut CoreHost) -> R) -> R {
     f(host)
 }
 
+pub fn record_frame_and_dispatch_tick(snap: &GameClockSnapshot) {
+    let mut vtables: [Option<PluginVTableV1>; 8] = [None; 8];
+    let mut count = 0usize;
+    with_host(|h| {
+        h.kin_dt_accum = (h.kin_dt_accum + snap.frame_dt.clamp(0.0, 0.25)).min(2.0);
+        for p in &h.plugins {
+            if count < vtables.len() {
+                vtables[count] = Some(p.vtable);
+                count += 1;
+            }
+        }
+    });
+    for vt in vtables.into_iter().take(count).flatten() {
+        if let Some(cb) = vt.on_tick {
+            unsafe { cb(vt.user_data, snap) };
+        }
+    }
+}
+
+pub fn sync_save_slot_background(data_dir: Option<&Path>) {
+    let Some(dir) = data_dir else {
+        return;
+    };
+    let Some((slot, _)) = discover_latest_sarc_slot(dir) else {
+        return;
+    };
+    let vtables = with_host(|h| {
+        if slot == h.active_slot {
+            Vec::new()
+        } else {
+            h.switch_slot_state(&slot)
+        }
+    });
+    if !vtables.is_empty()
+        && let Ok(cstr) = CString::new(slot.as_str())
+    {
+        for vt in vtables {
+            if let Some(cb) = vt.on_save_slot_changed {
+                unsafe { cb(vt.user_data, cstr.as_ptr()) };
+            }
+        }
+    }
+}
+
+fn resolve_data_dir() -> Option<PathBuf> {
+    std::env::var_os("LARP_DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("data")))
+        })
+}
+
 pub fn start_watcher_thread() {
     if WATCHER_STARTED.swap(1, Ordering::AcqRel) != 0 {
         return;
@@ -355,12 +449,17 @@ pub fn start_watcher_thread() {
             let no_hooks = std::env::var("SIX_CORE_NO_HOOKS").as_deref() == Ok("1");
             loop {
                 if let Some((base, size)) = find_mapped_title_image()
-                    && read_clock_snapshot(base).is_some()
+                    && read_clock_snapshot_fast(base, size).is_some()
                 {
                     with_host(|h| h.attach_title_with_size(base, size, !no_hooks));
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            let data_dir = resolve_data_dir();
+            loop {
+                sync_save_slot_background(data_dir.as_deref());
+                std::thread::sleep(std::time::Duration::from_millis(2500));
             }
         });
 }
@@ -371,17 +470,14 @@ extern "system" fn hook_tick_overtime(type_idx: u32, dur_sec: f32, persist_after
         let f: extern "system" fn(u32, f32, u8) = unsafe { std::mem::transmute(orig) };
         f(type_idx, dur_sec, persist_after);
     }
-    let (snap, cam_pos) = with_host(|h| {
-        (
-            read_clock_snapshot(h.title_base),
-            read_gameplay_camera_pos(h.title_base),
-        )
-    });
+    let (base, size) = fast_title_image();
+    let snap = read_clock_snapshot_fast(base, size);
+    let cam_pos = read_gameplay_camera_pos(base);
     if let Some(snap) = snap {
         with_host(|h| {
             h.update_kinematics(cam_pos, snap.frame_dt);
-            h.dispatch_tick(&snap);
         });
+        record_frame_and_dispatch_tick(&snap);
     }
 }
 
@@ -405,14 +501,8 @@ extern "system" fn hook_load_clock(save_buf: usize) -> u64 {
     } else {
         0
     };
-    let data_dir = std::env::var_os("LARP_DATA_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(|d| d.join("data")))
-        });
-    with_host(|h| h.sync_save_slot(data_dir.as_deref()));
+    let data_dir = resolve_data_dir();
+    sync_save_slot_background(data_dir.as_deref());
     ret
 }
 
@@ -807,5 +897,63 @@ mod tests {
         assert_eq!(cmds.len(), 1);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reentrant_plugin_callbacks_do_not_deadlock_host() {
+        static TICKED: AtomicU8 = AtomicU8::new(0);
+        static SLOT_CHANGED: AtomicU8 = AtomicU8::new(0);
+
+        unsafe extern "system" fn reentrant_on_tick(
+            _user_data: *mut std::ffi::c_void,
+            _clock: *const GameClockSnapshot,
+        ) {
+            let mut kin = PlayerKinematics::default();
+            let _ = unsafe { api_get_player_kinematics(&mut kin) };
+            let mut dirty = 0i64;
+            let mut buckme = 0i64;
+            let _ = unsafe { api_get_wallet(OwnerId::Lucia as u8, &mut dirty, &mut buckme) };
+            let msg = b"reentrant tick ok";
+            unsafe { api_log_message(2, msg.as_ptr().cast(), msg.len()) };
+            TICKED.store(1, Ordering::Release);
+        }
+
+        unsafe extern "system" fn reentrant_on_slot(
+            _user_data: *mut std::ffi::c_void,
+            _slot: *const c_char,
+        ) {
+            let msg = b"reentrant slot ok";
+            unsafe { api_log_message(2, msg.as_ptr().cast(), msg.len()) };
+            SLOT_CHANGED.store(1, Ordering::Release);
+        }
+
+        let name = CString::new("reentrant_test").unwrap();
+        let vtable = PluginVTableV1 {
+            abi_version: SIX_CORE_ABI_VERSION,
+            name_ptr: name.as_ptr(),
+            user_data: std::ptr::null_mut(),
+            on_tick: Some(reentrant_on_tick),
+            on_save_slot_changed: Some(reentrant_on_slot),
+            on_shutdown: None,
+        };
+        assert!(unsafe { api_register_plugin(&vtable) });
+
+        let snap = GameClockSnapshot {
+            valid: true,
+            hour: 12,
+            frame_dt: 0.016,
+            ..Default::default()
+        };
+        record_frame_and_dispatch_tick(&snap);
+        assert_eq!(TICKED.load(Ordering::Acquire), 1);
+
+        let vtables = with_host(|h| h.switch_slot_state("SARC0001"));
+        let cslot = CString::new("SARC0001").unwrap();
+        for vt in vtables {
+            if let Some(cb) = vt.on_save_slot_changed {
+                unsafe { cb(vt.user_data, cslot.as_ptr()) };
+            }
+        }
+        assert_eq!(SLOT_CHANGED.load(Ordering::Acquire), 1);
     }
 }

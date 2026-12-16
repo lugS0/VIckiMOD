@@ -9,21 +9,23 @@ use parking_lot::Mutex;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DeleteDC, DeleteObject, FW_SEMIBOLD, GetDC,
-    HBITMAP, HDC, HFONT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
+    CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DeleteDC, DeleteObject, ETO_CLIPPED, ExtTextOutW,
+    FW_SEMIBOLD, GetDC, HBITMAP, HDC, HFONT, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_BACK, VK_DOWN, VK_F8, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
+    GetAsyncKeyState, VK_BACK, VK_DOWN, VK_F7, VK_F8, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetClientRect,
-    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, MSG, PM_REMOVE,
-    PeekMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MSG,
+    PM_REMOVE, PeekMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::gameplay::{HudRenderModel, UiInputSnapshot};
@@ -32,7 +34,7 @@ static SHARED_HUD: Mutex<HudRenderModel> = Mutex::new(HudRenderModel {
     visible: false,
     banner_text: None,
     prompt_text: None,
-    progress_frac: None,
+    progress_pct: None,
     stealth_alert: None,
     carry_bag_items: 0,
     carry_bag_value: 0,
@@ -130,6 +132,18 @@ fn fill_premul_rect(
     }
 }
 
+/// Clears only the card bounding rectangles drawn in the previous frame.
+pub fn clear_dirty_rects(
+    pixels: &mut [u32],
+    buf_w: usize,
+    buf_h: usize,
+    rects: &[(i32, i32, i32, i32)],
+) {
+    for &(rx, ry, rw, rh) in rects {
+        fill_premul_rect(pixels, buf_w, buf_h, rx, ry, rw, rh, 0);
+    }
+}
+
 fn premul_argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     let af = u32::from(a);
     let pr = (u32::from(r) * af) / 255;
@@ -181,7 +195,7 @@ unsafe extern "system" fn wnd_proc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-fn poll_keys(prev: &mut [bool; 10]) {
+fn poll_keys(prev: &mut [bool; 11]) {
     let vks = [
         i32::from(VK_F8),
         0x45, // E
@@ -193,13 +207,14 @@ fn poll_keys(prev: &mut [bool; 10]) {
         i32::from(VK_RIGHT),
         i32::from(VK_RETURN),
         i32::from(VK_BACK),
+        i32::from(VK_F7),
     ];
-    let mut now = [false; 10];
+    let mut now = [false; 11];
     for (i, &vk) in vks.iter().enumerate() {
         now[i] = (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0;
     }
     let mut g = PENDING_INPUT.lock();
-    if now[0] && !prev[0] {
+    if (now[0] && !prev[0]) || (now[10] && !prev[10]) {
         g.toggle_f8 = true;
     }
     if now[1] && !prev[1] {
@@ -230,11 +245,27 @@ fn poll_keys(prev: &mut [bool; 10]) {
     *prev = now;
 }
 
-fn draw_text_line(hdc: HDC, x: i32, y: i32, text: &str, color: COLORREF) {
+fn draw_text_clipped(
+    hdc: HDC,
+    x: i32,
+    y: i32,
+    clip_rc: &RECT,
+    text: &str,
+    color: COLORREF,
+) {
     let wide: Vec<u16> = text.encode_utf16().collect();
     unsafe {
         SetTextColor(hdc, color);
-        TextOutW(hdc, x, y, wide.as_ptr(), wide.len() as i32);
+        ExtTextOutW(
+            hdc,
+            x,
+            y,
+            ETO_CLIPPED,
+            clip_rc,
+            wide.as_ptr(),
+            wide.len() as u32,
+            std::ptr::null(),
+        );
     }
 }
 
@@ -304,7 +335,13 @@ fn overlay_thread_main() {
     let mut mem_dc: HDC = std::ptr::null_mut();
     let mut dib_bmp: HBITMAP = std::ptr::null_mut();
     let mut dib_bits: *mut c_void = std::ptr::null_mut();
-    let mut prev_keys = [false; 10];
+    let mut prev_keys = [false; 11];
+    let mut cached_game_hwnd: HWND = std::ptr::null_mut();
+    let mut enum_cooldown = 0u32;
+    let mut window_shown = false;
+    let mut last_win_rect = (0i32, 0i32, 0i32, 0i32);
+    let mut last_rendered: Option<(HudRenderModel, (i32, i32, i32, i32))> = None;
+    let mut dirty_rects: Vec<(i32, i32, i32, i32)> = Vec::new();
 
     loop {
         let mut msg = MSG::default();
@@ -315,7 +352,18 @@ fn overlay_thread_main() {
             }
         }
 
-        let game_hwnd = find_game_window(hwnd);
+        if !cached_game_hwnd.is_null() && unsafe { IsWindow(cached_game_hwnd) } == 0 {
+            cached_game_hwnd = std::ptr::null_mut();
+        }
+        if cached_game_hwnd.is_null() {
+            if enum_cooldown == 0 {
+                cached_game_hwnd = find_game_window(hwnd);
+                enum_cooldown = 15;
+            } else {
+                enum_cooldown -= 1;
+            }
+        }
+        let game_hwnd = cached_game_hwnd;
         let fg_ok = !game_hwnd.is_null()
             && unsafe { IsIconic(game_hwnd) } == 0
             && unsafe { GetForegroundWindow() } == game_hwnd;
@@ -323,13 +371,17 @@ fn overlay_thread_main() {
         if fg_ok {
             poll_keys(&mut prev_keys);
         } else {
-            prev_keys = [false; 10];
+            prev_keys = [false; 11];
         }
 
         let hud = SHARED_HUD.lock().clone();
         if !fg_ok || !hud.visible {
-            unsafe { ShowWindow(hwnd, SW_HIDE) };
-            std::thread::sleep(std::time::Duration::from_millis(33));
+            if window_shown {
+                unsafe { ShowWindow(hwnd, SW_HIDE) };
+                window_shown = false;
+                last_rendered = None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(if fg_ok { 33 } else { 100 }));
             continue;
         }
 
@@ -341,16 +393,24 @@ fn overlay_thread_main() {
         let mut pt_tl = POINT { x: 0, y: 0 };
         unsafe {
             windows_sys::Win32::Graphics::Gdi::ClientToScreen(game_hwnd, &mut pt_tl);
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                pt_tl.x,
-                pt_tl.y,
-                w,
-                h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        let rect = (pt_tl.x, pt_tl.y, w, h);
+
+        if !window_shown || rect != last_win_rect {
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    pt_tl.x,
+                    pt_tl.y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            window_shown = true;
+            last_win_rect = rect;
         }
 
         if w != dib_w || h != dib_h {
@@ -396,49 +456,76 @@ fn overlay_thread_main() {
             }
             dib_w = w;
             dib_h = h;
+            dirty_rects.clear();
+            last_rendered = None;
+        }
+
+        if last_rendered
+            .as_ref()
+            .is_some_and(|(prev_hud, pr)| prev_hud == &hud && *pr == rect)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(33));
+            continue;
         }
 
         if !dib_bits.is_null() && !mem_dc.is_null() {
             let uw = dib_w as usize;
             let uh = dib_h as usize;
             let pixels = unsafe { std::slice::from_raw_parts_mut(dib_bits.cast::<u32>(), uw * uh) };
-            pixels.fill(0);
+            clear_dirty_rects(pixels, uw, uh, &dirty_rects);
+            dirty_rects.clear();
 
             let card_bg = premul_argb(215, 14, 18, 26);
             let accent = premul_argb(240, 255, 190, 64);
 
-            // Top-right badge: Carry Bag + Dirty Cash + [F8] hint
+            // Top-right badge: Carry Bag + Dirty Cash + [F7/F8] hint
             let badge_w = 340;
             let badge_x = dib_w - badge_w - 28;
+            let badge_clip = RECT {
+                left: badge_x,
+                top: 24,
+                right: badge_x + badge_w,
+                bottom: 24 + 56,
+            };
             fill_premul_rect(pixels, uw, uh, badge_x, 24, badge_w, 56, card_bg);
             fill_premul_rect(pixels, uw, uh, badge_x, 24, 4, 56, accent);
-            draw_text_line(
+            draw_text_clipped(
                 mem_dc,
                 badge_x + 14,
                 30,
+                &badge_clip,
                 &format!(
                     "Bag: {} (${}) | Dirty: ${}",
                     hud.carry_bag_items, hud.carry_bag_value, hud.dirty_cash
                 ),
                 0x008A_E0FF,
             );
-            draw_text_line(
+            draw_text_clipped(
                 mem_dc,
                 badge_x + 14,
                 52,
-                &format!("[F8] Inspector | {:02}:00 | {}", hud.game_hour, hud.nearest_summary),
+                &badge_clip,
+                &format!("[F7/F8] Inspector | {:02}:00 | {}", hud.game_hour, hud.nearest_summary),
                 0x00D8_DCE6,
             );
             fixup_gdi_text_alpha_region(pixels, uw, uh, badge_x, 24, badge_w, 56);
+            dirty_rects.push((badge_x, 24, badge_w, 56));
 
             // Top-center location banner
             if let Some(banner) = &hud.banner_text {
                 let bw = 520;
                 let bx = (dib_w - bw) / 2;
+                let clip = RECT {
+                    left: bx,
+                    top: 32,
+                    right: bx + bw,
+                    bottom: 32 + 42,
+                };
                 fill_premul_rect(pixels, uw, uh, bx, 32, bw, 42, card_bg);
                 fill_premul_rect(pixels, uw, uh, bx, 70, bw, 4, accent);
-                draw_text_line(mem_dc, bx + 18, 42, banner, 0x00FF_FFFF);
+                draw_text_clipped(mem_dc, bx + 18, 42, &clip, banner, 0x00FF_FFFF);
                 fixup_gdi_text_alpha_region(pixels, uw, uh, bx, 32, bw, 42);
+                dirty_rects.push((bx, 32, bw, 42));
             }
 
             // Stealth alert bar
@@ -446,9 +533,16 @@ fn overlay_thread_main() {
                 let aw = 560;
                 let ax = (dib_w - aw) / 2;
                 let alert_bg = premul_argb(225, 65, 16, 18);
+                let clip = RECT {
+                    left: ax,
+                    top: 86,
+                    right: ax + aw,
+                    bottom: 86 + 34,
+                };
                 fill_premul_rect(pixels, uw, uh, ax, 86, aw, 34, alert_bg);
-                draw_text_line(mem_dc, ax + 16, 93, alert, 0x0080_80FF);
+                draw_text_clipped(mem_dc, ax + 16, 93, &clip, alert, 0x0080_80FF);
                 fixup_gdi_text_alpha_region(pixels, uw, uh, ax, 86, aw, 34);
+                dirty_rects.push((ax, 86, aw, 34));
             }
 
             // Bottom-center context prompt + hold progress bar
@@ -456,19 +550,27 @@ fn overlay_thread_main() {
                 let pw = 480;
                 let px = (dib_w - pw) / 2;
                 let py = dib_h - 110;
+                let clip = RECT {
+                    left: px,
+                    top: py,
+                    right: px + pw,
+                    bottom: py + 48,
+                };
                 fill_premul_rect(pixels, uw, uh, px, py, pw, 48, card_bg);
-                draw_text_line(mem_dc, px + 18, py + 10, prompt, 0x00FF_FFFF);
-                if let Some(frac) = hud.progress_frac {
-                    let fill_w = ((pw - 36) as f32 * frac.clamp(0.0, 1.0)) as i32;
+                draw_text_clipped(mem_dc, px + 18, py + 10, &clip, prompt, 0x00FF_FFFF);
+                if let Some(pct) = hud.progress_pct {
+                    let frac = f32::from(pct.min(100)) / 100.0;
+                    let fill_w = ((pw - 36) as f32 * frac) as i32;
                     fill_premul_rect(pixels, uw, uh, px + 18, py + 36, pw - 36, 6, premul_argb(200, 45, 50, 62));
                     fill_premul_rect(pixels, uw, uh, px + 18, py + 36, fill_w, 6, accent);
                 }
                 fixup_gdi_text_alpha_region(pixels, uw, uh, px, py, pw, 48);
+                dirty_rects.push((px, py, pw, 48));
             }
 
-            // Left panel: Elevator Floor Picker or [F8] Dev Inspector
+            // Left panel: Elevator Floor Picker or [F7/F8] Dev Inspector
             let panel_lines = if hud.inspector_open {
-                Some(("MOD 01 DEV INSPECTOR [F8]", &hud.inspector_lines))
+                Some(("MOD 01 DEV INSPECTOR [F7/F8]", &hud.inspector_lines))
             } else if !hud.floor_picker_lines.is_empty() {
                 Some(("ELEVATOR FLOORS [Up/Down + Enter]", &hud.floor_picker_lines))
             } else {
@@ -477,18 +579,25 @@ fn overlay_thread_main() {
             if let Some((title_txt, lines)) = panel_lines {
                 let mw = 520;
                 let mh = 48 + (lines.len() as i32 * 28);
+                let clip = RECT {
+                    left: 28,
+                    top: 120,
+                    right: 28 + mw,
+                    bottom: 120 + mh,
+                };
                 fill_premul_rect(pixels, uw, uh, 28, 120, mw, mh, card_bg);
                 fill_premul_rect(pixels, uw, uh, 28, 120, mw, 34, premul_argb(235, 25, 42, 74));
-                draw_text_line(mem_dc, 42, 127, title_txt, 0x008A_E0FF);
+                draw_text_clipped(mem_dc, 42, 127, &clip, title_txt, 0x008A_E0FF);
                 for (idx, (line, sel)) in lines.iter().enumerate() {
                     let ry = 160 + (idx as i32 * 28);
                     if *sel {
                         fill_premul_rect(pixels, uw, uh, 34, ry - 2, mw - 12, 24, premul_argb(220, 52, 82, 130));
                     }
                     let col = if *sel { 0x00FF_FFFF } else { 0x00C8_D0DE };
-                    draw_text_line(mem_dc, 44, ry, line, col);
+                    draw_text_clipped(mem_dc, 44, ry, &clip, line, col);
                 }
                 fixup_gdi_text_alpha_region(pixels, uw, uh, 28, 120, mw, mh);
+                dirty_rects.push((28, 120, mw, mh));
             }
 
             let dst_pt = POINT { x: pt_tl.x, y: pt_tl.y };
@@ -513,6 +622,7 @@ fn overlay_thread_main() {
                     ULW_ALPHA,
                 );
             }
+            last_rendered = Some((hud, rect));
         }
 
         std::thread::sleep(std::time::Duration::from_millis(33));
@@ -531,5 +641,21 @@ mod tests {
         fixup_gdi_text_alpha_region(&mut pixels, 4, 4, 0, 0, 4, 4);
         assert_eq!(pixels[5], 0xFFFF_FFFF);
         assert_eq!(pixels[0] >> 24, 215);
+    }
+
+    #[test]
+    fn dirty_rect_clear_erases_only_previous_cards() {
+        let mut pixels = vec![0xAABB_CCDDu32; 8 * 8];
+        clear_dirty_rects(&mut pixels, 8, 8, &[(2, 2, 3, 2)]);
+        for y in 0..8 {
+            for x in 0..8 {
+                let px = pixels[y * 8 + x];
+                if (2..5).contains(&x) && (2..4).contains(&y) {
+                    assert_eq!(px, 0);
+                } else {
+                    assert_eq!(px, 0xAABB_CCDD);
+                }
+            }
+        }
     }
 }

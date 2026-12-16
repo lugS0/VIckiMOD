@@ -1,6 +1,6 @@
 //! Fast 2D spatial grid with 3D AABB two-ring velocity-lookahead queries.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::math::{Aabb3, Vec3, lookahead_center};
 
@@ -67,12 +67,14 @@ impl SpatialGrid2D {
         max_lookahead_shift: f32,
     ) -> RingQueryResult {
         let look = lookahead_center(pos, vel, lookahead_secs, max_lookahead_shift);
-        let mut seen = HashSet::new();
+        let mut seen = Vec::with_capacity(48);
 
         self.collect_cells(pos, outer_radius, &mut seen);
         if (look.x - pos.x).abs() > 1.0 || (look.y - pos.y).abs() > 1.0 {
             self.collect_cells(look, outer_radius, &mut seen);
         }
+        seen.sort_unstable();
+        seen.dedup();
 
         let mut result = RingQueryResult::default();
         for idx in seen {
@@ -98,7 +100,7 @@ impl SpatialGrid2D {
         result
     }
 
-    fn collect_cells(&self, center: Vec3, radius: f32, seen: &mut HashSet<usize>) {
+    fn collect_cells(&self, center: Vec3, radius: f32, seen: &mut Vec<usize>) {
         let min_cx = ((center.x - radius) / self.cell_size).floor() as i32;
         let max_cx = ((center.x + radius) / self.cell_size).floor() as i32;
         let min_cy = ((center.y - radius) / self.cell_size).floor() as i32;
@@ -107,7 +109,7 @@ impl SpatialGrid2D {
         for cx in min_cx..=max_cx {
             for cy in min_cy..=max_cy {
                 if let Some(indices) = self.cells.get(&(cx, cy)) {
-                    seen.extend(indices.iter().copied());
+                    seen.extend_from_slice(indices);
                 }
             }
         }

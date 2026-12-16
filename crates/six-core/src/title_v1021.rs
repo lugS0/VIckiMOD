@@ -89,6 +89,43 @@ pub fn read_clock_snapshot(title_base: usize) -> Option<GameClockSnapshot> {
     })
 }
 
+pub fn read_clock_snapshot_fast(title_base: usize, image_size: usize) -> Option<GameClockSnapshot> {
+    if image_size < 64 * 1024 * 1024 {
+        return read_clock_snapshot(title_base);
+    }
+    let dt = unsafe {
+        crate::memory::read_in_image::<RawDateTime>(title_base, image_size, RVA_CLOCK)
+    }?;
+    if !dt.is_valid() {
+        return None;
+    }
+    let on_mission = unsafe {
+        crate::memory::read_in_image::<u8>(title_base, image_size, RVA_ON_MISSION)
+    }
+    .unwrap_or(0)
+        != 0;
+    let clock_paused = unsafe {
+        crate::memory::read_in_image::<u8>(title_base, image_size, RVA_CLOCK_PAUSED)
+    }
+    .unwrap_or(0)
+        != 0;
+    let frame_dt = unsafe {
+        crate::memory::read_in_image::<f32>(title_base, image_size, RVA_FRAME_DT)
+    }
+    .unwrap_or(0.016);
+
+    Some(GameClockSnapshot {
+        valid: true,
+        on_mission,
+        clock_paused,
+        hour: dt.hour,
+        minute: dt.minute,
+        second: dt.second,
+        epoch_seconds: dt.approx_epoch_seconds(),
+        frame_dt,
+    })
+}
+
 /// Reads the live gameplay camera/director world position from `v1.0.2.1` memory,
 /// validating the gameplay director vtable and Leonida world coordinate bounds.
 pub fn read_gameplay_camera_pos(title_base: usize) -> Option<Vec3> {

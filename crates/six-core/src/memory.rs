@@ -39,13 +39,86 @@ pub fn peek_bytes(addr: usize, len: usize) -> Option<Vec<u8>> {
 }
 
 pub fn peek_val<T: Copy>(addr: usize) -> Option<T> {
-    let bytes = peek_bytes(addr, size_of::<T>())?;
-    Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) })
+    if addr == 0 {
+        return None;
+    }
+    let len = size_of::<T>();
+    if len == 0 {
+        return None;
+    }
+    let mut uninit = std::mem::MaybeUninit::<T>::uninit();
+    let mut got = 0usize;
+    let ok = unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(),
+            addr as *const c_void,
+            uninit.as_mut_ptr().cast(),
+            len,
+            &mut got,
+        )
+    };
+    (ok != 0 && got == len).then(|| unsafe { uninit.assume_init() })
+}
+
+/// Reads `T` directly from a validated mapped title image without kernel syscalls.
+///
+/// # Safety
+/// `base..base + image_size` must be readable mapped memory for the active process.
+pub unsafe fn read_in_image<T: Copy>(base: usize, image_size: usize, rva: usize) -> Option<T> {
+    let sz = size_of::<T>();
+    if base == 0 || sz == 0 || !rva.checked_add(sz).is_some_and(|end| end <= image_size) {
+        return None;
+    }
+    Some(unsafe { std::ptr::read_unaligned((base + rva) as *const T) })
+}
+
+fn validate_title_pe(base: usize) -> Option<usize> {
+    let mz = peek_bytes(base, 0x40)?;
+    if &mz[0..2] != b"MZ" {
+        return None;
+    }
+    let e_lfanew = u32::from_le_bytes(mz[0x3C..0x40].try_into().ok()?) as usize;
+    if e_lfanew >= 0x2000 {
+        return None;
+    }
+    let pe = peek_bytes(base + e_lfanew, 0x58)?;
+    if &pe[0..4] != b"PE\0\0" {
+        return None;
+    }
+    let size_of_image = u32::from_le_bytes(pe[0x50..0x54].try_into().ok()?) as usize;
+    if size_of_image < MIN_TITLE_IMAGE_SIZE {
+        return None;
+    }
+    if size_of_image > crate::title_v1021::RVA_SAVE_CLOCK + 16 {
+        let sig = peek_bytes(
+            base + crate::title_v1021::RVA_SAVE_CLOCK,
+            crate::title_v1021::ENTRY_SAVE_CLOCK.len(),
+        )?;
+        if sig.as_slice() != crate::title_v1021::ENTRY_SAVE_CLOCK {
+            return None;
+        }
+    }
+    Some(size_of_image)
 }
 
 /// Scans virtual memory for the mapped `game_scarlett_master.exe` (`>= 64 MiB`),
-/// skipping `vodka.exe`'s own image. Returns `(base, size_of_image)`.
+/// skipping `vodka.exe` and unrelated runtime DLLs. Returns `(base, size_of_image)`.
 pub fn find_mapped_title_image() -> Option<(usize, usize)> {
+    const TITLE_IMG_W: &[u16] = &[
+        b'l' as u16, b'a' as u16, b'r' as u16, b'p' as u16, b'-' as u16, b'i' as u16,
+        b'm' as u16, b'a' as u16, b'g' as u16, b'e' as u16, b'-' as u16, b'b' as u16,
+        b'9' as u16, b'9' as u16, b'f' as u16, b'8' as u16, b'7' as u16, b'6' as u16,
+        b'b' as u16, b'7' as u16, b'4' as u16, b'd' as u16, b'4' as u16, b'a' as u16,
+        b'7' as u16, b'7' as u16, b'f' as u16, b'.' as u16, b'd' as u16, b'l' as u16,
+        b'l' as u16, 0,
+    ];
+    let fast = unsafe { GetModuleHandleW(TITLE_IMG_W.as_ptr()) } as usize;
+    if fast != 0
+        && let Some(size_of_image) = validate_title_pe(fast)
+    {
+        return Some((fast, size_of_image));
+    }
+
     let own = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
     let mut addr = 0x1_0000usize;
     let mut mbi = unsafe { std::mem::zeroed::<MEMORY_BASIC_INFORMATION>() };
@@ -67,20 +140,9 @@ pub fn find_mapped_title_image() -> Option<(usize, usize)> {
             && base == mbi.AllocationBase as usize
             && base != own
             && mbi.RegionSize >= PAGE_SIZE
-            && let Some(mz) = peek_bytes(base, 0x40)
-            && &mz[0..2] == b"MZ"
+            && let Some(size_of_image) = validate_title_pe(base)
         {
-            let e_lfanew = u32::from_le_bytes(mz[0x3C..0x40].try_into().ok()?) as usize;
-            if e_lfanew < 0x2000
-                && let Some(pe) = peek_bytes(base + e_lfanew, 0x58)
-                && &pe[0..4] == b"PE\0\0"
-            {
-                let size_of_image =
-                    u32::from_le_bytes(pe[0x50..0x54].try_into().ok()?) as usize;
-                if size_of_image >= MIN_TITLE_IMAGE_SIZE {
-                    return Some((base, size_of_image));
-                }
-            }
+            return Some((base, size_of_image));
         }
         if next <= addr {
             break;
