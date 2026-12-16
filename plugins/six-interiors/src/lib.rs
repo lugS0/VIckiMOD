@@ -7,6 +7,7 @@ pub mod gameplay;
 pub mod inspector;
 pub mod overlay;
 pub mod stealth;
+pub mod vodka_host;
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};

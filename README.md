@@ -10,7 +10,7 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
 
 | Component | Artifact | Role |
 | :--- | :--- | :--- |
-| `crates/six-sdk` | *(rlib)* | Shared C ABI (`SixCoreApiV1` v2), RAGE Z-up math, `SpatialGrid2D`, `JSAV` sidecar state, BLAKE3 Co-Op protocol |
+| `crates/six-sdk` | *(rlib)* | Shared C ABI (`SixCoreApiV1` v6), RAGE Z-up math, `SpatialGrid2D`, `JSAV` sidecar state, BLAKE3 Co-Op protocol |
 | `crates/six-core` | `six_core.dll` | Title image watcher, atomic RIP-safe detours (`v1.0.2.1`), live camera kinematics, wallet/SMS bus |
 | `plugins/six-interiors` | `six_interiors.asi` | Mod 01: 2-ring lookahead streaming, doors, entity sets, elevators, stealth, Dev Inspector |
 | `plugins/six-properties` | `six_properties.asi` | Mod 02: Full-campaign real estate, `_TRK_ADV` Chop Shop stripping, supply chains, laundering, opsec risks |
@@ -37,10 +37,16 @@ powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1 -TargetModsDir D
 
 ### Mod 01 In-Game Controls (`six_interiors.asi`)
 
-- **`[E]`**: Interact — use elevator floor picker, loot cash/jewelry/contraband, or fence stolen goods at Pawn/Salvage shops into Dirty Cash.
-- **`Hold [F]`**: Lockpick locked after-hours doors or crack safes.
-- **`[R]`**: Intimidate a witness during the 5-second 911 call countdown before police dispatch.
-- **`[F8]`**: Toggle the **Mod 01 Dev Inspector & 2,590-Interior Teleport Browser** (category filters, teleport to any MLO entrance, night/noon time presets, clear wanted level, and live `CMloEntitySet` probes).
+All gameplay controls bind to native RAGE 9 `INPUT_*` actions so custom `keymappings.xml` rebinds and live keyboard/gamepad switching work automatically, with native help prompts and 3D door indicators in-game:
+
+- **`~INPUT_LOOT~` (default `[E]` / Pad Y)**: Interact — use elevator floor picker, loot cash/jewelry/contraband, sit/use props, or fence stolen goods at Pawn/Salvage shops into Dirty Cash.
+- **`~INPUT_VEH_EXIT~` (default `Hold [F]` / Pad Y)**: Lockpick locked after-hours doors or crack safes.
+- **`~INPUT_DETONATE~` (default `[G]` / D-Pad Right)**: Loud kick breach on locked after-hours doors.
+- **`~INPUT_SHOVE~` (default `[R]` / Pad X)**: Intimidate a witness during the 5-second 911 call countdown before police dispatch.
+- **`~INPUT_SWITCH_SHOULDER~` (default `[X]` / D-Pad Left)**: Drop contraband carry bag.
+- **`~INPUT_REVEAL_HUD~` (default `[Z]` / D-Pad Down)**: Cycle elevator floor.
+- **`[F9]`**: Discovered Interiors Debug Radar, synced live with VODKA's 3-state analytics monitor (`Off -> Simple -> Full -> Off`).
+- **`[F11]`**: Toggle the **Mod 01 Dev Inspector & 2,590-Interior Teleport Browser** (deconflicted from VODKA `F7` First/Third-Person, `F8` Auto-Center, and `F10` Settings Menu; override via `SIX_INSPECTOR_VK`).
 
 ---
 

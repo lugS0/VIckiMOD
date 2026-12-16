@@ -11,8 +11,8 @@ use windows_sys::Win32::System::LibraryLoader::{
 use crate::math::Vec3;
 use crate::state::{AccessDisposition, OwnerId};
 
-pub const SIX_CORE_ABI_VERSION: u32 = 5;
-pub const MAX_WATCHED_ACTIONS: usize = 8;
+pub const SIX_CORE_ABI_VERSION: u32 = 6;
+pub const MAX_WATCHED_ACTIONS: usize = 16;
 pub const MAX_DOOR_INDICATORS: usize = 6;
 
 #[repr(C)]

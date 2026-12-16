@@ -16,7 +16,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_BACK, VK_DOWN, VK_F7, VK_F8, VK_F9, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
+    GetAsyncKeyState, VK_BACK, VK_DOWN, VK_F9, VK_F11, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetClientRect,
@@ -28,6 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::gameplay::{HudRenderModel, UiInputSnapshot};
+use crate::vodka_host::{self, HostOverlayStatus, PerfMonitorState};
 
 static SHARED_HUD: Mutex<HudRenderModel> = Mutex::new(HudRenderModel {
     visible: false,
@@ -44,8 +45,9 @@ static SHARED_HUD: Mutex<HudRenderModel> = Mutex::new(HudRenderModel {
     nearest_summary: String::new(),
 });
 static PENDING_INPUT: Mutex<UiInputSnapshot> = Mutex::new(UiInputSnapshot {
-    toggle_f8: false,
-    toggle_f9: false,
+    toggle_inspector: false,
+    perf_monitor: PerfMonitorState::Off,
+    f10_menu_open: false,
     press_e: false,
     press_g: false,
     press_r: false,
@@ -70,8 +72,7 @@ pub fn publish_hud(model: HudRenderModel) {
 pub fn take_input_snapshot() -> UiInputSnapshot {
     let mut g = PENDING_INPUT.lock();
     let out = g.clone();
-    g.toggle_f8 = false;
-    g.toggle_f9 = false;
+    g.toggle_inspector = false;
     g.nav_up = false;
     g.nav_down = false;
     g.nav_left = false;
@@ -198,10 +199,37 @@ unsafe extern "system" fn wnd_proc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-fn poll_dev_keys(prev: &mut [bool; 9], inspector_open: bool) {
+fn inspector_toggle_vk() -> i32 {
+    if let Ok(raw) = std::env::var("SIX_INSPECTOR_VK") {
+        let s = raw.trim();
+        if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            if let Ok(v) = i32::from_str_radix(hex, 16) {
+                return v;
+            }
+        } else if let Ok(v) = s.parse::<i32>() {
+            return v;
+        }
+    }
+    i32::from(VK_F11)
+}
+
+fn poll_dev_keys(
+    prev: &mut [bool; 8],
+    inspector_open: bool,
+    inspector_vk: i32,
+    host: HostOverlayStatus,
+    fallback_perf: &mut PerfMonitorState,
+) {
+    if host.f10_menu_open {
+        *prev = [false; 8];
+        let mut g = PENDING_INPUT.lock();
+        g.f10_menu_open = true;
+        g.perf_monitor = host.perf_monitor;
+        return;
+    }
+
     let vks = [
-        i32::from(VK_F8),
-        i32::from(VK_F7),
+        inspector_vk,
         i32::from(VK_F9),
         i32::from(VK_UP),
         i32::from(VK_DOWN),
@@ -210,35 +238,43 @@ fn poll_dev_keys(prev: &mut [bool; 9], inspector_open: bool) {
         i32::from(VK_RETURN),
         i32::from(VK_BACK),
     ];
-    let mut now = [false; 9];
-    let count = if inspector_open { 9 } else { 3 };
+    let mut now = [false; 8];
+    let count = if inspector_open { 8 } else { 2 };
     for i in 0..count {
         now[i] = (unsafe { GetAsyncKeyState(vks[i]) } as u16 & 0x8000) != 0;
     }
+
     let mut g = PENDING_INPUT.lock();
-    if (now[0] && !prev[0]) || (now[1] && !prev[1]) {
-        g.toggle_f8 = true;
+    g.f10_menu_open = false;
+    if host.live_host_probed {
+        g.perf_monitor = host.perf_monitor;
+    } else {
+        if now[1] && !prev[1] {
+            *fallback_perf = fallback_perf.cycle_next();
+        }
+        g.perf_monitor = *fallback_perf;
     }
-    if now[2] && !prev[2] {
-        g.toggle_f9 = true;
+
+    if now[0] && !prev[0] {
+        g.toggle_inspector = true;
     }
     if inspector_open {
-        if now[3] && !prev[3] {
+        if now[2] && !prev[2] {
             g.nav_up = true;
         }
-        if now[4] && !prev[4] {
+        if now[3] && !prev[3] {
             g.nav_down = true;
         }
-        if now[5] && !prev[5] {
+        if now[4] && !prev[4] {
             g.nav_left = true;
         }
-        if now[6] && !prev[6] {
+        if now[5] && !prev[5] {
             g.nav_right = true;
         }
-        if now[7] && !prev[7] {
+        if now[6] && !prev[6] {
             g.nav_confirm = true;
         }
-        if now[8] && !prev[8] {
+        if now[7] && !prev[7] {
             g.nav_back = true;
         }
     }
@@ -335,7 +371,11 @@ fn overlay_thread_main() {
     let mut mem_dc: HDC = std::ptr::null_mut();
     let mut dib_bmp: HBITMAP = std::ptr::null_mut();
     let mut dib_bits: *mut c_void = std::ptr::null_mut();
-    let mut prev_keys = [false; 9];
+    let inspector_vk = inspector_toggle_vk();
+    let mut prev_keys = [false; 8];
+    let mut fallback_perf = vodka_host::initial_perf_state_from_env_val(
+        std::env::var("LARP_PERF_OVERLAY").ok().as_deref(),
+    );
     let mut cached_game_hwnd: HWND = std::ptr::null_mut();
     let mut enum_cooldown = 0u32;
     let mut window_shown = false;
@@ -368,20 +408,27 @@ fn overlay_thread_main() {
             && unsafe { IsIconic(game_hwnd) } == 0
             && unsafe { GetForegroundWindow() } == game_hwnd;
 
+        let host = vodka_host::query_host_overlays();
         if fg_ok {
-            poll_dev_keys(&mut prev_keys, INSPECTOR_OPEN.load(Ordering::Relaxed));
+            poll_dev_keys(
+                &mut prev_keys,
+                INSPECTOR_OPEN.load(Ordering::Relaxed),
+                inspector_vk,
+                host,
+                &mut fallback_perf,
+            );
         } else {
-            prev_keys = [false; 9];
+            prev_keys = [false; 8];
         }
 
         let hud = SHARED_HUD.lock().clone();
-        if !fg_ok || !hud.visible {
+        if !fg_ok || !hud.visible || host.f10_menu_open {
             if window_shown {
                 unsafe { ShowWindow(hwnd, SW_HIDE) };
                 window_shown = false;
                 last_rendered = None;
             }
-            std::thread::sleep(std::time::Duration::from_millis(if fg_ok { 33 } else { 100 }));
+            std::thread::sleep(std::time::Duration::from_millis(if fg_ok { 16 } else { 100 }));
             continue;
         }
 
@@ -464,7 +511,7 @@ fn overlay_thread_main() {
             .as_ref()
             .is_some_and(|(prev_hud, pr)| prev_hud == &hud && *pr == rect)
         {
-            std::thread::sleep(std::time::Duration::from_millis(33));
+            std::thread::sleep(std::time::Duration::from_millis(16));
             continue;
         }
 
@@ -513,7 +560,7 @@ fn overlay_thread_main() {
                 dirty_rects.push((rx, ry, rw, rh));
             }
 
-            // Left panel: [F7/F8] Dev Inspector only (includes Carry Bag & Dirty Cash in header).
+            // Left panel: [F11] Dev Inspector only (includes Carry Bag & Dirty Cash in header).
             if hud.inspector_open {
                 let mw = 540;
                 let mh = 76 + (hud.inspector_lines.len() as i32 * 28);
@@ -530,7 +577,7 @@ fn overlay_thread_main() {
                     42,
                     70,
                     &clip,
-                    "MOD 01 DEV INSPECTOR [F7/F8]",
+                    "MOD 01 DEV INSPECTOR [F11]",
                     0x008A_E0FF,
                 );
                 let status_line = format!(
@@ -588,7 +635,7 @@ fn overlay_thread_main() {
             last_rendered = Some((hud, rect));
         }
 
-        std::thread::sleep(std::time::Duration::from_millis(33));
+        std::thread::sleep(std::time::Duration::from_millis(16));
     }
 }
 

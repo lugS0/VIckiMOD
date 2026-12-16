@@ -3,7 +3,7 @@
 //! - `[E]` Elevator floor picker, room looting, and Pawn/Fence cash-out
 //! - `Hold [F]` Door lockpicking & Safe cracking
 //! - `[R]` Interruptible 911 witness intimidation + live GTA VI Wanted dispatch
-//! - `[F8]` Dev Inspector & 2,590-Interior Teleport Browser
+//! - `[F11]` Dev Inspector & 2,590-Interior Teleport Browser (deconflicted from VODKA F7/F8/F10)
 
 use std::collections::HashMap;
 use std::fs;
@@ -21,6 +21,7 @@ use crate::engine::{
     active_schedules_for_hour, evaluate_door_policy, interior_step_in_pos,
 };
 use crate::stealth::{StealthEvent, StealthMachine, StealthState};
+use crate::vodka_host::PerfMonitorState;
 
 pub const ENTRY_INTERACT_RADIUS_M: f32 = 8.0;
 pub const ELEVATOR_RADIUS_M: f32 = 14.0;
@@ -42,10 +43,28 @@ pub const ACTION_SUPPRESS_RELOAD: u32 = 0xE30C_D707; // INPUT_RELOAD
 pub const ACTION_DROP_BAG: u32 = 0x827E_9EE8; // INPUT_SWITCH_SHOULDER (default X / D-Pad Left)
 pub const ACTION_CYCLE_FLOOR: u32 = 0xCF8A_4ECA; // INPUT_REVEAL_HUD (default Z / D-Pad Down)
 
+/// Conflicting RAGE 9 arrow/Enter/Backspace pad actions suppressed only while the
+/// `[F11]` Dev Inspector is open (leaving WASD / mouse look free).
+pub const INSPECTOR_SUPPRESS_ACTIONS: &[u32] = &[
+    0x4CF8_71D0, // INPUT_PHONE (Up)
+    0xBD38_566B, // INPUT_CELLPHONE_UP
+    0xAAA3_B5DE, // INPUT_CELLPHONE_DOWN
+    0xB73B_CA77, // INPUT_CONTEXT (Left/Right/Phone)
+    0x6319_DB71, // INPUT_CELLPHONE_LEFT
+    0x05CA_7C52, // INPUT_CELLPHONE_RIGHT
+    0xA65E_BAB4, // INPUT_CELLPHONE_SELECT
+    0xDEB3_4313, // INPUT_CELLPHONE_CANCEL
+    0xC7B5_340A, // INPUT_FRONTEND_UP
+    0x156F_7119, // INPUT_FRONTEND_DOWN
+    0x5B48_F938, // INPUT_FRONTEND_LEFT
+    0xAABD_B7DE, // INPUT_FRONTEND_RIGHT
+];
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UiInputSnapshot {
-    pub toggle_f8: bool,
-    pub toggle_f9: bool,
+    pub toggle_inspector: bool,
+    pub perf_monitor: PerfMonitorState,
+    pub f10_menu_open: bool,
     pub press_e: bool,
     pub press_g: bool,
     pub press_r: bool,
@@ -58,6 +77,42 @@ pub struct UiInputSnapshot {
     pub nav_right: bool,
     pub nav_confirm: bool,
     pub nav_back: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RadarMode {
+    #[default]
+    SyncF9Monitor,
+    F9FullOnly,
+    AlwaysOn,
+    Off,
+}
+
+impl RadarMode {
+    pub const ALL: [Self; 4] = [
+        Self::SyncF9Monitor,
+        Self::F9FullOnly,
+        Self::AlwaysOn,
+        Self::Off,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SyncF9Monitor => "Sync [F9]",
+            Self::F9FullOnly => "[F9] Full Only",
+            Self::AlwaysOn => "Always On",
+            Self::Off => "Off",
+        }
+    }
+
+    pub const fn is_active(self, perf: PerfMonitorState) -> bool {
+        match self {
+            Self::SyncF9Monitor => perf.is_visible(),
+            Self::F9FullOnly => perf.is_full(),
+            Self::AlwaysOn => true,
+            Self::Off => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,7 +270,7 @@ pub struct GameplayController {
     pub seated_anchor: Option<(u32, Vec3)>,
     pub radio_states: HashMap<u32, u8>,
     pub elevator_floor_idx: HashMap<u32, usize>,
-    pub discovery_radar_open: bool,
+    pub radar_mode: RadarMode,
     legal_open_visit_pid: Option<u32>,
     prev_stealth_tag: u8,
     prev_police_dispatched: bool,
@@ -241,7 +296,7 @@ impl Default for GameplayController {
             seated_anchor: None,
             radio_states: HashMap::new(),
             elevator_floor_idx: HashMap::new(),
-            discovery_radar_open: false,
+            radar_mode: RadarMode::SyncF9Monitor,
             legal_open_visit_pid: None,
             prev_stealth_tag: 0,
             prev_police_dispatched: false,
@@ -331,11 +386,8 @@ impl GameplayController {
         let mut effects = Vec::new();
         let dt = dt.clamp(0.0, 0.25);
 
-        if input.toggle_f8 {
+        if input.toggle_inspector && !input.f10_menu_open {
             self.inspector.open = !self.inspector.open;
-        }
-        if input.toggle_f9 {
-            self.discovery_radar_open = !self.discovery_radar_open;
         }
         if input.press_x && self.carry_bag_items > 0 {
             self.carry_bag_items = 0;
@@ -461,7 +513,7 @@ impl GameplayController {
         }
 
         // Handle [F7/F8] Inspector Menu navigation if open.
-        if self.inspector.open {
+        if self.inspector.open && !input.f10_menu_open {
             self.handle_inspector_input(
                 engine,
                 nearest.map(|(pid, _)| pid),
@@ -932,14 +984,25 @@ impl GameplayController {
             }
         }
 
-        let discovery_radar_lines = if self.discovery_radar_open {
+        if self.inspector.open && !input.f10_menu_open {
+            for &action_hash in INSPECTOR_SUPPRESS_ACTIONS {
+                watched_actions.push(WatchedActionV1 {
+                    action_hash,
+                    suppress_vanilla: true,
+                    ..Default::default()
+                });
+            }
+        }
+
+        let radar_active = self.radar_mode.is_active(input.perf_monitor);
+        let discovery_radar_lines = if radar_active && !input.f10_menu_open {
             self.build_discovery_radar_lines(engine, player_pos)
         } else {
             Vec::new()
         };
 
-        // Dev-only Win32 overlay visibility: strictly [F7/F8] Inspector or [F9] Radar.
-        let visible = self.inspector.open || !discovery_radar_lines.is_empty();
+        // Dev-only Win32 overlay visibility: strictly [F11] Inspector or [F9] Radar, hidden during VODKA F10 menu.
+        let visible = !input.f10_menu_open && (self.inspector.open || !discovery_radar_lines.is_empty());
 
         let nearest_summary = if visible
             && let Some((pid, dist)) = nearest
@@ -1226,7 +1289,16 @@ impl GameplayController {
                 }
             }
             6 if input.nav_left || input.nav_right || input.nav_confirm => {
-                self.discovery_radar_open = !self.discovery_radar_open;
+                let cur = RadarMode::ALL
+                    .iter()
+                    .position(|&m| m == self.radar_mode)
+                    .unwrap_or(0);
+                let next = if input.nav_left {
+                    (cur + RadarMode::ALL.len() - 1) % RadarMode::ALL.len()
+                } else {
+                    (cur + 1) % RadarMode::ALL.len()
+                };
+                self.radar_mode = RadarMode::ALL[next];
             }
             7 if input.nav_left || input.nav_right || input.nav_confirm => {
                 let next = if active_actor == OwnerId::Lucia {
@@ -1271,7 +1343,7 @@ impl GameplayController {
         } else {
             "EntitySet Probe: < None on nearest >".to_owned()
         };
-        let radar_label = if self.discovery_radar_open { "On" } else { "Off" };
+        let radar_label = self.radar_mode.label();
         let actor_label = match active_actor {
             OwnerId::Jason => "Jason",
             OwnerId::Associate3 => "Associate 3",
@@ -1286,7 +1358,7 @@ impl GameplayController {
             (format!("Time: < {} > [Enter]", preset.label()), self.inspector.selected_row == 3),
             ("Clear Wanted Level [Enter]".to_owned(), self.inspector.selected_row == 4),
             (es_line, self.inspector.selected_row == 5),
-            (format!("Discovered Radar [F9]: < {radar_label} >"), self.inspector.selected_row == 6),
+            (format!("Debug Radar [F9]: < {radar_label} >"), self.inspector.selected_row == 6),
             (format!("Active Protagonist: < {actor_label} >"), self.inspector.selected_row == 7),
         ]
     }
@@ -1620,7 +1692,7 @@ mod tests {
             0.05,
             3_500,
             &UiInputSnapshot {
-                toggle_f8: true,
+                toggle_inspector: true,
                 ..Default::default()
             },
         );
@@ -1676,7 +1748,7 @@ mod tests {
             0.05,
             0,
             &UiInputSnapshot {
-                toggle_f8: true,
+                toggle_inspector: true,
                 ..Default::default()
             },
         );
@@ -1695,7 +1767,7 @@ mod tests {
             0.05,
             0,
             &UiInputSnapshot {
-                toggle_f8: true,
+                toggle_inspector: true,
                 ..Default::default()
             },
         );
@@ -1988,7 +2060,7 @@ mod tests {
             0.05,
             0,
             &UiInputSnapshot {
-                toggle_f9: true,
+                perf_monitor: PerfMonitorState::Simple,
                 press_e: true,
                 ..Default::default()
             },
@@ -2124,5 +2196,140 @@ mod tests {
             .unwrap_or("")
             .contains("Lockpick"));
         let _ = hud;
+    }
+
+    #[test]
+    fn f9_three_state_monitor_sync_and_f10_menu_isolation() {
+        let engine = InteriorsEngine::new(test_catalog());
+        let plan = FramePlan::default();
+        let mut ctrl = GameplayController::default();
+        let shop_pos = Vec3::new(100.0, 100.0, 5.0);
+
+        // Discover #1 so the radar has an entry to render when active.
+        ctrl.save_records.insert(
+            1,
+            InteriorSaveRecord {
+                discovered: true,
+                ..Default::default()
+            },
+        );
+
+        // 1. F9 Off -> radar hidden.
+        let (off_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                perf_monitor: PerfMonitorState::Off,
+                ..Default::default()
+            },
+        );
+        assert!(off_hud.discovery_radar_lines.is_empty());
+
+        // 2. F9 Simple & Full -> radar visible in SyncF9Monitor mode.
+        let (simple_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                perf_monitor: PerfMonitorState::Simple,
+                ..Default::default()
+            },
+        );
+        assert!(!simple_hud.discovery_radar_lines.is_empty());
+
+        let (full_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                perf_monitor: PerfMonitorState::Full,
+                ..Default::default()
+            },
+        );
+        assert!(!full_hud.discovery_radar_lines.is_empty());
+
+        // 3. F9 cycles back to Off -> radar hides again.
+        let (cycled_off_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                perf_monitor: PerfMonitorState::Off,
+                ..Default::default()
+            },
+        );
+        assert!(cycled_off_hud.discovery_radar_lines.is_empty());
+
+        // 4. Open [F11] Inspector -> visible + suppresses conflicting RAGE 9 pad actions.
+        let (insp_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                toggle_inspector: true,
+                ..Default::default()
+            },
+        );
+        assert!(insp_hud.visible);
+        assert!(insp_hud.inspector_open);
+        assert!(insp_hud
+            .watched_actions
+            .iter()
+            .any(|w| w.action_hash == INSPECTOR_SUPPRESS_ACTIONS[0] && w.suppress_vanilla));
+
+        // 5. While VODKA F10 menu is open -> Mod 01 overlay hides and ignores nav/toggle.
+        let (f10_hud, _) = ctrl.tick(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            12,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                f10_menu_open: true,
+                toggle_inspector: true,
+                perf_monitor: PerfMonitorState::Full,
+                nav_down: true,
+                ..Default::default()
+            },
+        );
+        assert!(!f10_hud.visible);
+        assert!(f10_hud.discovery_radar_lines.is_empty());
+        assert_eq!(ctrl.inspector.selected_row, 0);
+        assert!(ctrl.inspector.open);
     }
 }
