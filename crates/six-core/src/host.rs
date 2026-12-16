@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 use six_sdk::abi::{
-    GameClockSnapshot, PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
+    DoorIndicatorV1, GameClockSnapshot, MAX_DOOR_INDICATORS, MAX_WATCHED_ACTIONS,
+    PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1, WatchedActionV1,
     owner_from_u8,
 };
 use six_sdk::math::Vec3;
@@ -21,7 +22,7 @@ use six_sdk::state::{
 use crate::bridge::{CommandBus, EngineCommand};
 use crate::game_thread::{
     GameThreadRequest, ORIG_CHEATS_UPDATE, enqueue_request, hook_cheats_update,
-    install_bridge_state, last_probe, live_wanted_level,
+    install_bridge_state, last_probe, live_wanted_level, poll_watched_actions, submit_world_ui,
 };
 use crate::memory::{DetourManager, DetourSpec, find_mapped_title_image};
 use crate::title_v1021::{
@@ -837,6 +838,62 @@ pub unsafe extern "system" fn api_set_active_actor(actor: u8) {
     with_host(|h| h.set_active_actor(owner_from_u8(actor)));
 }
 
+/// # Safety
+/// `actions_ptr` must be writable for `len` `WatchedActionV1` items when `len > 0`.
+pub unsafe extern "system" fn api_poll_input_actions(
+    actions_ptr: *mut WatchedActionV1,
+    len: usize,
+) -> usize {
+    if actions_ptr.is_null() || len == 0 {
+        return 0;
+    }
+    let slice = unsafe { std::slice::from_raw_parts_mut(actions_ptr, len.min(MAX_WATCHED_ACTIONS)) };
+    poll_watched_actions(slice)
+}
+
+/// # Safety
+/// Pointer parameters must be readable for their respective lengths when non-zero.
+pub unsafe extern "system" fn api_submit_world_ui(
+    watched_ptr: *const WatchedActionV1,
+    watched_len: usize,
+    prompt_ptr: *const c_char,
+    prompt_len: usize,
+    indicators_ptr: *const DoorIndicatorV1,
+    indicators_len: usize,
+) -> bool {
+    let watched = if !watched_ptr.is_null() && watched_len > 0 {
+        unsafe { std::slice::from_raw_parts(watched_ptr, watched_len.min(MAX_WATCHED_ACTIONS)) }
+    } else {
+        &[]
+    };
+    let prompt = if !prompt_ptr.is_null() && prompt_len > 0 {
+        let bytes = unsafe { std::slice::from_raw_parts(prompt_ptr.cast::<u8>(), prompt_len.min(512)) };
+        String::from_utf8_lossy(bytes).into_owned()
+    } else {
+        String::new()
+    };
+    let indicators = if !indicators_ptr.is_null() && indicators_len > 0 {
+        unsafe { std::slice::from_raw_parts(indicators_ptr, indicators_len.min(MAX_DOOR_INDICATORS)) }
+    } else {
+        &[]
+    };
+    submit_world_ui(watched, &prompt, indicators)
+}
+
+/// # Safety
+/// `utf8_ptr` must be readable for `utf8_len` bytes when `utf8_len > 0`.
+pub unsafe extern "system" fn api_post_hud_notification(
+    utf8_ptr: *const c_char,
+    utf8_len: usize,
+) -> bool {
+    if utf8_ptr.is_null() || utf8_len == 0 {
+        return false;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(utf8_ptr.cast::<u8>(), utf8_len.min(512)) };
+    let msg = String::from_utf8_lossy(bytes).into_owned();
+    enqueue_request(GameThreadRequest::PostHudNotification(msg))
+}
+
 pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     abi_version: SIX_CORE_ABI_VERSION,
     register_plugin: api_register_plugin,
@@ -866,6 +923,9 @@ pub static API_V1: SixCoreApiV1 = SixCoreApiV1 {
     set_player_pose: api_set_player_pose,
     heal_player: api_heal_player,
     set_active_actor: api_set_active_actor,
+    poll_input_actions: api_poll_input_actions,
+    submit_world_ui: api_submit_world_ui,
+    post_hud_notification: api_post_hud_notification,
 };
 
 #[cfg(test)]

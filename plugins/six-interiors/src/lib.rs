@@ -19,14 +19,18 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use six_sdk::abi::{
     GameClockSnapshot, PlayerKinematics, PluginVTableV1, SIX_CORE_ABI_VERSION, SixCoreApiV1,
-    connect_core_from_plugin, disposition_from_u8, owner_from_u8, resolve_six_mods_dir,
+    WatchedActionV1, connect_core_from_plugin, disposition_from_u8, owner_from_u8,
+    resolve_six_mods_dir,
 };
 use six_sdk::catalog::InteriorCatalog;
 use six_sdk::math::Vec3;
 use six_sdk::state::OwnerId;
 
 use crate::engine::{FramePlan, InteriorsEngine};
-use crate::gameplay::{GameplayController, GameplayEffect, WorldQueryCtx};
+use crate::gameplay::{
+    ACTION_CYCLE_FLOOR, ACTION_DROP_BAG, ACTION_HOLD_BREACH, ACTION_INTERACT, ACTION_INTIMIDATE,
+    ACTION_LOUD_KICK, GameplayController, GameplayEffect, WorldQueryCtx,
+};
 use crate::inspector::DevInspectorSnapshot;
 
 struct PluginState {
@@ -38,6 +42,7 @@ struct PluginState {
     inspector_path: PathBuf,
     last_plan: FramePlan,
     last_pos: Vec3,
+    watched_actions: Vec<WatchedActionV1>,
 }
 
 static STATE: Mutex<Option<PluginState>> = Mutex::new(None);
@@ -97,7 +102,27 @@ unsafe extern "system" fn on_tick(
         query_access: &query_fn,
     };
 
-    let input = overlay::take_input_snapshot();
+    let mut input = overlay::take_input_snapshot();
+    if !st.watched_actions.is_empty() {
+        let _ = unsafe {
+            (st.api.poll_input_actions)(
+                st.watched_actions.as_mut_ptr(),
+                st.watched_actions.len(),
+            )
+        };
+        for w in &st.watched_actions {
+            match w.action_hash {
+                ACTION_INTERACT => input.press_e |= w.just_pressed,
+                ACTION_HOLD_BREACH => input.hold_f |= w.pressed,
+                ACTION_LOUD_KICK => input.press_g |= w.just_pressed,
+                ACTION_INTIMIDATE => input.press_r |= w.just_pressed,
+                ACTION_DROP_BAG => input.press_x |= w.just_pressed,
+                ACTION_CYCLE_FLOOR => input.cycle_floor |= w.just_pressed,
+                _ => {}
+            }
+        }
+    }
+
     let (hud, effects) = st.gameplay.tick_with_ctx(
         &st.engine,
         &plan,
@@ -111,6 +136,18 @@ unsafe extern "system" fn on_tick(
         &input,
         &ctx,
     );
+    st.watched_actions = hud.watched_actions.clone();
+    let prompt_bytes = hud.native_prompt.as_deref().unwrap_or("").as_bytes();
+    let _ = unsafe {
+        (st.api.submit_world_ui)(
+            st.watched_actions.as_ptr(),
+            st.watched_actions.len(),
+            prompt_bytes.as_ptr().cast(),
+            prompt_bytes.len(),
+            hud.door_indicators.as_ptr(),
+            hud.door_indicators.len(),
+        )
+    };
     overlay::publish_hud(hud);
     st.last_plan = plan;
     st.last_pos = kin.pos;
@@ -145,10 +182,10 @@ unsafe extern "system" fn on_tick(
                 }
             }
             GameplayEffect::ProbeEntitySetNative(es_hash) => {
-                let args = [u64::from(es_hash)];
+                let args = [0u64, u64::from(es_hash)];
                 unsafe {
                     (st.api.probe_native_async)(
-                        0xE224_B6D0_A7FB_E8EF,
+                        0x3207_5696_6C76_D04C,
                         args.as_ptr(),
                         args.len(),
                     )
@@ -156,6 +193,13 @@ unsafe extern "system" fn on_tick(
             }
             GameplayEffect::WriteDevOverride(ov) => {
                 let _ = st.engine.save_dev_override(ov);
+            }
+            GameplayEffect::PostHudNotification(msg) => {
+                if !msg.is_empty() {
+                    let _ = unsafe {
+                        (st.api.post_hud_notification)(msg.as_ptr().cast(), msg.len())
+                    };
+                }
             }
         }
     }
@@ -312,6 +356,7 @@ fn init_plugin() {
             inspector_path,
             last_plan: FramePlan::default(),
             last_pos: Vec3::ZERO,
+            watched_actions: Vec::new(),
         });
     }
 

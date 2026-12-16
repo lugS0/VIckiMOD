@@ -11,7 +11,28 @@ use windows_sys::Win32::System::LibraryLoader::{
 use crate::math::Vec3;
 use crate::state::{AccessDisposition, OwnerId};
 
-pub const SIX_CORE_ABI_VERSION: u32 = 4;
+pub const SIX_CORE_ABI_VERSION: u32 = 5;
+pub const MAX_WATCHED_ACTIONS: usize = 8;
+pub const MAX_DOOR_INDICATORS: usize = 6;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WatchedActionV1 {
+    pub action_hash: u32,
+    pub suppress_vanilla: bool,
+    pub pressed: bool,
+    pub just_pressed: bool,
+    pub just_released: bool,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DoorIndicatorV1 {
+    pub pos: Vec3,
+    pub state: u8, // 0 = OpenUnlocked, 1 = LockedBreachable
+    pub alpha: u8, // 0..=255
+    pub _pad: [u8; 2],
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -79,6 +100,16 @@ pub struct SixCoreApiV1 {
     pub set_player_pose: unsafe extern "system" fn(Vec3, f32) -> bool,
     pub heal_player: unsafe extern "system" fn() -> bool,
     pub set_active_actor: unsafe extern "system" fn(u8),
+    pub poll_input_actions: unsafe extern "system" fn(*mut WatchedActionV1, usize) -> usize,
+    pub submit_world_ui: unsafe extern "system" fn(
+        *const WatchedActionV1,
+        usize,
+        *const c_char,
+        usize,
+        *const DoorIndicatorV1,
+        usize,
+    ) -> bool,
+    pub post_hud_notification: unsafe extern "system" fn(*const c_char, usize) -> bool,
 }
 
 /// Helper for plugins to resolve the shared `six_mods` root directory via `SixCoreApiV1::get_mods_root_utf8`.

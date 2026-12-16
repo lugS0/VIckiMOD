@@ -1,6 +1,5 @@
-//! Win32 transparent `UpdateLayeredWindow` HUD overlay + foreground input poller.
-//! Renders location banners, context prompts, progress bars, stealth alerts,
-//! carry bag / Dirty Cash badge, and the `[F8]` Dev Inspector directly over `vodka.exe`.
+//! Win32 transparent `UpdateLayeredWindow` dev-only overlay (`[F7/F8]` Inspector & `[F9]` Radar).
+//! Player-facing prompts, notifications, and 3D door indicators render natively inside GTA VI.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,15 +31,13 @@ use crate::gameplay::{HudRenderModel, UiInputSnapshot};
 
 static SHARED_HUD: Mutex<HudRenderModel> = Mutex::new(HudRenderModel {
     visible: false,
-    banner_text: None,
-    prompt_text: None,
-    progress_pct: None,
-    stealth_alert: None,
+    native_prompt: None,
+    watched_actions: Vec::new(),
+    door_indicators: Vec::new(),
     carry_bag_items: 0,
     carry_bag_value: 0,
     dirty_cash: 0,
     game_hour: 0,
-    floor_picker_lines: Vec::new(),
     inspector_open: false,
     inspector_lines: Vec::new(),
     discovery_radar_lines: Vec::new(),
@@ -53,6 +50,7 @@ static PENDING_INPUT: Mutex<UiInputSnapshot> = Mutex::new(UiInputSnapshot {
     press_g: false,
     press_r: false,
     press_x: false,
+    cycle_floor: false,
     hold_f: false,
     nav_up: false,
     nav_down: false,
@@ -61,9 +59,11 @@ static PENDING_INPUT: Mutex<UiInputSnapshot> = Mutex::new(UiInputSnapshot {
     nav_confirm: false,
     nav_back: false,
 });
+static INSPECTOR_OPEN: AtomicBool = AtomicBool::new(false);
 static UI_STARTED: AtomicBool = AtomicBool::new(false);
 
 pub fn publish_hud(model: HudRenderModel) {
+    INSPECTOR_OPEN.store(model.inspector_open, Ordering::Relaxed);
     *SHARED_HUD.lock() = model;
 }
 
@@ -72,10 +72,6 @@ pub fn take_input_snapshot() -> UiInputSnapshot {
     let out = g.clone();
     g.toggle_f8 = false;
     g.toggle_f9 = false;
-    g.press_e = false;
-    g.press_g = false;
-    g.press_r = false;
-    g.press_x = false;
     g.nav_up = false;
     g.nav_down = false;
     g.nav_left = false;
@@ -202,64 +198,49 @@ unsafe extern "system" fn wnd_proc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-fn poll_keys(prev: &mut [bool; 14]) {
+fn poll_dev_keys(prev: &mut [bool; 9], inspector_open: bool) {
     let vks = [
         i32::from(VK_F8),
-        0x45, // E
-        0x52, // R
-        0x46, // F
+        i32::from(VK_F7),
+        i32::from(VK_F9),
         i32::from(VK_UP),
         i32::from(VK_DOWN),
         i32::from(VK_LEFT),
         i32::from(VK_RIGHT),
         i32::from(VK_RETURN),
         i32::from(VK_BACK),
-        i32::from(VK_F7),
-        0x47, // G
-        0x58, // X
-        i32::from(VK_F9),
     ];
-    let mut now = [false; 14];
-    for (i, &vk) in vks.iter().enumerate() {
-        now[i] = (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0;
+    let mut now = [false; 9];
+    let count = if inspector_open { 9 } else { 3 };
+    for i in 0..count {
+        now[i] = (unsafe { GetAsyncKeyState(vks[i]) } as u16 & 0x8000) != 0;
     }
     let mut g = PENDING_INPUT.lock();
-    if (now[0] && !prev[0]) || (now[10] && !prev[10]) {
+    if (now[0] && !prev[0]) || (now[1] && !prev[1]) {
         g.toggle_f8 = true;
     }
-    if now[1] && !prev[1] {
-        g.press_e = true;
-    }
     if now[2] && !prev[2] {
-        g.press_r = true;
-    }
-    g.hold_f = now[3];
-    if now[4] && !prev[4] {
-        g.nav_up = true;
-    }
-    if now[5] && !prev[5] {
-        g.nav_down = true;
-    }
-    if now[6] && !prev[6] {
-        g.nav_left = true;
-    }
-    if now[7] && !prev[7] {
-        g.nav_right = true;
-    }
-    if now[8] && !prev[8] {
-        g.nav_confirm = true;
-    }
-    if now[9] && !prev[9] {
-        g.nav_back = true;
-    }
-    if now[11] && !prev[11] {
-        g.press_g = true;
-    }
-    if now[12] && !prev[12] {
-        g.press_x = true;
-    }
-    if now[13] && !prev[13] {
         g.toggle_f9 = true;
+    }
+    if inspector_open {
+        if now[3] && !prev[3] {
+            g.nav_up = true;
+        }
+        if now[4] && !prev[4] {
+            g.nav_down = true;
+        }
+        if now[5] && !prev[5] {
+            g.nav_left = true;
+        }
+        if now[6] && !prev[6] {
+            g.nav_right = true;
+        }
+        if now[7] && !prev[7] {
+            g.nav_confirm = true;
+        }
+        if now[8] && !prev[8] {
+            g.nav_back = true;
+        }
     }
     *prev = now;
 }
@@ -354,7 +335,7 @@ fn overlay_thread_main() {
     let mut mem_dc: HDC = std::ptr::null_mut();
     let mut dib_bmp: HBITMAP = std::ptr::null_mut();
     let mut dib_bits: *mut c_void = std::ptr::null_mut();
-    let mut prev_keys = [false; 14];
+    let mut prev_keys = [false; 9];
     let mut cached_game_hwnd: HWND = std::ptr::null_mut();
     let mut enum_cooldown = 0u32;
     let mut window_shown = false;
@@ -388,9 +369,9 @@ fn overlay_thread_main() {
             && unsafe { GetForegroundWindow() } == game_hwnd;
 
         if fg_ok {
-            poll_keys(&mut prev_keys);
+            poll_dev_keys(&mut prev_keys, INSPECTOR_OPEN.load(Ordering::Relaxed));
         } else {
-            prev_keys = [false; 14];
+            prev_keys = [false; 9];
         }
 
         let hud = SHARED_HUD.lock().clone();
@@ -495,54 +476,12 @@ fn overlay_thread_main() {
             dirty_rects.clear();
 
             let card_bg = premul_argb(215, 14, 18, 26);
-            let accent = premul_argb(240, 255, 190, 64);
 
-            // Top-right badge: Carry Bag + Dirty Cash + [F7/F8] hint
-            let badge_w = 340;
-            let badge_x = dib_w - badge_w - 28;
-            let badge_clip = RECT {
-                left: badge_x,
-                top: 24,
-                right: badge_x + badge_w,
-                bottom: 24 + 56,
-            };
-            fill_premul_rect(pixels, uw, uh, badge_x, 24, badge_w, 56, card_bg);
-            fill_premul_rect(pixels, uw, uh, badge_x, 24, 4, 56, accent);
-            let bag_line = if hud.carry_bag_items > 0 {
-                format!(
-                    "Bag: {} (${}) [X] Drop | Dirty: ${}",
-                    hud.carry_bag_items, hud.carry_bag_value, hud.dirty_cash
-                )
-            } else {
-                format!(
-                    "Bag: {} (${}) | Dirty: ${}",
-                    hud.carry_bag_items, hud.carry_bag_value, hud.dirty_cash
-                )
-            };
-            draw_text_clipped(
-                mem_dc,
-                badge_x + 14,
-                30,
-                &badge_clip,
-                &bag_line,
-                0x008A_E0FF,
-            );
-            draw_text_clipped(
-                mem_dc,
-                badge_x + 14,
-                52,
-                &badge_clip,
-                &format!("[F7/F8] Inspector | {:02}:00 | {}", hud.game_hour, hud.nearest_summary),
-                0x00D8_DCE6,
-            );
-            fixup_gdi_text_alpha_region(pixels, uw, uh, badge_x, 24, badge_w, 56);
-            dirty_rects.push((badge_x, 24, badge_w, 56));
-
-            // Optional [F9] Discovered Interiors radar card below top-right badge
+            // Optional [F9] Discovered Interiors radar card (top-right).
             if !hud.discovery_radar_lines.is_empty() {
                 let rw = 340;
                 let rx = dib_w - rw - 28;
-                let ry = 88;
+                let ry = 24;
                 let rh = 34 + (hud.discovery_radar_lines.len() as i32 * 22);
                 let rclip = RECT {
                     left: rx,
@@ -574,93 +513,54 @@ fn overlay_thread_main() {
                 dirty_rects.push((rx, ry, rw, rh));
             }
 
-            // Top-center location banner
-            if let Some(banner) = &hud.banner_text {
-                let bw = 520;
-                let bx = (dib_w - bw) / 2;
-                let clip = RECT {
-                    left: bx,
-                    top: 32,
-                    right: bx + bw,
-                    bottom: 32 + 42,
-                };
-                fill_premul_rect(pixels, uw, uh, bx, 32, bw, 42, card_bg);
-                fill_premul_rect(pixels, uw, uh, bx, 70, bw, 4, accent);
-                draw_text_clipped(mem_dc, bx + 18, 42, &clip, banner, 0x00FF_FFFF);
-                fixup_gdi_text_alpha_region(pixels, uw, uh, bx, 32, bw, 42);
-                dirty_rects.push((bx, 32, bw, 42));
-            }
-
-            // Stealth alert bar
-            if let Some(alert) = &hud.stealth_alert {
-                let aw = 560;
-                let ax = (dib_w - aw) / 2;
-                let alert_bg = premul_argb(225, 65, 16, 18);
-                let clip = RECT {
-                    left: ax,
-                    top: 86,
-                    right: ax + aw,
-                    bottom: 86 + 34,
-                };
-                fill_premul_rect(pixels, uw, uh, ax, 86, aw, 34, alert_bg);
-                draw_text_clipped(mem_dc, ax + 16, 93, &clip, alert, 0x0080_80FF);
-                fixup_gdi_text_alpha_region(pixels, uw, uh, ax, 86, aw, 34);
-                dirty_rects.push((ax, 86, aw, 34));
-            }
-
-            // Bottom-center context prompt + hold progress bar
-            if let Some(prompt) = &hud.prompt_text {
-                let pw = 480;
-                let px = (dib_w - pw) / 2;
-                let py = dib_h - 110;
-                let clip = RECT {
-                    left: px,
-                    top: py,
-                    right: px + pw,
-                    bottom: py + 48,
-                };
-                fill_premul_rect(pixels, uw, uh, px, py, pw, 48, card_bg);
-                draw_text_clipped(mem_dc, px + 18, py + 10, &clip, prompt, 0x00FF_FFFF);
-                if let Some(pct) = hud.progress_pct {
-                    let frac = f32::from(pct.min(100)) / 100.0;
-                    let fill_w = ((pw - 36) as f32 * frac) as i32;
-                    fill_premul_rect(pixels, uw, uh, px + 18, py + 36, pw - 36, 6, premul_argb(200, 45, 50, 62));
-                    fill_premul_rect(pixels, uw, uh, px + 18, py + 36, fill_w, 6, accent);
-                }
-                fixup_gdi_text_alpha_region(pixels, uw, uh, px, py, pw, 48);
-                dirty_rects.push((px, py, pw, 48));
-            }
-
-            // Left panel: Elevator Floor Picker or [F7/F8] Dev Inspector
-            let panel_lines = if hud.inspector_open {
-                Some(("MOD 01 DEV INSPECTOR [F7/F8]", &hud.inspector_lines))
-            } else if !hud.floor_picker_lines.is_empty() {
-                Some(("ELEVATOR FLOORS [Up/Down + Enter]", &hud.floor_picker_lines))
-            } else {
-                None
-            };
-            if let Some((title_txt, lines)) = panel_lines {
-                let mw = 520;
-                let mh = 48 + (lines.len() as i32 * 28);
+            // Left panel: [F7/F8] Dev Inspector only (includes Carry Bag & Dirty Cash in header).
+            if hud.inspector_open {
+                let mw = 540;
+                let mh = 76 + (hud.inspector_lines.len() as i32 * 28);
                 let clip = RECT {
                     left: 28,
-                    top: 120,
+                    top: 64,
                     right: 28 + mw,
-                    bottom: 120 + mh,
+                    bottom: 64 + mh,
                 };
-                fill_premul_rect(pixels, uw, uh, 28, 120, mw, mh, card_bg);
-                fill_premul_rect(pixels, uw, uh, 28, 120, mw, 34, premul_argb(235, 25, 42, 74));
-                draw_text_clipped(mem_dc, 42, 127, &clip, title_txt, 0x008A_E0FF);
-                for (idx, (line, sel)) in lines.iter().enumerate() {
-                    let ry = 160 + (idx as i32 * 28);
+                fill_premul_rect(pixels, uw, uh, 28, 64, mw, mh, card_bg);
+                fill_premul_rect(pixels, uw, uh, 28, 64, mw, 60, premul_argb(235, 25, 42, 74));
+                draw_text_clipped(
+                    mem_dc,
+                    42,
+                    70,
+                    &clip,
+                    "MOD 01 DEV INSPECTOR [F7/F8]",
+                    0x008A_E0FF,
+                );
+                let status_line = format!(
+                    "Bag: {}/8 (${}) | Dirty: ${} | {:02}:00 | {}",
+                    hud.carry_bag_items,
+                    hud.carry_bag_value,
+                    hud.dirty_cash,
+                    hud.game_hour,
+                    hud.nearest_summary
+                );
+                draw_text_clipped(mem_dc, 42, 94, &clip, &status_line, 0x00D8_DCE6);
+                for (idx, (line, sel)) in hud.inspector_lines.iter().enumerate() {
+                    let ry = 132 + (idx as i32 * 28);
                     if *sel {
-                        fill_premul_rect(pixels, uw, uh, 34, ry - 2, mw - 12, 24, premul_argb(220, 52, 82, 130));
+                        fill_premul_rect(
+                            pixels,
+                            uw,
+                            uh,
+                            34,
+                            ry - 2,
+                            mw - 12,
+                            24,
+                            premul_argb(220, 52, 82, 130),
+                        );
                     }
                     let col = if *sel { 0x00FF_FFFF } else { 0x00C8_D0DE };
                     draw_text_clipped(mem_dc, 44, ry, &clip, line, col);
                 }
-                fixup_gdi_text_alpha_region(pixels, uw, uh, 28, 120, mw, mh);
-                dirty_rects.push((28, 120, mw, mh));
+                fixup_gdi_text_alpha_region(pixels, uw, uh, 28, 64, mw, mh);
+                dirty_rects.push((28, 64, mw, mh));
             }
 
             let dst_pt = POINT { x: pt_tl.x, y: pt_tl.y };
