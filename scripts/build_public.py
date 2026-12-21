@@ -16,11 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tools"))
 import pack_six_mods as pack
-from setup_mods import BASE_FILES, DATA, GAME, LOGOS_SHA256
+from setup_mods import BASE_FILES, CATALOG, DATA, GAME, LOGOS_SHA256
 
 TARGET = "x86_64-pc-windows-msvc"
 MOD_MANIFEST = "vodka-mod.json"
 LOGOS_TOOL = "tools/six-logos.exe"
+CATALOG_TOOL = "tools/six-catalog.exe"
+LINUX_TOOL = "tools/six-catalog"
+LINUX = "x86_64-unknown-linux-musl"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:beta|rc)\.{NUMBER})?")
 PLUGINS = ("activities", "coop", "districts", "gps", "interiors", "properties",
@@ -28,14 +31,13 @@ PLUGINS = ("activities", "coop", "districts", "gps", "interiors", "properties",
 BINARIES = {
     "mods/six_core.dll": "six_core.dll",
     LOGOS_TOOL: "six-logos.exe",
+    CATALOG_TOOL: "six-catalog.exe",
     "tools/six_coop_server.exe": "six_coop_server.exe",
     **{f"optional/six_{p}.asi": f"six_{p}.dll" for p in PLUGINS},
 }
 STATIC = {
     "LICENSE.txt": "LICENSE",
     "tools/setup_mods.py": "tools/setup_mods.py",
-    "tools/build_interior_catalog.py": "tools/build_interior_catalog.py",
-    "catalog/placement_corrections.json": "catalog/placement_corrections.json",
     DATA + "feature-notices.txt": "docs/feature-notices.txt",
     **{p: p.removeprefix(DATA) for p in BASE_FILES if p.startswith(DATA + "catalog/")},
     **{p: "config/examples/" + Path(p).name.replace(".example", "")
@@ -82,6 +84,18 @@ def binary(path):
             or data[offset+24:offset+26] != b"\x0b\x02"
             or bool(int.from_bytes(data[offset+22:offset+24], "little") & 0x2000) != (path.suffix == ".dll")):
         raise ValueError(f"Unexpected Windows x64 binary: {path.name}")
+    return check_paths(path, data)
+
+
+def linux_binary(path):
+    data = path.read_bytes()
+    if (len(data) < 64 or data[:7] != b"\x7fELF\x02\x01\x01"
+            or data[16:18] not in (b"\x02\0", b"\x03\0") or data[18:20] != b"\x3e\0"):
+        raise ValueError(f"Unexpected Linux x64 executable: {path.name}")
+    return check_paths(path, data)
+
+
+def check_paths(path, data):
     lowered = data.lower()
     for root in (ROOT, Path.home(), Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))):
         for text in {str(root), root.as_posix()}:
@@ -92,6 +106,7 @@ def binary(path):
 
 def payload(build, version, revision):
     files = {name: binary(build / src) for name, src in BINARIES.items()}
+    files[LINUX_TOOL] = linux_binary(build.parents[1] / LINUX / "release/six-catalog")
     for name, src in STATIC.items():
         path = ROOT / src
         if path.resolve() != path.absolute() or not path.is_file() or not path.stat().st_size:
@@ -102,7 +117,21 @@ def payload(build, version, revision):
     return files
 
 
-def mod_manifest(version, archive_hash, tool_hash):
+def interior_catalog(hashes):
+    folder, filename = CATALOG.rsplit("/", 1)
+    return {
+        "id": "catalog", "name": "Interior catalog",
+        "dataVersion": "1.0.0", "dataFormat": 1, "estimatedOutputBytes": 10000000,
+        "inputs": [],
+        "prepare": [
+            {"type": "interior-catalog", "path": CATALOG_TOOL, "sha256": hashes[CATALOG_TOOL],
+             "linuxPath": LINUX_TOOL, "linuxSha256": hashes[LINUX_TOOL]},
+        ],
+        "install": {"to": DATA + folder + "/", "files": [filename]},
+    }
+
+
+def mod_manifest(version, archive_hash, hashes):
     # Preserve the launcher's reviewed v1.7 recipe. The executable and package
     # pins come from this exact build, never from a runtime or a reference ZIP.
     logos = {
@@ -119,7 +148,7 @@ def mod_manifest(version, archive_hash, tool_hash):
         ],
         "prepare": [
             {"type": "package-tool", "platform": "windows-x86_64", "path": LOGOS_TOOL,
-             "sha256": tool_hash,
+             "sha256": hashes[LOGOS_TOOL],
              "args": [{"literal": "--offline"}, {"input": "logos"}, {"path": "gameDir"},
                       {"path": "newOutputDir"}, {"input": "names", "omitIfAbsent": True}]},
             {"type": "copy-zip-member", "input": "logos", "member": "Vrais-Logos-Voitures-1.7/CREDITS.txt",
@@ -142,6 +171,9 @@ def mod_manifest(version, archive_hash, tool_hash):
             {"id": "vehicles", "name": "Six Vehicles", "requires": ["core"],
              "install": [{"from": "optional/six_vehicles.asi", "to": "mods/six_vehicles.asi"}],
              "features": [logos]},
+            {"id": "interiors", "name": "Six Interiors", "requires": ["core"],
+             "install": [{"from": "optional/six_interiors.asi", "to": "mods/six_interiors.asi"}],
+             "features": [interior_catalog(hashes)]},
         ],
     }
 
@@ -155,7 +187,7 @@ def check_unsigned(output):
 def write_mod_manifest(output, version):
     """Reproduce the unsigned sidecar from the final ZIP without extracting it."""
     check_unsigned(output)
-    expected = set(BINARIES) | set(STATIC) | {pack.README}
+    expected = set(BINARIES) | set(STATIC) | {pack.README, LINUX_TOOL}
     limit = 256 * 1024 * 1024
     with (output / pack.SIX).open("rb") as stream:
         if os.fstat(stream.fileno()).st_size > limit:
@@ -176,7 +208,7 @@ def write_mod_manifest(output, version):
             if not z.read(pack.README).startswith(header):
                 raise ValueError("ZIP and checkout versions differ")
 
-    manifest = mod_manifest(version, sha, hashes[LOGOS_TOOL])
+    manifest = mod_manifest(version, sha, hashes)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         path = Path(temp) / MOD_MANIFEST
         path.write_bytes((json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
@@ -195,6 +227,11 @@ def build(output, version, revision, notes):
                    CARGO_PROFILE_RELEASE_DEBUG="0", CARGO_PROFILE_RELEASE_STRIP="debuginfo")
         subprocess.run(["cargo", "build", "--locked", "--workspace", "--release",
                         "--target", TARGET, "--target-dir", temp], env=env, cwd=ROOT, check=True)
+        # Rust's bundled linker and the self-contained musl target need no Linux SDK.
+        subprocess.run(["cargo", "build", "--locked", "-p", "six-catalog", "--release",
+                        "--target", LINUX, "--target-dir", temp],
+                       env=dict(env, CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld"),
+                       cwd=ROOT, check=True)
         files = payload(Path(temp) / TARGET / "release", version, revision)
     sha = pack.write_archive(output / pack.SIX, sorted(files.items()), 9)
     (output / pack.SUMS).write_bytes(pack.manifest({pack.SIX: sha}))

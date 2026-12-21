@@ -24,8 +24,11 @@ class PublicTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="Six public ")
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
-        self.build = self.base / "build"
-        self.build.mkdir()
+        self.build = self.base / release.TARGET / "release"
+        self.build.mkdir(parents=True)
+        self.linux = self.base / release.LINUX / "release/six-catalog"
+        self.linux.parent.mkdir(parents=True)
+        self.linux.write_bytes(b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\0\x3e\0" + bytes(44))
         for name in release.BINARIES.values():
             data = bytearray(128)
             data[:2] = b"MZ"
@@ -46,7 +49,7 @@ class PublicTests(unittest.TestCase):
 
     def inputs(self, **changes):
         defaults = dict(out=self.base / "fresh", game_dir=None, catalog=None,
-                        mandy_tools_dir=None, vehicle_list=None, logos_zip=None, jobs=4)
+                        generate_catalog=False, vehicle_list=None, logos_zip=None, jobs=4)
         return argparse.Namespace(**(defaults | changes))
 
     def test_public_archive_has_only_reviewed_inputs(self):
@@ -55,7 +58,7 @@ class PublicTests(unittest.TestCase):
         payload = release.payload(self.build, "0.1.0", SHA)
         expected = {
             "LICENSE.txt", "README-FIRST.txt", "mods/six_core.dll", "tools/setup_mods.py",
-            "tools/build_interior_catalog.py", "catalog/placement_corrections.json",
+            "tools/six-catalog.exe", "tools/six-catalog",
             "tools/six-logos.exe", "tools/six_coop_server.exe", "mods/six_mods/feature-notices.txt",
             *(f"optional/six_{name}.asi" for name in (
                 "activities", "coop", "districts", "gps", "interiors", "properties", "robberies", "story", "vehicles")),
@@ -89,13 +92,19 @@ class PublicTests(unittest.TestCase):
     def test_build_emits_unsigned_manifest_for_the_actual_package(self):
         version = "2.1.0-rc.2"
         files = release.payload(self.build, version, SHA)
+        # Both pins must be computed from the actual ZIP.
+        files[release.CATALOG_TOOL] += b"windows"
+        files[release.LINUX_TOOL] += b"linux"
         out = self.base / "fresh release"
         (self.base / "target").mkdir()
         with (patch.object(release, "ROOT", self.base), patch.object(release, "payload", return_value=files),
               patch.object(subprocess, "run") as run):
             release.build(out, version, SHA, "Test notes")
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0][:2], ["cargo", "build"])
+        self.assertEqual(run.call_count, 2)
+        for call, target in zip(run.call_args_list, (release.TARGET, release.LINUX), strict=True):
+            self.assertEqual(call.args[0][:2], ["cargo", "build"])
+            self.assertIn(target, call.args[0])
+            self.assertIn("--locked", call.args[0])
         self.assertCountEqual((p.name for p in out.iterdir()),
                               [release.pack.SIX, release.pack.SUMS, "release-notes.md", "vodka-mod.json"])
         manifest = (out / "vodka-mod.json").read_bytes()
@@ -107,7 +116,7 @@ class PublicTests(unittest.TestCase):
         sha = hashlib.sha256(package.read_bytes()).hexdigest()
         self.assertEqual(doc["package"], {"file": package.name, "sha256": sha})
         self.assertEqual((out / release.pack.SUMS).read_bytes(), f"{sha}  {package.name}\n".encode())
-        core, vehicles = doc["components"]
+        core, vehicles, interiors = doc["components"]
         self.assertEqual(core["install"], [{"from": n, "to": n} for n in sorted(setup.BASE_FILES)])
         self.assertEqual(vehicles["requires"], [core["id"]])
         self.assertEqual(vehicles["install"], [{"from": "optional/six_vehicles.asi", "to": "mods/six_vehicles.asi"}])
@@ -116,10 +125,28 @@ class PublicTests(unittest.TestCase):
         self.assertEqual(feature["inputs"][1]["requiredOutputs"], ["vehicle-assets/models.json"])
         tool, credits = feature["prepare"]
         self.assertEqual(credits["to"], "real-car-logos-credits.txt")
+        self.assertEqual((interiors["id"], interiors["name"], interiors["requires"]),
+                         ("interiors", "Six Interiors", [core["id"]]))
+        self.assertEqual(interiors["install"],
+                         [{"from": "optional/six_interiors.asi", "to": "mods/six_interiors.asi"}])
+        catalog, = interiors["features"]
+        self.assertEqual((catalog["id"], catalog["name"], catalog.get("optional", False)),
+                         ("catalog", "Interior catalog", False))
+        self.assertEqual((catalog["dataVersion"], catalog["dataFormat"], catalog["estimatedOutputBytes"]),
+                         ("1.0.0", 1, 10000000))
+        self.assertEqual(catalog["install"], {"to": "mods/six_mods/catalog/generated/",
+                                              "files": ["interiors_catalog.json"]})
         with zipfile.ZipFile(package) as z:
             self.assertNotIn("vodka-mod.json", z.namelist())
             self.assertEqual(tool["path"], "tools/six-logos.exe")
             self.assertEqual(tool["sha256"], hashlib.sha256(z.read(tool["path"])).hexdigest())
+            self.assertEqual(catalog["inputs"], [])
+            self.assertEqual(catalog["prepare"], [{
+                "type": "interior-catalog", "path": "tools/six-catalog.exe",
+                "sha256": hashlib.sha256(z.read("tools/six-catalog.exe")).hexdigest(),
+                "linuxPath": "tools/six-catalog",
+                "linuxSha256": hashlib.sha256(z.read("tools/six-catalog")).hexdigest(),
+            }])
 
         # Recreate from release files alone, with no build, Git command or signing.
         with (patch.object(release, "release_info", return_value=(version, "")),
@@ -128,6 +155,11 @@ class PublicTests(unittest.TestCase):
             release.main()
             run.assert_not_called()
         self.assertEqual((out / "vodka-mod.json").read_bytes(), manifest)
+
+    def test_rejects_windows_executable_in_linux_slot(self):
+        self.linux.write_bytes((self.build / "six-catalog.exe").read_bytes())
+        with self.assertRaisesRegex(ValueError, "Linux x64"):
+            release.payload(self.build, "0.1.0", SHA)
 
     def test_manifest_refuses_inconsistent_files_or_an_existing_signature(self):
         version = "1.0.1"
@@ -196,29 +228,27 @@ class PublicTests(unittest.TestCase):
 
     def test_scan_uses_selected_worker_count_and_local_tools(self):
         package = self.make_package()
-        scanner = self.base / "trusted tools"
-        scanner.mkdir()
         game = self.base / "game"
         game.mkdir()
-        for name in ("world_interior_names.py", "world_index.py", "world_archetypes.py"):
-            (scanner / name).write_bytes(b"# fixture")
         for name in ("levels.rpf", "common.rpf"):
             (game / name).write_bytes(b"fixture")
 
         def scan(command, check):
             self.assertTrue(check)
-            self.assertEqual(command[:4], [sys.executable, "-I", "-B", package / "tools/build_interior_catalog.py"])
-            self.assertEqual(command[4:-1], ["--game-dir", game, "--mandy-tools-dir",
-                                            scanner.resolve(), "--jobs", "2", "--out"])
+            tool = "six-catalog.exe" if sys.platform == "win32" else "six-catalog"
+            self.assertEqual(command[:-1], [package / "tools" / tool, "generate",
+                                            "--game-dir", game, "--jobs", "2", "--out"])
             command[-1].write_text(json.dumps({"schema_version": 1, "game_build": setup.GAME,
                                               "interiors": [{"placement_id": 1}]}))
+            command[-1].with_suffix(".review.json").write_text("[]")
 
         with patch.object(setup, "ROOT", package), patch.object(subprocess, "run", side_effect=scan):
             with patch.object(sys, "argv", ["setup_mods.py", "--game-dir", str(game),
-                                            "--mandy-tools-dir", str(scanner), "--jobs", "2",
+                                            "--generate-catalog", "--jobs", "2",
                                             "--out", str(self.base / "fresh")]):
                 setup.main()
         self.assertTrue((self.base / "fresh/mods/six_interiors.asi").is_file())
+        self.assertFalse(list((self.base / "fresh").rglob("*.review.json")))
 
     def test_vehicles_can_run_without_scanner_or_model_list(self):
         package = self.make_package()

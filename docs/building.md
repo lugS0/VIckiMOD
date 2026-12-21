@@ -5,6 +5,7 @@ Use Windows x64, the MSVC x64 C++ build tools and Windows SDK, rustup and Python
 ## Run the release checks
 
 ```powershell
+rustup target add x86_64-unknown-linux-musl
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 python -I -B tools/test_build_interior_catalog.py
@@ -12,7 +13,7 @@ python -I -B -m unittest discover -s scripts
 python -I -B scripts/build_public.py
 ```
 
-The last command builds a fresh release target and writes a ZIP, checksum, release notes and an unsigned `vodka-mod.json` in `dist/preview/`. The manifest covers Six Core and Six Vehicles. It pins that exact ZIP and its `tools/six-logos.exe`. Keep the manifest beside its matching ZIP for launcher review. See [manifest generation and optional signing](releasing.md#launcher-manifest-and-optional-signing).
+The last command builds a fresh release target and writes a ZIP, checksum, release notes and an unsigned `vodka-mod.json` in `dist/preview/`. The manifest covers Six Core, Six Vehicles and Six Interiors. It pins that exact ZIP, vehicle importer and both native catalog executables. The builder uses Rust’s bundled linker and the musl target for Linux x64. Placement corrections are compiled into Six Catalog. No game files are needed. Keep the manifest beside its matching ZIP for launcher review. See [manifest generation and optional signing](releasing.md#launcher-manifest-and-optional-signing).
 
 For manual setup, verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
 
@@ -29,18 +30,29 @@ The [SDK](../crates/six-sdk/src/abi.rs) and [core](../crates/six-core/src/host.r
 
 ## Local catalog tests
 
-For a new catalog, supply the full local Mandy tools directory as described in [installation](installation.md#prepare-interiors-and-vehicles). The scanner reads large files. Use `--jobs 4` to limit the number of workers. The generator also accepts an existing compatible catalog or an offline summary.
+Build Six Catalog in release mode. It scans local archives in parallel and merges records in archive order to preserve placement IDs. Use `--jobs 4` to match the launcher. For synthetic records, pass `--summary-json FILE` in place of `--game-dir`. The optional `--start` and `--limit` flags restrict diagnostic scans to a byte window. Keep partial catalogs separate from playable installs.
 
 ```powershell
-python -I -B tools/build_interior_catalog.py --game-dir $Game --mandy-tools-dir $MandyTools --jobs 4 --out catalog/generated/interiors_catalog.json
+cargo build --locked --release -p six-catalog
+.\target\release\six-catalog.exe generate --game-dir $Game --jobs 4 --out catalog/generated/interiors_catalog.json
 cargo test --locked -p six-interiors generated_catalog_ -- --ignored
 ```
 
 To refresh an older catalog while preserving placement IDs, use a separate output and review it before replacing a working profile.
 
 ```powershell
-python -I -B tools/build_interior_catalog.py --enrich-existing catalog/generated/interiors_catalog.json --refresh-locations "$Game\common.rpf" --out target/refreshed/interiors_catalog.json
+.\target\release\six-catalog.exe generate --enrich-existing catalog/generated/interiors_catalog.json --refresh-locations "$Game\common.rpf" --out target/refreshed/interiors_catalog.json
 ```
+
+### Compare the native and reference generators
+
+The [Python implementation](../tools/build_interior_catalog.py) remains a development reference. For this check only, supply a trusted local copy of the [Mandy tools](https://github.com/bogusz58/mandy/tree/19d5f83cd5e22408f4fc7b010428889e1422fde8/tools). The comparison runs each generator separately on the same archives with the same worker count. It includes process startup, generation and writing both reports, then compares every JSON value and list position without a numeric tolerance. Formatting and object key order are ignored. Outputs stay in a temporary folder.
+
+```powershell
+python -I -B scripts/compare_catalog.py --game-dir $Game --mandy-tools-dir $MandyTools --jobs 4
+```
+
+Repeat with `--rust-first` to check for differences from filesystem caching. The scanner follows the RPF9 resource and placement formats documented by Mandy in `world_index.py`, `world_census.py`, `world_archetypes.py` and `world_interior_names.py` (GPL-3.0). Its implementation is in [six-interior-catalog](../crates/six-interior-catalog/src/).
 
 Keep changes to individual locations in `catalog/overrides/`. The generated catalog, review list, local vehicle imports, caches and saves stay out of Git. The broader ignored tests need particular local files and game versions. Run only the tests for which you have the matching inputs.
 

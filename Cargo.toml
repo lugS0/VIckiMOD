@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/six-sdk",
+    "crates/six-interior-catalog",
+    "apps/six-catalog",
     "crates/six-core",
     "crates/six-core/assets",
     "plugins/six-interiors",

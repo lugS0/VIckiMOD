@@ -34,23 +34,26 @@ def require_file(path):
     return path
 
 
+def catalog_tool():
+    return ROOT / ("tools/six-catalog.exe" if sys.platform == "win32" else "tools/six-catalog")
+
+
 def check_inputs(args):
     if args.out.exists() or args.out.is_symlink():
         raise ValueError("Choose a new output directory. Existing installations are never replaced.")
-    if args.jobs < 1:
-        raise ValueError("--jobs must be positive")
+    if not 1 <= args.jobs <= 64:
+        raise ValueError("--jobs must be between 1 and 64")
     if args.vehicle_list and not args.logos_zip:
         raise ValueError("--vehicle-list requires --logos-zip")
     if args.game_dir and args.out.resolve().is_relative_to(args.game_dir.resolve()):
         raise ValueError("Choose an output directory outside the game directory")
-    if args.mandy_tools_dir or args.logos_zip:
+    if args.generate_catalog or args.logos_zip:
         if not args.game_dir:
             raise ValueError("Pass --game-dir with the directory containing the game archives")
         require_file(args.game_dir / "levels.rpf")
-    if args.mandy_tools_dir:
+    if args.generate_catalog:
         require_file(args.game_dir / "common.rpf")
-        for name in ("world_interior_names.py", "world_index.py", "world_archetypes.py"):
-            require_file(args.mandy_tools_dir / name)
+        require_file(catalog_tool())
     if args.catalog:
         require_file(args.catalog)
     if args.logos_zip:
@@ -68,17 +71,20 @@ def check_inputs(args):
             require_file(args.game_dir / "data/ttdb/vehicles" / f"ttdb_{name}.ttpf")
 
 
-def interiors(args, data):
+def interiors(args, data, staging):
     dest = data / CATALOG
     dest.parent.mkdir(parents=True)
     if args.catalog:
         shutil.copyfile(args.catalog, dest)
     else:
+        # The generator also emits a private review list beside the JSON.
+        # Only the catalog belongs in the prepared mod installation.
+        generated = staging / "interiors_catalog.json"
         subprocess.run([
-            sys.executable, "-I", "-B", ROOT / "tools/build_interior_catalog.py",
-            "--game-dir", args.game_dir, "--mandy-tools-dir", args.mandy_tools_dir.resolve(),
-            "--jobs", str(args.jobs), "--out", dest,
+            catalog_tool(), "generate", "--game-dir", args.game_dir,
+            "--jobs", str(args.jobs), "--out", generated,
         ], check=True)
+        generated.rename(dest)
     catalog = json.loads(dest.read_bytes())
     if (not isinstance(catalog, dict) or catalog.get("schema_version") != 1
             or catalog.get("game_build") != GAME or not isinstance(catalog.get("interiors"), list)
@@ -115,8 +121,8 @@ def prepare(args):
         if args.logos_zip:
             vehicles(args, data)
             shutil.copyfile(ROOT / "optional/six_vehicles.asi", mods / "six_vehicles.asi")
-        if args.catalog or args.mandy_tools_dir:
-            interiors(args, data)
+        if args.catalog or args.generate_catalog:
+            interiors(args, data, Path(temp))
             shutil.copyfile(ROOT / "optional/six_interiors.asi", mods / "six_interiors.asi")
         for name in BASE_FILES:
             target = work / name
@@ -136,7 +142,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=4, help="catalog scan workers (default 4)")
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--catalog", type=Path, help="reuse a compatible interiors_catalog.json")
-    sources.add_argument("--mandy-tools-dir", type=Path, help="generate Interiors with trusted local Mandy tools")
+    sources.add_argument("--generate-catalog", action="store_true", help="scan local game files with Six Catalog")
     parser.add_argument("--logos-zip", type=Path, help="import Vehicles from your original v1.7 ZIP")
     parser.add_argument("--vehicle-list", type=Path, help="optional matching VEHICLES.md")
     try:

@@ -8,6 +8,8 @@ Six Mods adds modular gameplay features to **Grand Theft Auto VI** running throu
 
 You need **Windows x64**, the **Xbox Series 1.0.2.1** game files and a compatible Six VODKA build with native mods enabled. Test the game without plugins first. Linux through Proton or Wine needs in-game testing.
 
+If your ZIP comes with a matching `vodka-mod.json`, you can [install Six Core, Interiors and Vehicles through the launcher](docs/installation.md#install-with-the-launcher). For manual installation or other plugins, follow these steps.
+
 1. Get `six-mods-win64.zip` and `SHA256SUMS.txt` from the [same release](https://github.com/lugS0/six-mods/releases). If a release is unavailable, [build a local preview](docs/building.md).
 2. [Verify and extract the ZIP](docs/installation.md#verify-and-extract). Close the game and launcher and back up your game saves and old `mods/` folder.
 3. Choose plugins from `optional/` or [prepare Interiors and Vehicles](docs/installation.md#prepare-interiors-and-vehicles) with the included setup script. It generates data from your local inputs and selects the matching plugins.
@@ -29,7 +31,7 @@ Install one plugin at a time on a test save. Native plugins run code on your PC.
 | `six_activities.asi` | Development build for side activities. |
 | `six_coop.asi` | Experimental co-op client. The separate coordinator is in `tools/`. Use an isolated profile. |
 
-The public ZIP excludes game data and third-party vehicle assets. For Interiors, reuse an existing catalog or supply trusted local Mandy scanner tools. A first full Vehicles import needs the original Real Car Logos v1.7 release ZIP. [Compatible updates can reuse the converted files](docs/installation.md#reuse-a-vehicle-import-on-update) without downloading the pack again.
+The public ZIP excludes game data and third-party vehicle assets. For Interiors, reuse a compatible catalog or generate one from your game files. The launcher runs the bundled Rust scanner offline with your approval on Windows or Linux x64. A first full Vehicles import needs the original Real Car Logos v1.7 release ZIP. [Compatible updates can reuse the converted files](docs/installation.md#reuse-a-vehicle-import-on-update) without downloading the pack again.
 
 ## Troubleshooting and development
 

@@ -2,13 +2,24 @@
 
 Use [Six VODKA](https://github.com/lugS0/six-vodka/releases) on Windows x64 with game build 1.0.2.1. Start the game once without mods. Close it and the launcher, then back up your game saves and the entire previous `mods` folder. Use a fresh test installation for your first run. Linux gameplay with these plugins still needs testing.
 
-## Install Six Vehicles with the launcher
+## Install with the launcher
 
-If your launcher has **Mods → Install mod** and your package includes a matching `vodka-mod.json`, you can install Six Core and Six Vehicles without extracting the ZIP or running Python. Leave `vodka-mod.json.sig` next to the manifest if provided. The launcher accepts one exact reviewed build and compatible releases signed by lugS0. Other builds support review and dependency caching only.
+If you have a matching `vodka-mod.json`, open **Mods → Install mod** and select the ZIP and manifest without extracting the archive. Leave `vodka-mod.json.sig` beside the manifest if provided. The launcher can install reviewed packages and compatible builds signed by lugS0. It can review and cache inputs for other supported packages. For a ZIP without a manifest, use the [manual instructions](#verify-and-extract).
 
-Select the ZIP and manifest, choose **Six Vehicles**, then optionally add **Real Car Logos** and the vehicle names list on Windows x64. Verify the downloads or supply local copies. Choose **Review installation**, check the destination and approve the native files. The asset import needs separate permission to run `six-logos.exe` offline. The installer adds files without replacing your settings or enabling **Native mods**. For more details see [the launcher guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md#install-six-vehicles-from-the-launcher).
+Select a plugin below. The launcher includes **Six Core** automatically. Review any downloads before approving them. The launcher verifies and caches the inputs for later use. Choose **Review installation**, check the destinations and approve the native files. Tools run with your user permissions and require separate approval. The installer leaves your settings unchanged. After installation, check the **Mods** list and enable **Native mods** when ready to play.
 
-Use the manual steps below for packages without a manifest, Interiors or other plugins.
+### Install Six Interiors with the launcher
+
+Choose **Six Interiors** and decide how to provide its required catalog. Older manifests for Core and Vehicles still work for those components. If Interiors is missing, use a matching newer manifest and launcher or the [manual setup script](#prepare-interiors-and-vehicles).
+
+- **Reuse a catalog** by selecting a trusted `interiors_catalog.json` from a previous installation. Look in `mods/six_mods/catalog/generated/`. Use schema 1 for game build 1.0.2.1. This skips the scan.
+- **Generate a catalog** from the original `common.rpf` and `levels.rpf` in the game folder configured in the launcher. Review the path and SHA-256 of the bundled Six Catalog executable, then approve running it under your account. It uses four worker threads. The launcher shows elapsed time and lets you cancel the scan.
+
+Both choices work offline without Python. Keep the catalog private. The game files and generated catalog stay on your machine.
+
+### Install Six Vehicles with the launcher
+
+Choose **Six Vehicles** for the plugin alone. On Windows x64 you can optionally add **Real Car Logos** and the vehicle names list. Verify the downloads or supply local copies. The asset import needs separate permission to run `six-logos.exe` offline. See the [launcher guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md) for details.
 
 ## Verify and extract
 
@@ -24,7 +35,27 @@ The archive includes the core and shared data in `mods/`, nine plugins in `optio
 
 ## Prepare Interiors and Vehicles
 
-Use Python 3.11 or newer. Run these commands from the extracted package. Replace the example paths with your own. Choose a new output folder each time. Setup reads local files, generates a separate `mods/` folder and never downloads data or changes your game. You can omit either feature.
+The ZIP includes a native Rust generator for each platform. It scans `common.rpf` and `levels.rpf` locally and writes a catalog and a private review list. A full scan for build 1.0.2.1 must produce 2,590 placements. Keep the review list outside `mods/`. Use `--jobs 2` to reduce CPU use.
+
+To generate just the catalog without Python, run the command for your platform from the verified, extracted ZIP. Substitute your game folder.
+
+**Windows x64**
+
+```powershell
+$Game = 'D:\Games\Title'
+.\tools\six-catalog.exe generate --game-dir $Game --out .\local\interiors_catalog.json
+```
+
+**Linux x64**
+
+```sh
+chmod u+x tools/six-catalog
+./tools/six-catalog generate --game-dir "/path/to/game" --out ./local/interiors_catalog.json
+```
+
+### Prepare a complete mods folder on Windows
+
+The optional setup script requires Python 3.11 or newer. Run it from the extracted package. Choose a new output folder each time. Setup reads local files, generates a separate `mods/` folder and never downloads data or changes your game. You can omit either feature.
 
 **Interiors with an existing catalog** is the simplest option when upgrading. Use a schema 1 catalog for game build 1.0.2.1, usually found at `mods\six_mods\catalog\generated\interiors_catalog.json` in the previous installation.
 
@@ -32,16 +63,16 @@ Use Python 3.11 or newer. Run these commands from the extracted package. Replace
 python -I -B .\tools\setup_mods.py --catalog 'D:\Backup\interiors_catalog.json' --out .\prepared
 ```
 
-**Generating a new catalog** requires your local `common.rpf` and `levels.rpf` and a trusted, complete Mandy `tools` directory containing `world_interior_names.py`, `world_archetypes.py`, `world_index.py` and their helper modules. Setup runs Python code from this directory, so use only a copy you trust. If you have neither the tools nor an existing catalog, skip Interiors. No scanner or game-derived catalog is bundled. The scan can take several minutes. It uses four workers by default. Pass `--jobs 2` to reduce CPU use.
+To generate a new catalog and prepare the plugin together, run the setup script with `--generate-catalog`. It invokes the bundled Rust generator.
 
 ```powershell
 $Game = 'D:\Games\Title'
-python -I -B .\tools\setup_mods.py --game-dir $Game --mandy-tools-dir 'D:\Tools\mandy\tools' --out .\prepared-interiors
+python -I -B .\tools\setup_mods.py --game-dir $Game --generate-catalog --out .\prepared-interiors
 ```
 
 **Vehicles with local assets** requires the [Real Car Logos v1.7 release ZIP](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) containing `logos.pak`, the stock `data.rpf`, `levels.rpf`, `packs.rpf` and the three vehicle pools under `data\ttdb\vehicles`. Keep the release ZIP intact. To supply all 168 display names to other Six plugins, save the raw [matching VEHICLES.md](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/docs/VEHICLES.md) and pass `--vehicle-list`. You can omit this option and still import the visuals and game text.
 
-Setup verifies the original ZIP's SHA-256 before importing. If the check fails, download the `Vrais-Logos-Voitures-1.7.zip` release asset again. Source archives and repacked copies will fail this check. The full import occupies about 3.1 GiB. Allow additional space for the model cache created during play. You can prepare Vehicles without the Mandy tools or an interior catalog.
+Setup verifies the original ZIP's SHA-256 before importing. If the check fails, download the `Vrais-Logos-Voitures-1.7.zip` release asset again. Source archives and repacked copies will fail this check. The full import occupies about 3.1 GiB. Allow additional space for the model cache created during play. You can prepare Vehicles without an interior catalog.
 
 ```powershell
 $Game = 'D:\Games\Title'
@@ -49,7 +80,7 @@ $Logos = 'D:\Downloads\Vrais-Logos-Voitures-1.7.zip'
 python -I -B .\tools\setup_mods.py --game-dir $Game --logos-zip $Logos --vehicle-list 'D:\Downloads\VEHICLES.md' --out .\prepared-vehicles
 ```
 
-For **both plugins together**, pass `--catalog` or `--mandy-tools-dir` on the same command as `--logos-zip`. For example, after setting `$Game` and `$Logos` above, run
+For **both plugins together**, pass `--catalog` or `--generate-catalog` on the same command as `--logos-zip`. For example, after setting `$Game` and `$Logos` above, run
 
 ```powershell
 python -I -B .\tools\setup_mods.py --game-dir $Game --catalog 'D:\Backup\interiors_catalog.json' --logos-zip $Logos --out .\prepared-both

@@ -33,7 +33,7 @@ After publication, download the ZIP and checksum and repeat the [installation ch
 
 ## Launcher manifest and optional signing
 
-[The public builder](../scripts/build_public.py) writes an unsigned `vodka-mod.json` beside the finished ZIP. Schema 1 describes Six Core, Six Vehicles and the optional Real Car Logos v1.7 import. The manifest records the exact archive and importer hashes. Rebuilding the same source can produce different bytes.
+[The public builder](../scripts/build_public.py) writes an unsigned `vodka-mod.json` beside the finished ZIP. Schema 1 describes Six Core, Six Vehicles with optional Real Car Logos v1.7, and Six Interiors with its required catalog. The builder records the SHA-256 of the ZIP and reads both catalog executables and the importer from that archive to calculate their individual digests. Rebuilding the same source can produce different bytes.
 
 The current workflow publishes only the ZIP and its checksum. To recreate a manifest for a published build, use the matching source tag and put the original `six-mods-win64.zip` and `SHA256SUMS.txt` together in a fresh folder such as `target/review`. Confirm the ZIP digest against the trusted build record. From the checkout root run
 
@@ -41,15 +41,21 @@ The current workflow publishes only the ZIP and its checksum. To recreate a mani
 python -I -B scripts/build_public.py --manifest-only target/review
 ```
 
-This checks the archive checksum, inventory, member hashes, version and game build before writing the manifest. It works offline and never runs the packaged tool. Review the component destinations, download URLs, hashes and tool arguments before signing. A matching checksum alone does not establish the publisher's identity.
+This checks the archive checksum, inventory, member hashes, version and game build before writing the manifest. It works offline and never runs the packaged tools. The combined manifest needs both native generators in the ZIP. Use the original manifest for an older Vehicles-only package. Review the component destinations, download URLs, hashes and tool arguments before signing. A matching checksum alone does not establish the publisher's identity.
 
-Signing is a separate maintainer step. The launcher requires a signature from its pinned lugS0 public key for installation of any build other than its exact reviewed reference. Review and dependency caching work without a signature. In the folder with the reviewed manifest, use the following command with the path to the signing key's public file. The corresponding private key must be available through the local SSH agent.
+Signing is a separate maintainer step. For builds outside its exact reviewed references, the launcher requires a matching recipe and a signature from its pinned lugS0 public key. Review and dependency caching work without a signature. In the folder with the reviewed manifest, use the following command with the path to the signing key's public file. The corresponding private key must be available through the local SSH agent.
 
 ```powershell
 ssh-keygen -Y sign -n six-vodka-mod-v1 -f "path/to/signing-key.pub" vodka-mod.json
 ```
 
 Keep `vodka-mod.json.sig`, the unmodified `vodka-mod.json` and the exact ZIP together. Editing the JSON, including its line endings, invalidates the signature. Move the signed set to a separate folder before building again. The builder refuses to overwrite a signed set. Keep private keys out of Git and CI.
+
+## Interior catalog compatibility
+
+Test [catalog reuse and generation](installation.md#install-six-interiors-with-the-launcher) separately. Catalog schema 1 targets game build 1.0.2.1. The launcher selects `tools/six-catalog.exe` on Windows x64 or `tools/six-catalog` on Linux x64. Both executables include the reviewed placement corrections. Generated data stays local.
+
+For a scanner or placement correction change, [compare the output](building.md#compare-the-native-and-reference-generators) before signing. A compatible signed build can change the release version, ZIP digest and three tool digests. Changes to destinations, inputs or commands require a launcher recipe update.
 
 ## Vehicle data compatibility
 

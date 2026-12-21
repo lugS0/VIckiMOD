@@ -34,6 +34,8 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install the native Linux catalog target
+        run: rustup target add x86_64-unknown-linux-musl
       - name: Test the locked Rust workspace
         run: cargo test --locked --workspace
       - name: Check all Rust targets

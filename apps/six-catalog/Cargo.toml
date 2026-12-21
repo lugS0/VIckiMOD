@@ -1,0 +1,15 @@
+[package]
+name = "six-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "=1.0.105"
+serde_json.workspace = true
+six-interior-catalog = { path = "../../crates/six-interior-catalog" }
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true
