@@ -37,6 +37,25 @@ python tools/build_interior_catalog.py --game-dir ..\GTA6.Xbox.v1.0.2.1 --out ca
 powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1 -TargetModsDir ..\vodka-runtime\mods
 ```
 
+### Repacking the staged Windows distribution
+
+Use Python 3.11 or newer from this checkout. The packer expects a complete release in `dist`, with the two active plugins in `mods`, seven in `optional`, both tools, documentation and `SHA256SUMS.txt`. It checks the staged files against that inventory. Running `stage-mods.ps1` alone only stages plugins and data.
+
+```powershell
+# Repack the clean release into dist/six-mods-win64.zip
+python -I -B scripts/pack_six_mods.py
+
+# Build both private ZIPs under the workspace's dist/friends directory
+python -I -B scripts/pack_six_mods.py --friends
+
+# Build the private mods ZIP alone from a specific completed offline import
+python -I -B scripts/pack_six_mods.py --friends --mods-only --profile target/vehicle-profile
+```
+
+The private mode uses the [full v1.7 import](docs/07-optional-plugins.md#full-v17-import-without-driving) including the 168-name list. It defaults to the sibling `vodka-runtime/mods/six_mods` directory. Supply the original v1.7 ZIP with `--release` if it is outside `target/Vrais-Logos-Voitures-1.7.zip`. Only its credits are copied. The converted textures, labels, models and metadata come from the verified import. The game regenerates stream wrappers on first launch.
+
+The combined ZIP also requires the matching Lean `vodka-share-amd-nvidia.zip` and its entry in the workspace's `dist/SHA256SUMS.txt`. Keep `dist/friends` private. The workspace's `pack-vodka-share.cmd` continues to produce the mod-free runtime.
+
 ### Mod 01 In-Game Controls (`six_interiors.asi`)
 
 All gameplay controls bind to native RAGE 9 `INPUT_*` actions so custom `keymappings.xml` rebinds and live keyboard/gamepad switching work automatically, with native help prompts and 3D door indicators in-game:
