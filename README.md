@@ -1,6 +1,6 @@
 # six-mods
 
-Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (`v1.0.2.1` / RAGE 9 Scarlett)** running on the **VODKA** compatibility layer ([d:\Projects\Six\vodka](file:///d:/Projects/Six/vodka)).
+Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (`v1.0.2.1` / RAGE 9 Scarlett)** running on the [Six VODKA](https://github.com/lugS0/six-vodka) compatibility layer.
 
 > [!IMPORTANT]
 > **v0.1.0 Foundation & Core Gameplay Suite Implemented Across All 4 Mod Pillars**
@@ -111,8 +111,8 @@ Modules can register colored footprints on the native pause map and minimap thro
 
 ## Prior Workspace References
 
-- [01-garages-properties-shops.md](file:///d:/Projects/Six/docs/01-garages-properties-shops.md) — Verified reverse-engineering findings for garages, real estate (`UiPropertyManagement`), 39 criminal enterprise compounds/shop fronts, gun/mod shops, and the `1,706` `CMloArchetypeDef` / `2,590` `CMloInstanceDef` interior census.
-- [KEYMAP-ACTIONS.md](file:///d:/Projects/Six/tools/KEYMAP-ACTIONS.md) — Native PC keyboard/mouse & controller action bindings, including prompt-routed lockpick/breach and loot actions.
+- `01-garages-properties-shops.md` (local notes) — Verified reverse-engineering findings for garages, real estate (`UiPropertyManagement`), 39 criminal enterprise compounds/shop fronts, gun/mod shops, and the `1,706` `CMloArchetypeDef` / `2,590` `CMloInstanceDef` interior census.
+- `KEYMAP-ACTIONS.md` (local notes) — Native PC keyboard/mouse & controller action bindings, including prompt-routed lockpick/breach and loot actions.
 
 ---
 

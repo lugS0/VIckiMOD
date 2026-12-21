@@ -1,6 +1,6 @@
 # 0. Modding Feasibility & Ecosystem Survey (`v1.0.2.1` / RAGE 9 Scarlett)
 
-This document records the initial exploration and feasibility assessment for modding **Grand Theft Auto VI (`v1.0.2.1` Xbox Series build)** running on **VODKA** (`d:\Projects\Six\vodka`).
+This document records the initial exploration and feasibility assessment for modding **Grand Theft Auto VI (`v1.0.2.1` Xbox Series build)** running on [Six VODKA](https://github.com/lugS0/six-vodka).
 
 ---
 
