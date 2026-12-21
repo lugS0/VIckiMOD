@@ -2,6 +2,14 @@
 
 Use [Six VODKA](https://github.com/lugS0/six-vodka/releases) on Windows x64 with game build 1.0.2.1. Start the game once without mods. Close it and the launcher, then back up your game saves and the entire previous `mods` folder. Use a fresh test installation for your first run. Linux gameplay with these plugins still needs testing.
 
+## Install Six Vehicles with the launcher
+
+If your launcher has **Mods → Install mod** and your package includes a matching `vodka-mod.json`, you can install Six Core and Six Vehicles without extracting the ZIP or running Python. Leave `vodka-mod.json.sig` next to the manifest if provided. The launcher accepts one exact reviewed build and compatible releases signed by lugS0. Other builds support review and dependency caching only.
+
+Select the ZIP and manifest, choose **Six Vehicles**, then optionally add **Real Car Logos** and the vehicle names list on Windows x64. Verify the downloads or supply local copies. Choose **Review installation**, check the destination and approve the native files. The asset import needs separate permission to run `six-logos.exe` offline. The installer adds files without replacing your settings or enabling **Native mods**. For more details see [the launcher guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md#install-six-vehicles-from-the-launcher).
+
+Use the manual steps below for packages without a manifest, Interiors or other plugins.
+
 ## Verify and extract
 
 Download `six-mods-win64.zip` and `SHA256SUMS.txt` from the same [Six Mods release](https://github.com/lugS0/six-mods/releases). In PowerShell, compare the hash below with the ZIP entry. Stop if they differ.

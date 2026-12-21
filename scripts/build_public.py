@@ -1,6 +1,8 @@
 """Build a public Windows release from source, without consulting a game or staged profile."""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -8,21 +10,24 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tools"))
 import pack_six_mods as pack
-from setup_mods import BASE_FILES, DATA, GAME
+from setup_mods import BASE_FILES, DATA, GAME, LOGOS_SHA256
 
 TARGET = "x86_64-pc-windows-msvc"
+MOD_MANIFEST = "vodka-mod.json"
+LOGOS_TOOL = "tools/six-logos.exe"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:beta|rc)\.{NUMBER})?")
 PLUGINS = ("activities", "coop", "districts", "gps", "interiors", "properties",
            "robberies", "story", "vehicles")
 BINARIES = {
     "mods/six_core.dll": "six_core.dll",
-    "tools/six-logos.exe": "six-logos.exe",
+    LOGOS_TOOL: "six-logos.exe",
     "tools/six_coop_server.exe": "six_coop_server.exe",
     **{f"optional/six_{p}.asi": f"six_{p}.dll" for p in PLUGINS},
 }
@@ -97,8 +102,91 @@ def payload(build, version, revision):
     return files
 
 
+def mod_manifest(version, archive_hash, tool_hash):
+    # Preserve the launcher's reviewed v1.7 recipe. The executable and package
+    # pins come from this exact build, never from a runtime or a reference ZIP.
+    logos = {
+        "id": "real-car-logos", "name": "Real Car Logos", "optional": True,
+        "dataVersion": "1.7.0", "dataFormat": 1, "estimatedOutputBytes": 3309232301,
+        "inputs": [
+            {"id": "logos", "version": "1.7",
+             "url": "https://github.com/robin00795/gta6-real-car-logos/releases/download/v1.7/Vrais-Logos-Voitures-1.7.zip",
+             "bytes": 318848170, "sha256": LOGOS_SHA256},
+            {"id": "names", "version": "1.7", "optional": True,
+             "url": "https://raw.githubusercontent.com/robin00795/gta6-real-car-logos/v1.7/docs/VEHICLES.md",
+             "bytes": 7510, "sha256": "ab03a5960abc88af63f8992c4b61cea43d385d443bff4b76dc694e871ab0c4d3",
+             "requiredOutputs": ["vehicle-assets/models.json"]},
+        ],
+        "prepare": [
+            {"type": "package-tool", "platform": "windows-x86_64", "path": LOGOS_TOOL,
+             "sha256": tool_hash,
+             "args": [{"literal": "--offline"}, {"input": "logos"}, {"path": "gameDir"},
+                      {"path": "newOutputDir"}, {"input": "names", "omitIfAbsent": True}]},
+            {"type": "copy-zip-member", "input": "logos", "member": "Vrais-Logos-Voitures-1.7/CREDITS.txt",
+             "to": "real-car-logos-credits.txt"},
+        ],
+        "install": {
+            "to": DATA, "files": ["vehicle-textures.six", "real-car-logos-credits.txt"],
+            "directories": ["vehicle-assets/"],
+            "required": ["vehicle-assets/catalog.json", "vehicle-assets/labels.json",
+                         "vehicle-assets/tables.json", "vehicle-assets/vehicles_cars_sport.zmt"],
+            "cache": ["vehicle-assets/stream/"],
+        },
+    }
+    return {
+        "schema": 1, "id": "six-mods", "version": version, "gameBuild": GAME,
+        "package": {"file": pack.SIX, "sha256": archive_hash},
+        "components": [
+            {"id": "core", "name": "Six Core",
+             "install": [{"from": path, "to": path} for path in sorted(BASE_FILES)]},
+            {"id": "vehicles", "name": "Six Vehicles", "requires": ["core"],
+             "install": [{"from": "optional/six_vehicles.asi", "to": "mods/six_vehicles.asi"}],
+             "features": [logos]},
+        ],
+    }
+
+
+def check_unsigned(output):
+    signature = output / (MOD_MANIFEST + ".sig")
+    if signature.exists() or signature.is_symlink():
+        raise ValueError("A signed manifest may be present. Keep signed packages in a separate folder.")
+
+
+def write_mod_manifest(output, version):
+    """Reproduce the unsigned sidecar from the final ZIP without extracting it."""
+    check_unsigned(output)
+    expected = set(BINARIES) | set(STATIC) | {pack.README}
+    limit = 256 * 1024 * 1024
+    with (output / pack.SIX).open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size > limit:
+            raise ValueError("ZIP exceeds launcher size limit")
+        sha = hashlib.file_digest(stream, "sha256").hexdigest()
+        if (output / pack.SUMS).read_bytes() != pack.manifest({pack.SIX: sha}):
+            raise ValueError("Public ZIP checksum mismatch")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as z:
+            if sorted(z.namelist()) != sorted(expected | {pack.SUMS}):
+                raise ValueError("Unexpected public ZIP inventory")
+            if sum(i.file_size for i in z.infolist()) > limit or any(i.file_size == 0 for i in z.infolist()):
+                raise ValueError("Empty or oversized package contents")
+            hashes = {name: pack.digest(z.read(name)) for name in expected}
+            if z.read(pack.SUMS) != pack.manifest(hashes):
+                raise ValueError("Public ZIP member checksum mismatch")
+            header = f"Six Mods {version} | Windows x64 | Game {GAME}\n".encode()
+            if not z.read(pack.README).startswith(header):
+                raise ValueError("ZIP and checkout versions differ")
+
+    manifest = mod_manifest(version, sha, hashes[LOGOS_TOOL])
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        path = Path(temp) / MOD_MANIFEST
+        path.write_bytes((json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
+        path.replace(output / MOD_MANIFEST)
+    print(f"Unsigned manifest: {output / MOD_MANIFEST}")
+
+
 def build(output, version, revision, notes):
     # A new Cargo target directory prevents a stale plugin or tool from being selected.
+    check_unsigned(output)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
         flags = [f"--remap-path-prefix={Path.home()}=/user",
@@ -110,6 +198,7 @@ def build(output, version, revision, notes):
         files = payload(Path(temp) / TARGET / "release", version, revision)
     sha = pack.write_archive(output / pack.SIX, sorted(files.items()), 9)
     (output / pack.SUMS).write_bytes(pack.manifest({pack.SIX: sha}))
+    write_mod_manifest(output, version)
     guide = f"https://github.com/lugS0/six-mods/blob/v{version}/docs/installation.md"
     (output / "release-notes.md").write_text(
         f"{notes}\n\nDownload **{pack.SIX}** and verify it against **{pack.SUMS}**. "
@@ -122,10 +211,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="new release tag, paired with --event-sha")
     parser.add_argument("--event-sha")
+    parser.add_argument("--manifest-only", type=Path, metavar="FOLDER",
+                        help="generate an unsigned manifest beside a matching public ZIP and checksum")
     args = parser.parse_args()
     if (args.tag is None) != (args.event_sha is None):
         parser.error("--tag and --event-sha must be supplied together")
     version, notes = release_info()
+    if args.manifest_only is not None:
+        if args.tag is not None:
+            parser.error("--manifest-only cannot be combined with a tag build")
+        write_mod_manifest(args.manifest_only, version)
+        return
     tagged = args.tag is not None
     if tagged:
         head = check_tag(args.tag, args.event_sha, version)

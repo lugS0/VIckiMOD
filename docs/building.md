@@ -12,7 +12,9 @@ python -I -B -m unittest discover -s scripts
 python -I -B scripts/build_public.py
 ```
 
-The last command builds a fresh release target and writes a ZIP, checksum and notes in `dist/preview/`. Verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
+The last command builds a fresh release target and writes a ZIP, checksum, release notes and an unsigned `vodka-mod.json` in `dist/preview/`. The manifest covers Six Core and Six Vehicles. It pins that exact ZIP and its `tools/six-logos.exe`. Keep the manifest beside its matching ZIP for launcher review. See [manifest generation and optional signing](releasing.md#launcher-manifest-and-optional-signing).
+
+For manual setup, verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
 
 ## Developer staging
 

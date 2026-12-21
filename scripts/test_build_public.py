@@ -86,6 +86,73 @@ class PublicTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             release.payload(self.build, "0.1.0", SHA)
 
+    def test_build_emits_unsigned_manifest_for_the_actual_package(self):
+        version = "2.1.0-rc.2"
+        files = release.payload(self.build, version, SHA)
+        out = self.base / "fresh release"
+        (self.base / "target").mkdir()
+        with (patch.object(release, "ROOT", self.base), patch.object(release, "payload", return_value=files),
+              patch.object(subprocess, "run") as run):
+            release.build(out, version, SHA, "Test notes")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][:2], ["cargo", "build"])
+        self.assertCountEqual((p.name for p in out.iterdir()),
+                              [release.pack.SIX, release.pack.SUMS, "release-notes.md", "vodka-mod.json"])
+        manifest = (out / "vodka-mod.json").read_bytes()
+        self.assertNotIn(b"\r", manifest)
+        doc = json.loads(manifest)
+        self.assertEqual((doc["schema"], doc["id"], doc["version"], doc["gameBuild"]),
+                         (1, "six-mods", version, setup.GAME))
+        package = out / release.pack.SIX
+        sha = hashlib.sha256(package.read_bytes()).hexdigest()
+        self.assertEqual(doc["package"], {"file": package.name, "sha256": sha})
+        self.assertEqual((out / release.pack.SUMS).read_bytes(), f"{sha}  {package.name}\n".encode())
+        core, vehicles = doc["components"]
+        self.assertEqual(core["install"], [{"from": n, "to": n} for n in sorted(setup.BASE_FILES)])
+        self.assertEqual(vehicles["requires"], [core["id"]])
+        self.assertEqual(vehicles["install"], [{"from": "optional/six_vehicles.asi", "to": "mods/six_vehicles.asi"}])
+        feature, = vehicles["features"]
+        self.assertEqual(feature["inputs"][0]["sha256"], setup.LOGOS_SHA256)
+        self.assertEqual(feature["inputs"][1]["requiredOutputs"], ["vehicle-assets/models.json"])
+        tool, credits = feature["prepare"]
+        self.assertEqual(credits["to"], "real-car-logos-credits.txt")
+        with zipfile.ZipFile(package) as z:
+            self.assertNotIn("vodka-mod.json", z.namelist())
+            self.assertEqual(tool["path"], "tools/six-logos.exe")
+            self.assertEqual(tool["sha256"], hashlib.sha256(z.read(tool["path"])).hexdigest())
+
+        # Recreate from release files alone, with no build, Git command or signing.
+        with (patch.object(release, "release_info", return_value=(version, "")),
+              patch.object(sys, "argv", ["build_public.py", "--manifest-only", str(out)]),
+              patch.object(subprocess, "run") as run):
+            release.main()
+            run.assert_not_called()
+        self.assertEqual((out / "vodka-mod.json").read_bytes(), manifest)
+
+    def test_manifest_refuses_inconsistent_files_or_an_existing_signature(self):
+        version = "1.0.1"
+        package = self.base / release.pack.SIX
+        sums = self.base / release.pack.SUMS
+        files = release.payload(self.build, version, SHA)
+        sha = release.pack.write_archive(package, files.items(), 1)
+        sums.write_bytes(release.pack.manifest({package.name: "0" * 64}))
+        with self.assertRaisesRegex(ValueError, "ZIP checksum"):
+            release.write_mod_manifest(self.base, version)
+        sums.write_bytes(release.pack.manifest({package.name: sha}))
+        with self.assertRaisesRegex(ValueError, "versions differ"):
+            release.write_mod_manifest(self.base, "1.0.2")
+        files.pop("tools/six-logos.exe")
+        sha = release.pack.write_archive(package, files.items(), 1)
+        sums.write_bytes(release.pack.manifest({package.name: sha}))
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            release.write_mod_manifest(self.base, version)
+        self.assertFalse((self.base / "vodka-mod.json").exists())
+        (self.base / "vodka-mod.json.sig").write_bytes(b"existing")
+        with self.assertRaisesRegex(ValueError, "signed manifest"):
+            release.build(self.base, version, SHA, "")
+        self.assertEqual((self.base / "vodka-mod.json.sig").read_bytes(), b"existing")
+        self.assertEqual(hashlib.sha256(package.read_bytes()).hexdigest(), sha)
+
     def test_tag_and_changelog_must_agree_with_main(self):
         version, notes = release.release_info()
         self.assertTrue(notes)
