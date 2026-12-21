@@ -1,6 +1,6 @@
 # Optional Six plugins
 
-These plugins target the v1.0.2.1 game and the Six build for VODKA v0.8.1. The checks below cover the release binaries and local file layouts. Gameplay validation remains open.
+These plugins target game build 1.0.2.1 and [Six VODKA](https://github.com/lugS0/six-vodka). For a public ZIP, start with [installation and local setup](installation.md). This guide covers settings, underlying tools and developer checks. Gameplay validation remains open.
 
 | Component | Responsibility |
 | --- | --- |
@@ -21,7 +21,7 @@ cargo build --offline --release --workspace
 .\scripts\stage-mods.ps1 -SkipBuild -TargetModsDir 'target\feature-review\mods' -Plugins @('six_interiors','six_properties','six_gps','six_districts','six_story','six_vehicles')
 ```
 
-Normal staging keeps the prior selection. Files under [config/examples](../config/examples) become `*.example.json` in `mods/six_mods`. Copy a selected example to `<name>.json` there to activate its settings. Staging preserves active settings. Do not combine these ASIs with the original mods that own the same routes, banners, story stats or vehicle assets.
+The staging script defaults to Interiors and Properties. Files under [config/examples](../config/examples) become `*.example.json` in `mods/six_mods`. Copy a selected example to `<name>.json` there to activate its settings. Staging preserves active settings. Do not combine these ASIs with the original mods that own the same routes, banners, story stats or vehicle assets.
 
 ### Driving
 

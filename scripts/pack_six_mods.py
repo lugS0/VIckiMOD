@@ -1,4 +1,4 @@
-"""Repack the clean Six distribution or explicitly prepare a private v1.7 bundle."""
+"""Repack an existing local distribution or prepare private bundles. Use build_public.py for GitHub."""
 
 import argparse
 import hashlib

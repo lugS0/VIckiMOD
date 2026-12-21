@@ -1,6 +1,6 @@
-# 4. Mod 03 — Custom Robberies & Post-Campaign Activities (`robberies.asi` + `activities.asi`)
+# Robberies and activities design
 
-This document captures the complete design specification for **Mod 03**, finalized through the `/grill-me` design interview.
+> **Design archive.** This document records early plans and may use older names. See the [current plugin list](../README.md#choose-your-plugins) and [installation guide](installation.md) for available features and files.
 
 ---
 

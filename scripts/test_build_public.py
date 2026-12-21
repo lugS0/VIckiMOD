@@ -1,0 +1,234 @@
+"""Offline public release and end-user setup tests. No local game or installation."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_public as release
+import setup_mods as setup
+
+SHA = "1" * 40
+
+
+class PublicTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="Six public ")
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.build = self.base / "build"
+        self.build.mkdir()
+        for name in release.BINARIES.values():
+            data = bytearray(128)
+            data[:2] = b"MZ"
+            data[60] = 64
+            data[64:70] = b"PE\0\0\x64\x86"
+            data[88:90] = b"\x0b\x02"
+            if name.endswith(".dll"):
+                data[87] = 0x20
+            (self.build / name).write_bytes(data)
+
+    def make_package(self):
+        package = self.base / "package"
+        for name, data in release.payload(self.build, "0.1.0", SHA).items():
+            dest = package / name
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            dest.write_bytes(data)
+        return package
+
+    def inputs(self, **changes):
+        defaults = dict(out=self.base / "fresh", game_dir=None, catalog=None,
+                        mandy_tools_dir=None, vehicle_list=None, logos_zip=None, jobs=4)
+        return argparse.Namespace(**(defaults | changes))
+
+    def test_public_archive_has_only_reviewed_inputs(self):
+        for name in ("personal.asi", "logos.pak", "settings.json", "six_core.pdb", "vodka.exe"):
+            (self.build / name).write_bytes(b"private")
+        payload = release.payload(self.build, "0.1.0", SHA)
+        expected = {
+            "LICENSE.txt", "README-FIRST.txt", "mods/six_core.dll", "tools/setup_mods.py",
+            "tools/build_interior_catalog.py", "catalog/placement_corrections.json",
+            "tools/six-logos.exe", "tools/six_coop_server.exe", "mods/six_mods/feature-notices.txt",
+            *(f"optional/six_{name}.asi" for name in (
+                "activities", "coop", "districts", "gps", "interiors", "properties", "robberies", "story", "vehicles")),
+            *(f"mods/six_mods/{name}.example.json" for name in ("districts", "gps", "story", "vehicles")),
+            *("mods/six_mods/catalog/" + path for path in (
+                "coop/missions_coop.json", "overrides/flagship_venues.json",
+                "properties/leonida_properties.json", "robberies/leonida_scores.json")),
+        }
+        self.assertEqual(set(payload), expected)
+        out = self.base / release.pack.SIX
+        digest = release.pack.write_archive(out, payload.items(), 1)
+        self.assertEqual(digest, hashlib.sha256(out.read_bytes()).hexdigest())
+        with zipfile.ZipFile(out) as z:
+            self.assertCountEqual(z.namelist(), [*expected, "SHA256SUMS.txt"])
+            for name in expected:
+                self.assertEqual(z.read(name), payload[name])
+
+    def test_wrong_binary_missing_tool_or_local_path_stops_build(self):
+        core = self.build / "six_core.dll"
+        with self.assertRaisesRegex(ValueError, "Windows x64"):
+            core.write_bytes((self.build / "six-logos.exe").read_bytes())
+            release.payload(self.build, "0.1.0", SHA)
+        exe = self.build / "six-logos.exe"
+        exe.write_bytes(exe.read_bytes() + str(release.ROOT).encode("utf-16le"))
+        with self.assertRaisesRegex(ValueError, "build path"):
+            release.binary(exe)
+        core.unlink()
+        with self.assertRaises(FileNotFoundError):
+            release.payload(self.build, "0.1.0", SHA)
+
+    def test_tag_and_changelog_must_agree_with_main(self):
+        version, notes = release.release_info()
+        self.assertTrue(notes)
+        for bad in ("1.0", "v1.0.0", "01.0.0", "1.0.0-rc.01", "1.0.0+draft", "1.0.0-alpha.1"):
+            self.assertIsNone(release.VERSION.fullmatch(bad))
+        with self.assertRaises(ValueError):
+            release.check_tag("v" + version + ".old", SHA, version)
+        for end in ("", "-beta.1", "-rc.2"):
+            v = "1.0.0" + end
+            with patch.object(release, "git", side_effect=[SHA, SHA, SHA, "", ""]) as git:
+                self.assertEqual(release.check_tag("v" + v, SHA, v), SHA)
+                git.assert_any_call("merge-base", "--is-ancestor", SHA, "refs/remotes/origin/main")
+        for replies in ([SHA, SHA, "2" * 40], [SHA, "2" * 40], [SHA, SHA, SHA, "", " M Cargo.toml"]):
+            with patch.object(release, "git", side_effect=replies), self.assertRaises(ValueError):
+                release.check_tag("v" + version, SHA, version)
+        with patch.object(release, "git", side_effect=[SHA, SHA, SHA, subprocess.CalledProcessError(1, "git")]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.check_tag("v" + version, SHA, version)
+
+    def test_setup_only_enables_selected_plugins_and_preserves_existing_data(self):
+        package = self.make_package()
+        (package / "mods/extra.asi").write_bytes(b"local")
+        (package / setup.DATA / "story.json").write_bytes(b"local")
+        catalog = self.base / "catalog.json"
+        catalog.write_text(json.dumps({"schema_version": 1, "game_build": setup.GAME,
+                                       "interiors": [{"placement_id": 1}]}))
+        args = self.inputs(catalog=catalog)
+        with patch.object(setup, "ROOT", package), patch.object(subprocess, "run") as run:
+            setup.prepare(args)
+            run.assert_not_called()
+            mods = args.out / "mods"
+            self.assertEqual([p.name for p in mods.glob("*.asi")], ["six_interiors.asi"])
+            self.assertFalse((mods / "six_mods/story.json").exists())
+            self.assertEqual((mods / "six_mods" / setup.CATALOG).read_bytes(), catalog.read_bytes())
+            with self.assertRaisesRegex(ValueError, "new output"):
+                setup.prepare(args)
+            self.assertTrue((mods / "six_core.dll").is_file())
+            empty = self.inputs(out=self.base / "core")
+            setup.prepare(empty)
+            self.assertFalse(list((empty.out / "mods").glob("*.asi")))
+
+    def test_scan_uses_selected_worker_count_and_local_tools(self):
+        package = self.make_package()
+        scanner = self.base / "trusted tools"
+        scanner.mkdir()
+        game = self.base / "game"
+        game.mkdir()
+        for name in ("world_interior_names.py", "world_index.py", "world_archetypes.py"):
+            (scanner / name).write_bytes(b"# fixture")
+        for name in ("levels.rpf", "common.rpf"):
+            (game / name).write_bytes(b"fixture")
+
+        def scan(command, check):
+            self.assertTrue(check)
+            self.assertEqual(command[:4], [sys.executable, "-I", "-B", package / "tools/build_interior_catalog.py"])
+            self.assertEqual(command[4:-1], ["--game-dir", game, "--mandy-tools-dir",
+                                            scanner.resolve(), "--jobs", "2", "--out"])
+            command[-1].write_text(json.dumps({"schema_version": 1, "game_build": setup.GAME,
+                                              "interiors": [{"placement_id": 1}]}))
+
+        with patch.object(setup, "ROOT", package), patch.object(subprocess, "run", side_effect=scan):
+            with patch.object(sys, "argv", ["setup_mods.py", "--game-dir", str(game),
+                                            "--mandy-tools-dir", str(scanner), "--jobs", "2",
+                                            "--out", str(self.base / "fresh")]):
+                setup.main()
+        self.assertTrue((self.base / "fresh/mods/six_interiors.asi").is_file())
+
+    def test_vehicles_can_run_without_scanner_or_model_list(self):
+        package = self.make_package()
+        game = self.base / "game"
+        pools = game / "data/ttdb/vehicles"
+        pools.mkdir(parents=True)
+        for name in ("levels.rpf", "data.rpf", "packs.rpf"):
+            (game / name).write_bytes(b"stock")
+        for name in ("vehicles", "vehicles_loose_0_1", "vehicles_loose_1_1"):
+            (pools / f"ttdb_{name}.ttpf").write_bytes(b"stock")
+        source = self.base / "logos.zip"
+        with zipfile.ZipFile(source, "w") as z:
+            z.writestr("Vrais-Logos-Voitures-1.7/CREDITS.txt", b"credits")
+
+        def offline(command, check):
+            self.assertTrue(check)
+            self.assertEqual(command[:-1], [package / "tools/six-logos.exe", "--offline", source, game])
+            data = command[-1]
+            (data / "vehicle-assets").mkdir(parents=True)
+            (data / "vehicle-textures.six").write_bytes(b"textures")
+            for name in ("catalog", "labels", "tables"):
+                (data / "vehicle-assets" / f"{name}.json").write_bytes(b"{}")
+
+        args = self.inputs(game_dir=game, logos_zip=source)
+        with patch.object(subprocess, "run") as run, self.assertRaisesRegex(ValueError, "ZIP checksum"):
+            setup.prepare(args)
+        run.assert_not_called()
+        self.assertFalse(args.out.exists())
+        with (patch.object(setup, "ROOT", package),
+              patch.object(setup, "LOGOS_SHA256", hashlib.sha256(source.read_bytes()).hexdigest()),
+              patch.object(subprocess, "run", side_effect=offline)):
+            setup.prepare(args)
+        mods = args.out / "mods"
+        self.assertEqual([p.name for p in mods.glob("*.asi")], ["six_vehicles.asi"])
+        self.assertEqual((mods / "six_mods/real-car-logos-credits.txt").read_bytes(), b"credits")
+
+    def test_invalid_catalog_and_incomplete_import_leave_no_installation(self):
+        bad = self.base / "bad.json"
+        bad.write_text('{"schema_version":1,"game_build":"wrong","interiors":[{}]}')
+        args = self.inputs(catalog=bad)
+        with self.assertRaisesRegex(ValueError, "catalog"):
+            setup.prepare(args)
+        self.assertFalse(args.out.exists())
+        with self.assertRaisesRegex(ValueError, "--logos-zip"):
+            setup.prepare(self.inputs(vehicle_list=bad))
+        with self.assertRaisesRegex(ValueError, "outside the game"):
+            setup.prepare(self.inputs(game_dir=self.base))
+        with patch.object(setup, "check_inputs"), patch.object(subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "vehicle-textures"):
+                setup.prepare(self.inputs(logos_zip=self.base / "logos.zip", game_dir=self.base / "game"))
+            self.assertEqual(run.call_args.args[0][1], "--offline")
+            self.assertFalse(args.out.exists())
+
+    def test_release_workflow_only_runs_for_tags_and_keeps_write_access_isolated(self):
+        workflows = release.ROOT / ".github/workflows"
+        self.assertEqual([p.name for p in workflows.glob("*.y*ml")], ["release.yml"])
+        text = (workflows / "release.yml").read_text("utf-8")
+        triggers = text.split("on:\n", 1)[1].split("\n\n", 1)[0]
+        base = "v[0-9]+.[0-9]+.[0-9]+"
+        patterns = [base, base + "-beta.[0-9]+", base + "-rc.[0-9]+"]
+        self.assertEqual(triggers, "  push:\n    tags:\n" + "\n".join(f"      - '{p}'" for p in patterns))
+        self.assertNotRegex(text, "pull_request|workflow_dispatch|--friends|pack_six_mods|--clobber|schedule:")
+        for action in re.findall(r"uses: (\S+)", text):
+            self.assertRegex(action, r"^actions/[a-z-]+@[0-9a-f]{40}$")
+        build, publish = text.split("\n  publish:\n")
+        self.assertIn("github.event.created && !github.event.deleted && !github.event.forced", build)
+        self.assertNotRegex(build, "contents: write|GH_TOKEN")
+        self.assertIn("persist-credentials: false", build)
+        self.assertIn("scripts/build_public.py --tag", build)
+        self.assertEqual(re.findall(r"(?m)^\s*(dist/.+)$", build), [
+            "dist/public/six-mods-win64.zip", "dist/public/SHA256SUMS.txt", "dist/public/release-notes.md"])
+        self.assertIn("contents: write", publish)
+        self.assertNotIn("actions/checkout", publish)
+        for check in ("digest-mismatch: error", "needs.build.outputs.artifact", "$hash -cne $env:ZIP_SHA256",
+                      "$remote -cne $env:BUILD_COMMIT", "--verify-tag", "--prerelease", "--latest=false"):
+            self.assertIn(check, publish)
+
+
+if __name__ == "__main__":
+    unittest.main()

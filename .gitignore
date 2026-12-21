@@ -8,11 +8,25 @@ __pycache__/
 *.lib
 *.dll
 *.asi
+*.asi.disabled
+*.dll.disabled
 .venv/
 
 # Generated game-derived catalogs & user save sidecars
 /catalog/generated/
 *.six-mods.json
+*.interiors.json
+*.properties.json
+interiors_catalog.json
+interiors_catalog.review.json
+/prepared/
+/mods/
+/vehicle-profile/
+/logs/
+*.log
+*.zip
+*.zip.sha256
+/SHA256SUMS.txt
 
 # OS & editor files
 .DS_Store
@@ -26,6 +40,7 @@ Thumbs.db
 logos.pak
 vehicle-textures.six
 vehicle-assets/
+real-car-logos-credits.txt
 *.zft
 *.zdr
 *.zmt

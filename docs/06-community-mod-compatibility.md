@@ -4,7 +4,7 @@
 
 **Implementation update.** Six now has [optional Rust plugins](07-optional-plugins.md) for routing, district banners, story protection and vehicle presentation. The original comparison below predates that choice. Use separate profiles for upstream comparisons, especially for the waypoint and district hooks. The main reason to investigate VISE compatibility remains **ExtendedShops** plus the iFruit app ecosystem.
 
-This is a static review of all 37 linked projects. I compared project documentation and selected source with the working tree at `28d511f` plus local edits, the game file, VODKA config and existing Six logs. “Trial” means a candidate for testing. No community code was executed, and no pairing was play-tested. Source links pin the inspected revision where practical. Project front pages describe upstream features and may change.
+This historical review compares 37 projects with the Six source, game file, VODKA configuration and logs available on the review date. “Trial” means a candidate for testing. No community code was executed, and no pairing was play-tested. Source links pin the inspected revision where practical. Project front pages describe upstream features and may change.
 
 | Decision | What belongs here |
 | --- | --- |
@@ -16,7 +16,7 @@ This is a static review of all 37 linked projects. I compared project documentat
 
 ## Why the loader matters
 
-The deployed runtime is **VODKA v0.8.1, custom-pack build `05dc9a4-v081-20261219T2035Z`**. The 20 December launcher log and the build ID embedded in `vodka.exe` agree. The deployed file matches the local release build by SHA-256. For future checks use the latest `vodka build version` entry in `logs/launcher.log`. The bundled changelog and `logs/play.log` predate this build. Native loading is enabled. Its mods directory contains `six_core.dll`, `six_interiors.asi` and a disabled Properties plugin. No active VISE or standalone ViceHook was evident there. The rest of the suite is a design and source comparison. An Interiors-only pass cannot certify a later Properties or co-op build.
+The review used **VODKA v0.8.1 from custom-pack** with native loading enabled. Its mods directory contained `six_core.dll`, `six_interiors.asi` and a disabled Properties plugin. No active VISE or standalone ViceHook was evident there. The rest of the suite is a design and source comparison. Check the build in `logs/launcher.log` before applying any conclusions to a newer installation.
 
 **VISE and Six compete for the same interpreter entry.** The local executable's SHA-256 matches the [VISE build profile](https://github.com/letilav0/VISE/blob/0c4beeab52380a7ae997bcbd4c456f54494a8484/profiles/1.0.2.1.json). I also compared its 19 original bytes at RVA `0x03DE2550` with that profile and [Six script context](../crates/six-core/src/script_context.rs). Both expect the same bytes and install a detour there. [Six startup](../crates/six-core/src/host.rs) attempts this when the game-thread bridge succeeds, even with zero configured map areas.
 

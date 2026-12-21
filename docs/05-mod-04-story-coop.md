@@ -1,6 +1,6 @@
-# 5. Mod 04 — Story Mode & Post-Campaign Co-Op (`coop.asi` + `six_coop_server.exe`)
+# Story co-op design
 
-This document captures the complete design specification for **Mod 04: Story Mode & Post-Campaign Co-Op (`coop.asi` + `six_coop_server.exe`)**, finalized through the `/grill-me` design interview.
+> **Design archive.** This document records early plans and may use older names. See the [current plugin list](../README.md#choose-your-plugins) and [installation guide](installation.md) for available features and files.
 
 ---
 

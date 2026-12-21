@@ -1,12 +1,12 @@
-# 1. Shared Core Architecture (`six_core.dll` + Modular `.asi` Plugins)
+# Original shared core design
 
-This document defines the standalone runtime architecture chosen to power **Mod 01 (Living Interiors)** and scale cleanly to **Mod 02 (Properties)**, **Mod 03 (Robberies, Activities, Vehicles & Weapons)**, and **Mod 04 (Story Mode Co-Op)**.
+> **Design archive.** This document records early plans and may use older names. See the [current plugin list](../README.md#choose-your-plugins) and [installation guide](installation.md) for available features and files.
 
 ---
 
 ## 1. Chosen Stack & Rationale
 
-- **Stack:** Zero-dependency standalone **Rust** workspace (matching VODKA and `larp-ultrawide` pattern-scanning conventions) compiling:
+- The **Rust** workspace follows VODKA and `larp-ultrawide` pattern-scanning conventions. See [Cargo.lock](../Cargo.lock) for dependencies. The original design proposed these components.
   1. **`six_core.dll`** — A single shared host runtime dropped into VODKA's `mods/` folder.
   2. **Modular `.asi` plugins** — `interiors.asi` first, followed by `properties.asi`, `robberies.asi`, `activities.asi`, and `coop.asi`.
   3. **`six_coop_server.exe`** — Lightweight FiveM-style authoritative world coordinator & entity arbitrator for Mod 04 Co-Op (auto-launched in-game or run headless 24/7).

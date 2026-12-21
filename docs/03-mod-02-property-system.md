@@ -1,6 +1,6 @@
-# 3. Mod 02 — Property & Criminal Empire System (`properties.asi`)
+# Property system design
 
-This document captures the complete design specification for **Mod 02: Property & Criminal Empire System (`properties.asi`)**, finalized through the `/grill-me` design interview. It extends **Mod 01 (`interiors.asi`)** and `six_core.dll` to turn Leonida's real estate, garages, safehouses, and criminal compounds into meaningful money sinks and progression loops across both the story campaign and post-story endgame.
+> **Design archive.** This document records early plans and may use older names. See the [current plugin list](../README.md#choose-your-plugins) and [installation guide](installation.md) for available features and files.
 
 ---
 

@@ -1,6 +1,6 @@
-# 2. Mod 01 — Living Interiors Specification (`interiors.asi`)
+# Living Interiors design
 
-This document captures the complete design specification for **Mod 01: Living Interiors**, finalized through the `/grill-me` design interview.
+> **Design archive.** This document records early plans and may use older names. See the [current plugin list](../README.md#choose-your-plugins) and [installation guide](installation.md) for available features and files.
 
 ---
 
