@@ -1,0 +1,14 @@
+{
+  "models": [
+    {
+      "key": "0xC39F87F8ECBDA3FB",
+      "make": "Porsche",
+      "model": "911"
+    },
+    {
+      "key": "0x76E8A9BAE0C07D92",
+      "make": "Maybach",
+      "model": "62"
+    }
+  ]
+}

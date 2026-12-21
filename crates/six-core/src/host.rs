@@ -29,7 +29,7 @@ use crate::game_thread::{
 use crate::memory::{DetourManager, DetourSpec, find_mapped_title_image};
 use crate::title_v1021::{
     ENTRY_LOAD_CLOCK, ENTRY_SAVE_CLOCK, ENTRY_TICK_OVERTIME, RVA_LOAD_CLOCK, RVA_SAVE_CLOCK,
-    RVA_TICK_OVERTIME, read_clock_snapshot, read_clock_snapshot_fast, read_gameplay_camera_pos,
+    RVA_TICK_OVERTIME, read_clock_snapshot, read_clock_snapshot_fast,
 };
 
 static ORIG_TICK_OVERTIME: AtomicUsize = AtomicUsize::new(0);
@@ -58,7 +58,10 @@ pub struct CoreHost {
     mods_root: PathBuf,
     sidecar_dir: PathBuf,
     log_path: PathBuf,
+    pub(crate) region_trace: Option<crate::region_trace::Trace>,
+    pub(crate) map_areas: Option<crate::native_map::AreaPublisher>,
     detours: DetourManager,
+    features: crate::features::InstallState,
     plugins: Vec<RegisteredPlugin>,
     claims: HashMap<u32, OwnershipClaim>,
     relationship: RelationshipMode,
@@ -79,7 +82,10 @@ impl CoreHost {
             mods_root,
             sidecar_dir,
             log_path,
+            region_trace: None,
+            map_areas: None,
             detours: DetourManager::new(),
+            features: Default::default(),
             plugins: Vec::new(),
             claims: HashMap::new(),
             relationship: RelationshipMode::SharedPortfolio,
@@ -120,6 +126,9 @@ impl CoreHost {
             return false;
         }
         self.log(2, &format!("registered plugin: {name}"));
+        if name == "six_coop" {
+            crate::features::disable_story_for_coop();
+        }
         self.plugins.push(RegisteredPlugin { name, vtable });
         true
     }
@@ -166,6 +175,7 @@ impl CoreHost {
     }
 
     pub fn switch_slot_state(&mut self, slot: &str) -> Vec<PluginVTableV1> {
+        self.pause_scripts();
         self.active_slot = slot.to_owned();
         let path = self.sidecar_dir.join(format!("{slot}.six-mods.json"));
         self.sidecar = SidecarSaveFile::load_or_default(&path, slot);
@@ -201,6 +211,11 @@ impl CoreHost {
         );
         if !install_hooks {
             return;
+        }
+        let map_debug = six_sdk::map_debug_enabled(&self.mods_root().join("six_mods"));
+        crate::dev_overlay::enable_map_debug(map_debug);
+        if map_debug {
+            self.region_trace = crate::region_trace::Trace::start(self, base, image_size);
         }
 
         let mut cheats_hooked = false;
@@ -270,6 +285,29 @@ impl CoreHost {
             Ok(n) => self.log(2, &format!("installed {n}/{total} v1.0.2.1 clock detours atomically")),
             Err(e) => self.log(1, &format!("clock detours skipped (safe fallback): {e}")),
         }
+        let scripts = if cheats_hooked {
+            crate::script_context::install(&mut self.detours, base, image_size)
+        } else {
+            Err("game-thread bridge unavailable".to_owned())
+        };
+        if cheats_hooked && image_size == 0x0B06_D000 {
+            self.features.ready = true;
+            self.features.scripts = scripts.is_ok();
+            self.refresh_features();
+        }
+        match scripts.and_then(|()| crate::native_map::AreaPublisher::new(base, image_size)) {
+            Ok(publisher) => self.map_areas = Some(publisher),
+            Err(reason) => {
+                crate::native_map::disable();
+                self.log(1, &format!("native map areas unavailable: {reason}"));
+            }
+        }
+    }
+
+    pub(crate) fn refresh_features(&mut self) {
+        for (level, message) in self.features.install(&mut self.detours, self.title_base) {
+            self.log(level, &message);
+        }
     }
 
     pub fn title_base(&self) -> usize {
@@ -280,7 +318,7 @@ impl CoreHost {
         self.consume_accum_dt_and_update_kinematics_ext(
             pos,
             self.kinematics.heading_deg,
-            self.kinematics.inside_interior_collision,
+            false,
             fallback_dt,
         );
     }
@@ -313,12 +351,32 @@ impl CoreHost {
     }
 
     pub fn update_kinematics(&mut self, pos: Option<Vec3>, dt: f32) {
-        self.update_kinematics_ext(
-            pos,
-            self.kinematics.heading_deg,
-            self.kinematics.inside_interior_collision,
-            dt,
-        );
+        self.update_kinematics_ext(pos, self.kinematics.heading_deg, false, dt);
+    }
+
+    fn pause_scripts(&mut self) {
+        crate::features::reset();
+        crate::script_context::pause();
+        if let Some(map) = &mut self.map_areas {
+            map.pause();
+        }
+    }
+
+    pub fn invalidate_player_sample(&mut self) {
+        if self.kinematics.valid {
+            self.pause_scripts();
+        }
+        self.kinematics.valid = false;
+        self.kinematics.inside_interior_collision = false;
+    }
+
+    // The game thread samples the player every six frames. Never substitute
+    // a camera position, which can be indoors while the player is outside.
+    fn advance_sample_age(&mut self, dt: f32) {
+        self.kin_dt_accum = (self.kin_dt_accum + dt.clamp(0.0, 0.25)).min(2.0);
+        if self.kin_dt_accum > 0.5 {
+            self.invalidate_player_sample();
+        }
     }
 
     pub fn update_kinematics_ext(
@@ -329,6 +387,7 @@ impl CoreHost {
         dt: f32,
     ) {
         let Some(pos) = pos else {
+            self.invalidate_player_sample();
             return;
         };
         let dt = dt.max(0.001);
@@ -436,7 +495,7 @@ pub fn record_frame_and_dispatch_tick(snap: &GameClockSnapshot) {
     let mut vtables: [Option<PluginVTableV1>; 8] = [None; 8];
     let mut count = 0usize;
     with_host(|h| {
-        h.kin_dt_accum = (h.kin_dt_accum + snap.frame_dt.clamp(0.0, 0.25)).min(2.0);
+        h.advance_sample_age(snap.frame_dt);
         for p in &h.plugins {
             if count < vtables.len() {
                 vtables[count] = Some(p.vtable);
@@ -496,6 +555,9 @@ pub fn start_watcher_thread() {
         .name("six-core-watcher".into())
         .spawn(|| {
             let no_hooks = std::env::var("SIX_CORE_NO_HOOKS").as_deref() == Ok("1");
+            if no_hooks {
+                crate::native_map::disable();
+            }
             loop {
                 if let Some((base, size)) = find_mapped_title_image()
                     && read_clock_snapshot_fast(base, size).is_some()
@@ -521,11 +583,7 @@ extern "system" fn hook_tick_overtime(type_idx: u32, dur_sec: f32, persist_after
     }
     let (base, size) = fast_title_image();
     let snap = read_clock_snapshot_fast(base, size);
-    let cam_pos = read_gameplay_camera_pos(base);
     if let Some(snap) = snap {
-        with_host(|h| {
-            h.update_kinematics(cam_pos, snap.frame_dt);
-        });
         record_frame_and_dispatch_tick(&snap);
     }
 }
@@ -543,6 +601,7 @@ extern "system" fn hook_save_clock(save_buf: usize) -> i64 {
 }
 
 extern "system" fn hook_load_clock(save_buf: usize) -> u64 {
+    with_host(CoreHost::pause_scripts);
     let orig = ORIG_LOAD_CLOCK.load(Ordering::Acquire);
     let ret = if orig != 0 {
         let f: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(orig) };
@@ -1123,6 +1182,20 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn player_sample_expires_with_its_collision() {
+        let mut host = CoreHost::new(PathBuf::new());
+        let ped = Vec3::new(10.0, 3.0, 2.0);
+        host.update_kinematics_ext(Some(ped), 90.0, true, 0.1);
+        host.advance_sample_age(0.05);
+        assert_eq!(host.kinematics.pos, ped);
+        assert!(host.kinematics.inside_interior_collision);
+        host.kin_dt_accum = 0.6;
+        host.advance_sample_age(0.05);
+        assert!(!host.kinematics.valid);
+        assert!(!host.kinematics.inside_interior_collision);
     }
 
     #[test]

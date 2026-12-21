@@ -1,5 +1,6 @@
 //! Mod 01 In-Game Dev Inspector snapshot & live override helper.
 
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
 
@@ -13,6 +14,7 @@ use crate::stealth::StealthState;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DevInspectorSnapshot {
     pub nearest_placement_id: Option<u32>,
+    pub occupied_placement_id: Option<u32>,
     pub display_name: String,
     pub category: Option<VenueCategory>,
     pub door_policy: String,
@@ -31,6 +33,7 @@ impl DevInspectorSnapshot {
         engine: &InteriorsEngine,
         plan: &FramePlan,
         player_pos: Vec3,
+        occupied_placement_id: Option<u32>,
         stealth_state: StealthState,
         door_policy: Option<&DoorPolicy>,
     ) -> Self {
@@ -41,21 +44,23 @@ impl DevInspectorSnapshot {
             .chain(plan.prestream_placements.iter())
         {
             if let Some(profile) = engine.profile(pid) {
-                let d2 = profile.transform.pos.dist_sq_2d(player_pos);
+                let d2 = (profile.effective_entry_pos() - player_pos).length_sq();
                 if best.is_none_or(|(b_d2, _)| d2 < b_d2) {
                     best = Some((d2, pid));
                 }
             }
         }
 
-        if let Some((_, pid)) = best
+        if let Some(pid) = occupied_placement_id.or_else(|| best.map(|(_, pid)| pid))
             && let Some(profile) = engine.profile(pid)
         {
             return Self {
-                nearest_placement_id: Some(pid),
+                nearest_placement_id: best.map(|(_, nearest)| nearest),
+                occupied_placement_id,
                 display_name: profile.display_name.clone(),
                 category: Some(profile.category),
-                door_policy: format!("{:?}", door_policy.unwrap_or(&DoorPolicy::OpenSilent)),
+                door_policy: door_policy
+                    .map_or_else(|| "Not sampled".to_owned(), |policy| format!("{policy:?}")),
                 entity_sets: profile.entity_sets.clone(),
                 conflicting_entity_sets: profile.conflicting_entity_sets.clone(),
                 stealth_state: format!("{stealth_state:?}"),
@@ -69,6 +74,7 @@ impl DevInspectorSnapshot {
 
         Self {
             nearest_placement_id: None,
+            occupied_placement_id: None,
             display_name: "None".to_owned(),
             category: None,
             door_policy: "None".to_owned(),
@@ -84,18 +90,7 @@ impl DevInspectorSnapshot {
     }
 
     pub fn write_atomic(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("create_dir_all {}: {e}", parent.display()))?;
-        }
-        let json =
-            serde_json::to_string_pretty(self).map_err(|e| format!("serialize inspector: {e}"))?;
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, json.as_bytes()).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        if path.exists() {
-            let _ = fs::remove_file(path);
-        }
-        fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))
+        six_sdk::state::write_json_atomic(path, self)
     }
 }
 
@@ -156,6 +151,7 @@ mod tests {
             &engine,
             &plan,
             Vec3::new(11.0, 20.0, 5.0),
+            None,
             StealthState::Clear,
             Some(&DoorPolicy::OpenSilent),
         );

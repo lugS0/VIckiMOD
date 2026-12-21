@@ -43,7 +43,8 @@ Traversal across multi-story buildings follows a strict physicality-first fallba
 
 ### Day/Night Schedules
 - Context-aware ambient NPCs and interior audio driven by time-of-day and venue category:
-  - **Public / Commercial Venues:** Staff and patrons during open business hours; empty or light janitor/security presence off-hours.
+  - **Vanilla businesses** keep their native staff and goods. Mod 01 excludes generated NPCs, loot, interaction props and commercial alarms. Room access stays available through the F11 inspector. The room selector tests estimated room centers and offers a return trip without changing lock states.
+  - **Other public and commercial venues** can have staff and patrons during open hours and light staffing after hours.
   - **Private Residences:** Residents on home/sleep schedules.
   - **Restricted / Gang / Industrial:** Context-appropriate guards or workers.
 
@@ -91,7 +92,7 @@ Traversal across multi-story buildings follows a strict physicality-first fallba
 - **Location Naming & Optional Discovery Map Toggle:**
   - The `349` placed MLOs omitted from `LocationNameLoopkup` receive clean HUD location banners upon entry.
   - An optional map toggle lets players view interiors they have organically discovered.
-- **Overlay Boundary:** All player-facing prompts use native RAGE UI; the custom D3D12 overlay in `six_core.dll` is reserved strictly for the **In-Game Dev Inspector** (and temporary fallbacks while reversing a native).
+- **Native map areas** use the [shared map API](native-map-areas.md) for explicit highlights. Footprints have no effect on security. Map tracing and the separate F11 inset require the map developer flag.
 
 ---
 

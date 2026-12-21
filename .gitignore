@@ -23,6 +23,12 @@ Thumbs.db
 # Game data & proprietary binaries (never commit)
 *.rpf
 *.ttpf
+logos.pak
+vehicle-textures.six
+vehicle-assets/
+*.zft
+*.zdr
+*.zmt
 *.xvd
 *.exe
 *.bk2

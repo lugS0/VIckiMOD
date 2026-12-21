@@ -3,14 +3,14 @@
 
 Reads `CMloArchetypeDef`, `CMloInstanceDef`, and `CMloRoomDef` definitions (either
 from a pre-extracted JSON summary or directly from `levels.rpf` via
-`d:\\Projects\\Six\\references\\mandy\\tools\\world_interior_names.py`) and builds a
+`mandy/tools/world_interior_names.py`) and builds a
 `six_sdk::catalog::InteriorCatalog` JSON file:
   - Excludes unplaced MLO archetypes (e.g. the 2 unplaced `CMloArchetypeDef`s)
     and broken zero-room shells.
   - Classifies venue categories, default open/close hours, and keypad-garage flags.
   - Detects multi-floor XY-stacked placements (`xy_dist <= 22.0m`, `|dz| >= 3.5m`)
     to wire `synthetic_fallback` elevator floor-picker stops when no stairs/cab exist.
-  - Assigns clean fallback HUD location banners to the 349 unlisted placed MLOs.
+  - Assigns clean fallback HUD location banners to unlisted placed MLOs.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ import os
 import re
 import struct
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
@@ -87,26 +88,77 @@ def transform_local_aabb(
     }
 
 
-def classify_venue(key_name: str, tags: list[str]) -> tuple[str, int, int, bool, bool]:
-    """Returns (category, open_hour, close_hour, preserve_keypad, has_alarm)."""
-    joined = (key_name + " " + " ".join(tags)).lower()
-    if "keypad" in joined or "garage_code" in joined:
+def _words(value: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9ñ]+", value.casefold()))
+
+
+# Named shop/service models in the title's InteriorNames lookup. Avoid
+# promoting an apartment, warehouse or hotel from words in a title alone.
+BUSINESS_MODELS = {"mod", "clt", "gym", "tat", "har", "gun", "cnv", "ffd",
+                   "del", "lqr", "pwn", "jwl", "gas", "bar"}
+
+
+def classify_venue(key_name: str, tags: list[str], title: str = "") -> tuple[str, int, int, bool, bool]:
+    """Match whole title tokens first, then model abbreviations. Never guess from substrings."""
+    key = _words(" ".join([key_name, *tags]))
+    name = _words(title)
+    words = key | name
+    if "keypad" in words or {"garage", "code"} <= words:
         return ("keypad_garage", 0, 0, True, False)
-    if "bank" in joined or "shorefront" in joined or "vault" in joined:
-        return ("high_security_bank", 9, 17, False, True)
-    if "compound" in joined or "gang" in joined or "cartel" in joined or "stash" in joined:
-        return ("gang_compound", 0, 0, False, False)
-    if "front" in joined and ("illegal" in joined or "backroom" in joined):
+    # Unverified garage/lockup entrances can have native puzzles. Do not add a second way in.
+    if key & {"grg", "lok"} or {"lakeside", "bank", "shed"} <= name:
+        return ("unknown_unlisted", 0, 0, False, False)
+    if ("front" in words and words & {"illegal", "backroom"}) or "dripdrops" in name:
         return ("illegal_shop_front", 10, 22, False, True)
-    if "sky" in joined or "penthouse" in joined:
+    if (words & {"compound", "gang", "cartel", "stashhouse", "drugstorageshack",
+                 "illegalcampsite", "sound4sound", "slatortowing", "kingpinbowling"}
+            or "stash" in key or {"stash", "house"} <= name or {"synthetics", "lab"} <= name
+            or {"polilla", "negra", "safehouse"} <= name or {"houselockup", "ptt"} <= name
+            or {"janjaks", "garage"} <= name or {"june", "importexport"} <= name):
+        return ("gang_compound", 0, 0, False, False)
+    if words & {"bank", "fleecabank", "sinfronteranationalbank", "shorefront", "shorefronthq", "coopbanking", "vault"}:
+        return ("high_security_bank", 9, 17, False, True)
+    if "penthouse" in words or "sky" in key:
         return ("penthouse_high_rise", 0, 0, False, True)
-    if any(t in joined for t in ("shop", "gun", "mod", "tat", "har", "bar", "club", "motel", "store", "pawn", "salon")):
+    if name and (_words(key_name) & BUSINESS_MODELS
+                 or name & {"vicevinyl", "gym", "fitness", "venusfitness"}
+                 or {"jackson", "firearms"} <= name):
+        return ("native_business", 0, 0, False, False)
+    if not name and _words(key_name) & BUSINESS_MODELS:
+        # A shop model without a matching tenant needs review before it can
+        # safely receive staff, loot or an alarm.
+        return ("unknown_unlisted", 0, 0, False, False)
+    if (name & {"shop", "jewelers", "jewelry", "pawn", "pawnshop", "empeños", "empeno",
+                "salon", "barber", "deli", "store", "coffee", "volcanocoffee", "minimart",
+                "restaurant", "hotel", "motel", "club", "bar", "247", "firearms", "supermarket",
+                "xerogastation", "rongasstation", "starletmotel", "yhotel", "aparthotel", "cafe"}
+            or key & {"club", "shop", "pawn", "store", "motel", "salon"}):
         return ("public_commercial", 8, 22, False, True)
-    if any(t in joined for t in ("hse", "house", "apt", "res", "safehouse", "villa")):
-        return ("private_residence", 0, 0, False, False)
-    if any(t in joined for t in ("whs", "warehouse", "dock", "hangar")):
+    if "bnk" in key:
+        return ("high_security_bank", 9, 17, False, True)
+    if words & {"warehouse", "hangar"} or "whs" in key:
         return ("industrial_warehouse", 7, 19, False, True)
-    return ("unknown_unlisted", 8, 20, False, False)
+    if words & {"residence", "villa", "apartment", "apartments", "condominium", "condominiums", "condos"} or key & {"hse", "house", "apt"}:
+        return ("private_residence", 0, 0, False, False)
+    return ("unknown_unlisted", 0, 0, False, False)
+
+
+def apply_venue(entry: dict, key: str, tags: list[str], title: str, has_balcony: bool) -> None:
+    cat, opened, closed, keypad, alarm = classify_venue(key, tags, title)
+    words = _words(title + " " + key)
+    entry.update(
+        display_name=title or f"Leonida Interior #{entry['placement_id']}",
+        is_unlisted_mlo=not title, category=cat, open_hour=opened, close_hour=closed,
+        preserve_native_keypad=keypad, has_commercial_alarm=alarm,
+        has_balcony_or_roof_entry=has_balcony or cat == "penthouse_high_rise",
+        is_fence_or_pawn=cat in {"public_commercial", "native_business"} and bool(
+            words & {"pawn", "pawnshop", "pawncity", "pwn", "empenos", "empeños", "empeno", "fence", "salvage"}
+        ),
+    )
+    for room in entry["rooms"]:
+        room["restricted"] = room["name_hash"] != LIMBO_JOAAT and cat in {
+            "high_security_bank", "gang_compound", "private_residence", "penthouse_high_rise"
+        }
 
 
 def _aabb_distance(p: list[float], world_aabb: dict) -> float:
@@ -161,7 +213,7 @@ def _auto_loot_spawns(
     elif category == "penthouse_high_rise":
         kinds = [("jewelry", 14000), ("safe", 25000), ("loose_cash", 4500), ("medical_snack", 1200)]
     elif category == "public_commercial":
-        kinds = [("loose_cash", 1800), ("safe", 7500), ("medical_snack", 600), ("ammo", 1400)]
+        kinds = [("loose_cash", 1800), ("safe", 7500), ("medical_snack", 600)]
     elif category == "private_residence":
         kinds = [("jewelry", 3500), ("loose_cash", 1400), ("medical_snack", 500), ("safe", 6000)]
     else:
@@ -244,6 +296,8 @@ def _auto_npc_schedules(
         shifts = [("clerk", 9, 17), ("armed_guard", 9, 17), ("armed_guard", 17, 9)]
     elif category in ("gang_compound", "illegal_shop_front"):
         shifts = [("gang_member", 0, 0), ("armed_guard", 0, 0)]
+    elif category == "public_commercial" and open_hour == close_hour:
+        shifts = [("clerk", 0, 0), ("patron", 0, 0)]
     elif category == "public_commercial":
         shifts = [
             ("clerk", open_hour, close_hour),
@@ -271,9 +325,56 @@ def _auto_npc_schedules(
     return out
 
 
-def enrich_existing_catalog(catalog: dict) -> dict:
+# World-to-local rotation corrections verified for individual instances.
+# Match the source transform, independent of catalog ordering and title.
+CORRECTIONS = json.loads(
+    (Path(__file__).resolve().parents[1] / "catalog" / "placement_corrections.json").read_text(encoding="utf-8")
+)
+
+
+def correct_placement(entry: dict) -> bool:
+    for fix in CORRECTIONS:
+        if entry.get("archetype_hash") != fix["archetype_hash"]:
+            continue
+        tr = entry["transform"]
+        pos = [tr["pos"][axis] for axis in "xyz"]
+        raw = [tr["rot"][axis] for axis in "xyzw"]
+        if math.dist(pos, fix["position"]) <= 0.01 and math.dist(raw, fix["source_rotation"]) <= 1e-5:
+            break
+    else:
+        return False
+    rooms = [r["local_aabb"] for r in entry["rooms"] if r["name_hash"] not in (0, LIMBO_JOAAT)]
+    if not rooms:
+        return False
+    rot = quat_conjugate(raw)
+    tr["rot"] = dict(zip("xyzw", rot))
+    # The grid must also cover the newly rotated ends of the two long rooms.
+    lo = [min(b["min"][axis] for b in rooms) for axis in "xyz"]
+    hi = [max(b["max"][axis] for b in rooms) for axis in "xyz"]
+    entry["world_aabb"] = transform_local_aabb(lo, hi, pos, rot, tr["scale_xy"], tr["scale_z"])
+    return True
+
+
+def enrich_existing_catalog(catalog: dict, *, regenerate: bool = False) -> dict:
     """Populates `loot_spawns`, `prop_anchors`, and `npc_schedules` for an existing catalog JSON."""
-    for entry in catalog.get("interiors", []):
+    for entry in catalog["interiors"]:
+        correct_placement(entry)
+        if entry.get("category") == "native_business":
+            entry.update(loot_spawns=[], prop_anchors=[], npc_schedules=[], has_commercial_alarm=False)
+    native = {p["placement_id"] for p in catalog["interiors"]
+              if p.get("category", "unknown_unlisted") in {"unknown_unlisted", "keypad_garage"}
+              or p.get("preserve_native_keypad")}
+    for entry in catalog["interiors"]:
+        entry["elevator_stops"] = [s for s in entry.get("elevator_stops", [])
+                                   if s["target_placement_id"] not in native and entry["placement_id"] not in native]
+        if not entry["elevator_stops"] and entry.get("elevator_priority") == "synthetic_fallback":
+            entry["elevator_priority"] = "physical_stairs_or_balcony"
+        if entry["placement_id"] in native:
+            entry.update(loot_spawns=[], prop_anchors=[], npc_schedules=[], entity_sets=[],
+                         has_commercial_alarm=False, has_balcony_or_roof_entry=False, is_fence_or_pawn=False)
+            continue
+        if entry.get("category") == "native_business":
+            continue
         tr = entry.get("transform") or {}
         p_obj = tr.get("pos") or {}
         r_obj = tr.get("rot") or {}
@@ -292,13 +393,48 @@ def enrich_existing_catalog(catalog: dict) -> dict:
         close_h = int(entry.get("close_hour", 20))
 
         entry["loot_spawns"] = _auto_loot_spawns(cat, rooms, pos, rot, scale_xy, scale_z)
-        if not entry.get("prop_anchors"):
+        if regenerate or not entry.get("prop_anchors"):
             entry["prop_anchors"] = _auto_prop_anchors(cat, rooms, pos, rot, scale_xy, scale_z)
-        if not entry.get("npc_schedules"):
+        if regenerate or not entry.get("npc_schedules"):
             entry["npc_schedules"] = _auto_npc_schedules(
                 cat, open_h, close_h, rooms, pos, rot, scale_xy, scale_z
             )
+        if cat == "public_commercial" and open_h == close_h and not entry.get("has_commercial_alarm"):
+            # Always-open gyms should not be burglary targets.
+            entry["loot_spawns"] = []
+            entry["prop_anchors"] = []
     return catalog
+
+
+def match_location(entry, names, points, titles_by_point):
+    """Resolve name and position as a pair. Reused models can have many unrelated tenants."""
+    h = entry["archetype_hash"]
+    origin = [entry["transform"]["pos"][axis] for axis in "xyz"]
+    candidates = (points or {}).get(h, [])
+    title = names.get(h, "").strip()
+    entry["entry_pos"] = entry["transform"]["pos"].copy()
+    if candidates:
+        box = entry["world_aabb"]
+        point = min(candidates, key=lambda pt: (_aabb_distance(pt, box), math.dist(pt, origin)))
+        if _aabb_distance(point, box) <= 45.0:
+            entry["entry_pos"] = dict(zip("xyz", point))
+            title = (titles_by_point or {}).get((h, *point), title)
+        else:
+            title = ""
+    title = title.strip()
+    return "" if title.upper() == "INVALID" else title
+
+
+def refresh_locations(catalog: dict, common_rpf: Path) -> dict:
+    """Regenerate profiles without rescanning geometry or renumbering save records."""
+    titles = {}
+    names, keys, points = extract_location_names_from_common_rpf(common_rpf, titles)
+    for entry in catalog["interiors"]:
+        correct_placement(entry)
+        title = match_location(entry, names, points, titles)
+        apply_venue(entry, keys.get(entry["archetype_hash"], ""), [], title,
+                    entry.get("has_balcony_or_roof_entry", False))
+    return enrich_existing_catalog(catalog, regenerate=True)
 
 
 def build_catalog_from_records(
@@ -306,6 +442,7 @@ def build_catalog_from_records(
     placements: list[dict],
     location_lookup: dict[int, str],
     entry_points_by_hash: dict[int, list[list[float]]] | None = None,
+    titles_by_point: dict | None = None,
 ) -> dict:
     """Builds a `six_sdk::catalog::InteriorCatalog` dictionary from parsed records."""
     interiors = []
@@ -330,13 +467,6 @@ def build_catalog_from_records(
 
         key_name = arch.get("key_name", "")
         tags = arch.get("tags", [])
-        listed_name = location_lookup.get(arch_hash, "").strip()
-        is_unlisted = not bool(listed_name)
-        display_name = listed_name if listed_name else f"Leonida Interior #{next_pid}"
-
-        category, open_h, close_h, preserve_keypad, has_alarm = classify_venue(key_name, tags)
-        has_balcony = pos[2] >= 25.0 or category == "penthouse_high_rise" or bool(arch.get("has_balcony"))
-
         room_profiles = []
         for r in rooms:
             r_name = int(r[0]) if isinstance(r, list) else int(r.get("name", 0))
@@ -350,33 +480,15 @@ def build_catalog_from_records(
                     "min": {"x": float(r_min[0]), "y": float(r_min[1]), "z": float(r_min[2])},
                     "max": {"x": float(r_max[0]), "y": float(r_max[1]), "z": float(r_max[2])},
                 },
-                "restricted": r_name != LIMBO_JOAAT and category in ("high_security_bank", "gang_compound", "private_residence"),
+                "restricted": False,
             })
 
         world_aabb = transform_local_aabb(bb_min, bb_max, pos, rot, scale_xy, scale_z)
         elev_prio = "native_moving_cab" if arch.get("has_native_elevator") else "physical_stairs_or_balcony"
 
-        matched_entry = [float(pos[0]), float(pos[1]), float(pos[2])]
-        if entry_points_by_hash and arch_hash in entry_points_by_hash:
-            cands = entry_points_by_hash[arch_hash]
-            best = min(cands, key=lambda ep: _aabb_distance(ep, world_aabb), default=None)
-            if best is not None and _aabb_distance(best, world_aabb) <= 45.0:
-                matched_entry = [float(best[0]), float(best[1]), float(best[2])]
-
-        fence_haystack = f"{key_name} {display_name}".lower()
-        is_fence = any(tok in fence_haystack for tok in ("pawn", "empenos", "empeños", "fence", "salvage"))
-        loot_spawns = _auto_loot_spawns(category, room_profiles, pos, rot, scale_xy, scale_z)
-        prop_anchors = _auto_prop_anchors(category, room_profiles, pos, rot, scale_xy, scale_z)
-        npc_schedules = _auto_npc_schedules(
-            category, open_h, close_h, room_profiles, pos, rot, scale_xy, scale_z
-        )
-
         interiors.append({
             "placement_id": next_pid,
             "archetype_hash": arch_hash,
-            "display_name": display_name,
-            "is_unlisted_mlo": is_unlisted,
-            "category": category,
             "transform": {
                 "pos": {"x": float(pos[0]), "y": float(pos[1]), "z": float(pos[2])},
                 "rot": {"x": float(rot[0]), "y": float(rot[1]), "z": float(rot[2]), "w": float(rot[3])},
@@ -384,22 +496,16 @@ def build_catalog_from_records(
                 "scale_z": scale_z,
             },
             "world_aabb": world_aabb,
-            "entry_pos": {"x": matched_entry[0], "y": matched_entry[1], "z": matched_entry[2]},
-            "is_fence_or_pawn": is_fence,
-            "open_hour": open_h,
-            "close_hour": close_h,
-            "preserve_native_keypad": preserve_keypad,
-            "has_commercial_alarm": has_alarm,
-            "has_balcony_or_roof_entry": has_balcony,
             "elevator_priority": elev_prio,
             "elevator_stops": [],
             "entity_sets": [int(x) for x in arch.get("default_entity_sets", [])],
             "conflicting_entity_sets": [int(x) for x in arch.get("conflicting_entity_sets", [])],
             "rooms": room_profiles,
-            "prop_anchors": prop_anchors,
-            "loot_spawns": loot_spawns,
-            "npc_schedules": npc_schedules,
         })
+        entry = interiors[-1]
+        correct_placement(entry)
+        title = match_location(entry, location_lookup, entry_points_by_hash, titles_by_point)
+        apply_venue(entry, key_name, tags, title, bool(arch.get("has_balcony")))
         next_pid += 1
 
     # Detect multi-floor XY-stacked placements without native cabs/stairs -> wire synthetic_fallback.
@@ -423,11 +529,11 @@ def build_catalog_from_records(
             a["elevator_priority"] = "synthetic_fallback"
             a["elevator_stops"] = sorted(stops, key=lambda s: s["arrival_pos"]["z"])
 
-    return {
+    return enrich_existing_catalog({
         "schema_version": 1,
         "game_build": "1.0.2.1",
         "interiors": interiors,
-    }
+    })
 
 
 def _humanize_interior_key(key: str) -> str:
@@ -439,6 +545,7 @@ def _humanize_interior_key(key: str) -> str:
 
 def extract_location_names_from_common_rpf(
     common_rpf_path: Path,
+    titles_by_point: dict | None = None,
 ) -> tuple[dict[int, str], dict[int, str], dict[int, list[list[float]]]]:
     """Extracts `(location_lookup, key_names, entry_points_by_hash)` from `common.rpf`."""
     buf = common_rpf_path.read_bytes()
@@ -505,9 +612,10 @@ def extract_location_names_from_common_rpf(
         pts: list[list[float]] = []
         for sub in entry.findall("Item"):
             name_el = sub.find("Name")
-            if name_el is not None and not display_name:
+            cand = ""
+            if name_el is not None:
                 cand = (name_el.attrib.get("value") or name_el.text or "").strip()
-                if cand:
+                if cand and not display_name:
                     display_name = cand
             pos_el = sub.find("Pos")
             if pos_el is not None:
@@ -517,6 +625,8 @@ def extract_location_names_from_common_rpf(
                         float(pos_el.attrib["y"]),
                         float(pos_el.attrib["z"]),
                     ])
+                    if titles_by_point is not None:
+                        titles_by_point[(h, *pts[-1])] = cand
                 except (KeyError, ValueError):
                     pass
         if not display_name:
@@ -625,6 +735,18 @@ def _int_auto(text: str) -> int:
     return int(text, 0)
 
 
+def write_json(path: Path, payload: object) -> None:
+    """Publish only complete files, including during an in-place refresh."""
+    output = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8")
+    tmp = Path(output.name)
+    try:
+        with output as f:
+            json.dump(payload, f, indent=2, allow_nan=False)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build Mod 01 interior catalog JSON.")
     src_group = parser.add_mutually_exclusive_group(required=True)
@@ -640,14 +762,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", type=_int_auto, default=None, help="Start byte offset in levels.rpf (dec or 0x hex).")
     parser.add_argument("--limit", type=_int_auto, default=None, help="Byte window length in levels.rpf (dec or 0x hex).")
     parser.add_argument("--jobs", type=int, default=max(1, os.cpu_count() or 1), help="Parallel scan workers.")
+    parser.add_argument("--refresh-locations", type=Path, help="With --enrich-existing, rebuild profiles using common.rpf and keep placement IDs.")
     parser.add_argument("--out", required=True, help="Output catalog JSON path.")
     args = parser.parse_args(argv)
 
     entry_points_by_hash: dict[int, list[list[float]]] | None = None
+    if args.refresh_locations and not args.enrich_existing:
+        parser.error("--refresh-locations requires --enrich-existing")
     if args.enrich_existing:
         with open(args.enrich_existing, "r", encoding="utf-8") as f:
             existing = json.load(f)
-        catalog = enrich_existing_catalog(existing)
+        catalog = refresh_locations(existing, args.refresh_locations) if args.refresh_locations else enrich_existing_catalog(existing)
     elif args.summary_json:
         with open(args.summary_json, "r", encoding="utf-8") as f:
             src = json.load(f)
@@ -661,7 +786,8 @@ def main(argv: list[str] | None = None) -> int:
         levels_rpf = game_dir / "levels.rpf"
         if not common_rpf.is_file() or not levels_rpf.is_file():
             raise FileNotFoundError(f"Expected common.rpf and levels.rpf inside {game_dir}")
-        loc_lookup, key_names, entry_points_by_hash = extract_location_names_from_common_rpf(common_rpf)
+        titles = {}
+        loc_lookup, key_names, entry_points_by_hash = extract_location_names_from_common_rpf(common_rpf, titles)
         archetypes, placements = extract_mlos_from_levels_rpf(
             levels_rpf,
             Path(args.mandy_tools_dir),
@@ -670,12 +796,18 @@ def main(argv: list[str] | None = None) -> int:
             args.limit,
             args.jobs,
         )
-        catalog = build_catalog_from_records(archetypes, placements, loc_lookup, entry_points_by_hash)
+        catalog = build_catalog_from_records(archetypes, placements, loc_lookup, entry_points_by_hash, titles)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(catalog, f, indent=2)
+    write_json(out_path, catalog)
+    review = [
+        {**{k: p[k] for k in ("placement_id", "archetype_hash", "display_name")}, "pos": p["transform"]["pos"]}
+        for p in catalog["interiors"] if p["category"] == "unknown_unlisted"
+    ]
+    review_path = out_path.with_suffix(".review.json")
+    write_json(review_path, review)
+    print(f"{len(review)} unclassified placements for review in {review_path}")
     print(f"wrote {len(catalog['interiors'])} placed interiors to {out_path}")
     return 0
 

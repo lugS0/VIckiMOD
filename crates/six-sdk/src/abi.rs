@@ -15,6 +15,33 @@ pub const SIX_CORE_ABI_VERSION: u32 = 7;
 pub const MAX_WATCHED_ACTIONS: usize = 16;
 pub const MAX_DOOR_INDICATORS: usize = 12;
 
+/// Optional overlay extension. Coordinates are pixels relative to the map center, north up.
+pub const VENUE_MAP_SIZE: i32 = 192;
+pub const MAX_VENUE_QUADS: usize = 128;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VenueQuadV1 {
+    pub points: [[i16; 2]; 4],
+    pub rgb: [u8; 3],
+}
+
+pub type PublishVenueMapV1 = unsafe extern "system" fn(*const VenueQuadV1, usize, i16, bool);
+
+/// Resolve separately so existing v7 plugins and cores stay compatible.
+pub fn venue_map_publisher() -> Option<PublishVenueMapV1> {
+    let name: Vec<u16> = "six_core.dll\0".encode_utf16().collect();
+    let core = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if core.is_null() {
+        return None;
+    }
+    let sym = unsafe { GetProcAddress(core, c"six_core_venue_map_v1".as_ptr().cast()) }?;
+    // SAFETY: this versioned export has the PublishVenueMapV1 signature.
+    Some(unsafe {
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, PublishVenueMapV1>(sym)
+    })
+}
+
 pub const PLUGIN_CHANNEL_INTERIORS: u32 = 1;
 pub const PLUGIN_CHANNEL_PROPERTIES: u32 = 2;
 pub const PLUGIN_CHANNEL_ROBBERIES: u32 = 3;

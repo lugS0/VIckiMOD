@@ -78,6 +78,12 @@ pub struct SavedVehicleSpec {
     pub destroyed: bool,
 }
 
+impl SavedVehicleSpec {
+    pub fn presentation_name(&self) -> String {
+        six_sdk::features::vehicle_label(self.model_key).unwrap_or_else(|| self.display_name.clone())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FleetError {
     BayOccupied,

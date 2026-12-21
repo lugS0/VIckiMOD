@@ -8,6 +8,8 @@ Standalone modding suite and shared Rust runtime SDK for **Grand Theft Auto VI (
 
 ## Workspace Layout & Produced Artifacts
 
+The [optional GPS, district, story and vehicle plugins](docs/07-optional-plugins.md) use a separate service export on the same core. They require explicit selection when staging. The guide covers settings, the vehicle texture and model importers and offline checks.
+
 | Component | Artifact | Role |
 | :--- | :--- | :--- |
 | `crates/six-sdk` | *(rlib)* | Shared C ABI (`SixCoreApiV1` v7), RAGE Z-up math, `SpatialGrid2D`, `JSAV` sidecar state, BLAKE3 Co-Op protocol |
@@ -29,10 +31,10 @@ cargo clippy --offline --workspace --all-targets -- -D warnings
 
 # Run Python catalog generator tests and extract the full Leonida interior catalog
 python -I tools/test_build_interior_catalog.py
-python tools/build_interior_catalog.py --game-dir D:\Projects\Six\GTA6.Xbox.v1.0.2.1 --out catalog/generated/interiors_catalog.json
+python tools/build_interior_catalog.py --game-dir ..\GTA6.Xbox.v1.0.2.1 --out catalog/generated/interiors_catalog.json
 
 # Build release binaries and stage six_core.dll + six_interiors.asi + six_properties.asi into vodka-runtime\mods
-powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1 -TargetModsDir D:\Projects\Six\vodka-runtime\mods
+powershell -ExecutionPolicy Bypass -File scripts/stage-mods.ps1 -TargetModsDir ..\vodka-runtime\mods
 ```
 
 ### Mod 01 In-Game Controls (`six_interiors.asi`)
@@ -47,6 +49,27 @@ All gameplay controls bind to native RAGE 9 `INPUT_*` actions so custom `keymapp
 - **`~INPUT_REVEAL_HUD~` (default `[Z]` / D-Pad Down)**: Cycle elevator floor.
 - **`[F9]`**: Discovered Interiors Debug Radar, synced live with VODKA's 3-state analytics monitor (`Off -> Simple -> Full -> Off`).
 - **`[F11]`**: Toggle the unified **Six-Mods Dev Inspector** (`[PgUp]` / `[PgDn]` switches between **Mod 01: Interiors** and **Mod 02: Properties**; deconflicted from VODKA `F7`, `F8`, `F10`; override via `SIX_INSPECTOR_VK`).
+
+### Interior access and security
+
+Six checks the player's interior, collision at the player's position and the current room. The two interior IDs must agree, the room must be valid and the position must fit exactly one catalog placement. A sidewalk, roof or map highlight alone cannot trigger trespass.
+
+A passive report also requires a nearby witness with line of sight in the same room. Leaving or losing sight cancels a passive report. The current bridge supplies no NPC visibility data, so the game handles those reports. Six can still trigger commercial alarms after a deliberate breach or safe theft. Leaving preserves existing wanted stars.
+
+- **Vanilla businesses** keep their staff, inventory and shop controls. Mod 01 adds no NPCs, interaction props, loot or commercial alarms to `native_business` placements.
+- **Room access** is available in free roam from inside a vanilla business or within 12 m of its entrance. In **F11 → Mod 01 → Room access**, select a room with the arrow keys and press Enter. Press Enter on **Return** to go back. This inspector tool teleports to an estimated room center and leaves door locks unchanged. Some centers can land in scenery.
+- **Unclassified and keypad locations** get no automatic content, forced entry or synthetic elevator shortcuts. The generator lists unclassified placements in `catalog/generated/interiors_catalog.review.json` before applying overrides. For native puzzle doors, set `preserve_native_keypad` to `true` for the placement in `catalog/overrides`. Supply both `placement_id` and `archetype_hash` to target one instance.
+
+Refresh older catalogs before staging. This keeps placement IDs and regenerates activities. Keep custom changes in `catalog/overrides`.
+
+```powershell
+python tools/build_interior_catalog.py --enrich-existing catalog/generated/interiors_catalog.json --refresh-locations ..\GTA6.Xbox.v1.0.2.1\common.rpf --out catalog/generated/interiors_catalog.json
+cargo test --offline -p six-interiors generated_catalog_ -- --ignored
+```
+
+### Native map highlights
+
+Modules can register colored footprints on the native pause map and minimap through [the shared SDK](docs/native-map-areas.md). Mod 01 watches the optional runtime file `mods/six_mods/catalog/map_areas.json` for changes while playing. No highlights are added by default. Set `SIX_DEV_MAP=1` before launch to enable map tracing and the optional F11 diagnostic inset.
 
 ### Mod 02 Stage 1 In-Game Controls (`six_properties.asi`)
 

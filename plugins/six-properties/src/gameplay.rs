@@ -523,9 +523,10 @@ impl PropertyGameplay {
             let bay_id = bay.bay_id;
 
             if player_veh.in_vehicle && player_veh.model_key != 0 {
-                let veh_name = vehicle_label_for_key(player_veh.model_key);
+                let veh_name = six_sdk::features::vehicle_label(player_veh.model_key)
+                    .unwrap_or_else(|| vehicle_label_for_key(player_veh.model_key));
                 let status = if let Some(existing) = fleet.find_bay_vehicle(pid, bay_id) {
-                    format!("Replaces {}", existing.display_name)
+                    format!("Replaces {}", existing.presentation_name())
                 } else {
                     "Empty".to_owned()
                 };
@@ -559,12 +560,12 @@ impl PropertyGameplay {
                 let prompt = if confirming_remove {
                     format!(
                         "{} - Bay #{}: {}. Press ~INPUT_DETONATE~ again to remove {}.",
-                        prop.name, bay_id, saved.display_name, saved.display_name
+                        prop.name, bay_id, saved.presentation_name(), saved.presentation_name()
                     )
                 } else {
                     format!(
                         "{} - Bay #{}: {}. ~INPUT_LOOT~ Summon | ~INPUT_DETONATE~ Remove",
-                        prop.name, bay_id, saved.display_name
+                        prop.name, bay_id, saved.presentation_name()
                     )
                 };
                 let watched = vec![
@@ -594,7 +595,7 @@ impl PropertyGameplay {
                             effects.push(PropertyEffect::PersistSidecar);
                             effects.push(PropertyEffect::PostHudNotification(format!(
                                 "Removed {} from {} Bay #{}.",
-                                removed.display_name, prop.name, bay_id
+                                removed.presentation_name(), prop.name, bay_id
                             )));
                         }
                     } else {
@@ -643,7 +644,7 @@ impl PropertyGameplay {
                     });
                     let occ = fleet
                         .find_bay_vehicle(pid, bay.bay_id)
-                        .map_or("Empty".to_owned(), |v| v.display_name.clone());
+                        .map_or_else(|| "Empty".to_owned(), |v| v.presentation_name());
                     format!("Bay #{}: {occ}", bay.bay_id)
                 } else {
                     "No Bays".to_owned()
@@ -970,7 +971,8 @@ impl PropertyGameplay {
         effects.push(PropertyEffect::PersistSidecar);
         effects.push(PropertyEffect::PostHudNotification(format!(
             "Stored {} in {} Bay #{}.",
-            veh_name, prop_name, bay_id
+            six_sdk::features::vehicle_label(player_veh.model_key).unwrap_or(veh_name),
+            prop_name, bay_id
         )));
     }
 
@@ -1005,7 +1007,7 @@ impl PropertyGameplay {
         });
         effects.push(PropertyEffect::PostHudNotification(format!(
             "Summoning {} to Bay #{}.",
-            saved.display_name, bay_id
+            saved.presentation_name(), bay_id
         )));
     }
 
@@ -1323,7 +1325,7 @@ impl PropertyGameplay {
             let bay = &p.bays[idx];
             let occ = fleet
                 .find_bay_vehicle(p.property_id, bay.bay_id)
-                .map_or("Empty".to_owned(), |v| v.display_name.clone());
+                .map_or_else(|| "Empty".to_owned(), |v| v.presentation_name());
             format!(
                 "Garage Bay [{}/{}]: < #{}: {} > [Enter=Summon]",
                 idx + 1,
@@ -1338,7 +1340,9 @@ impl PropertyGameplay {
         let test_models = known_vehicle_catalogue();
         let test_veh_label = test_models
             .get(self.inspector.test_vehicle_idx % test_models.len().max(1))
-            .map_or("None", |(l, _)| *l);
+            .map_or_else(|| "None".to_owned(), |(label, key)| {
+                six_sdk::features::vehicle_label(*key).unwrap_or_else(|| (*label).to_owned())
+            });
 
         let rows = vec![
             format!("Story Gate Override: < {} >", story_gate.label()),

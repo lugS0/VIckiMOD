@@ -1,11 +1,16 @@
 //! `six_core.dll` — Standalone shared runtime for `six-mods` on VODKA (`v1.0.2.1`).
 
+mod blip_trace;
 pub mod bridge;
 pub mod dev_overlay;
+mod features;
 pub mod game_thread;
 pub mod host;
 pub mod memory;
+mod native_map;
 pub mod natives;
+mod region_trace;
+mod script_context;
 pub mod title_v1021;
 pub mod vodka_host;
 

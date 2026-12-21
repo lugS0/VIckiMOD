@@ -10,6 +10,7 @@ use crate::math::{Aabb3, PlacementTransform, Vec3};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VenueCategory {
+    NativeBusiness,
     PublicCommercial,
     PrivateResidence,
     HighSecurityBank,
@@ -138,6 +139,11 @@ pub struct InteriorProfile {
 }
 
 impl InteriorProfile {
+    /// Native businesses are reserved for a later phase of Properties.
+    pub fn native_business(&self) -> bool {
+        self.category == VenueCategory::NativeBusiness
+    }
+
     pub fn effective_entry_pos(&self) -> Vec3 {
         self.entry_pos.unwrap_or(self.transform.pos)
     }
@@ -219,7 +225,9 @@ impl InteriorCatalog {
 
         for ov in overrides {
             if let Some(pid) = ov.placement_id {
-                if let Some(&idx) = by_placement.get(&pid) {
+                if let Some(&idx) = by_placement.get(&pid)
+                    && self.interiors[idx].archetype_hash == ov.archetype_hash
+                {
                     apply_one(&mut self.interiors[idx], ov);
                 }
             } else if let Some(indices) = by_archetype.get(&ov.archetype_hash) {
@@ -232,10 +240,14 @@ impl InteriorCatalog {
 }
 
 fn apply_one(profile: &mut InteriorProfile, ov: &InteriorOverride) {
+    // Preserve access and naming overrides without letting an older shop
+    // preset opt a vanilla business back into generated gameplay.
     if let Some(name) = &ov.display_name {
         profile.display_name = name.clone();
     }
-    if let Some(cat) = ov.category {
+    if let Some(cat) = ov.category
+        && !profile.native_business()
+    {
         profile.category = cat;
     }
     if let Some(h) = ov.open_hour {
@@ -247,7 +259,9 @@ fn apply_one(profile: &mut InteriorProfile, ov: &InteriorOverride) {
     if let Some(k) = ov.preserve_native_keypad {
         profile.preserve_native_keypad = k;
     }
-    if let Some(a) = ov.has_commercial_alarm {
+    if let Some(a) = ov.has_commercial_alarm
+        && !profile.native_business()
+    {
         profile.has_commercial_alarm = a;
     }
     if let Some(b) = ov.has_balcony_or_roof_entry {
@@ -270,8 +284,14 @@ fn apply_one(profile: &mut InteriorProfile, ov: &InteriorOverride) {
             .entity_sets
             .retain(|id| !profile.conflicting_entity_sets.contains(id));
     }
-    profile.loot_spawns.extend(ov.extra_loot_spawns.iter().cloned());
-    profile.npc_schedules.extend(ov.extra_npc_schedules.iter().cloned());
+    if !profile.native_business() {
+        profile
+            .loot_spawns
+            .extend(ov.extra_loot_spawns.iter().cloned());
+        profile
+            .npc_schedules
+            .extend(ov.extra_npc_schedules.iter().cloned());
+    }
 }
 
 #[cfg(test)]
@@ -328,6 +348,11 @@ mod tests {
             extra_loot_spawns: Vec::new(),
             extra_npc_schedules: Vec::new(),
         };
+        let mut stale = ov.clone();
+        stale.placement_id = Some(42);
+        stale.archetype_hash = 7;
+        cat.apply_overrides(&[stale]);
+        assert_eq!(cat.interiors[0], sample_profile());
         cat.apply_overrides(&[ov]);
         let p = &cat.interiors[0];
         assert_eq!(p.display_name, "Giorgio's Penthouse");

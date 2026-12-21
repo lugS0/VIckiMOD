@@ -4,7 +4,7 @@
 pub enum StealthState {
     Clear,
     UndetectedStealth,
-    CivilianGraceWarning { remaining_sec: f32 },
+    CivilianGraceWarning { caller_id: u32, remaining_sec: f32 },
     Interruptible911Call { caller_id: u32, remaining_sec: f32 },
     ArmedGuardCombat,
     CommercialAlarmCountdown { remaining_sec: f32 },
@@ -17,6 +17,7 @@ pub enum StealthEvent {
     LoudForceEntry { has_commercial_alarm: bool },
     UnlockedBalconyEntry,
     SpottedByCivilian { npc_id: u32 },
+    WitnessedCrime { npc_id: u32 },
     SpottedByArmedGuard,
     PlayerExitedZone,
     CallerSubduedOrIntimidated { npc_id: u32 },
@@ -65,9 +66,9 @@ impl StealthMachine {
             StealthEvent::SpottedByCivilian { npc_id } => match self.state {
                 StealthState::Clear | StealthState::UndetectedStealth => {
                     self.state = StealthState::CivilianGraceWarning {
+                        caller_id: npc_id,
                         remaining_sec: self.grace_window_sec,
                     };
-                    let _ = npc_id;
                 }
                 StealthState::CivilianGraceWarning { .. } => {
                     self.state = StealthState::Interruptible911Call {
@@ -77,6 +78,19 @@ impl StealthMachine {
                 }
                 _ => {}
             },
+            StealthEvent::WitnessedCrime { npc_id } => {
+                if matches!(
+                    self.state,
+                    StealthState::Clear
+                        | StealthState::UndetectedStealth
+                        | StealthState::CivilianGraceWarning { .. }
+                ) {
+                    self.state = StealthState::Interruptible911Call {
+                        caller_id: npc_id,
+                        remaining_sec: self.call_911_sec,
+                    };
+                }
+            }
             StealthEvent::SpottedByArmedGuard => {
                 if self.state != StealthState::PoliceDispatched {
                     self.state = StealthState::ArmedGuardCombat;
@@ -99,26 +113,30 @@ impl StealthMachine {
             StealthEvent::PlayerExitedZone => match self.state {
                 StealthState::UndetectedStealth
                 | StealthState::CivilianGraceWarning { .. }
+                | StealthState::PoliceDispatched
                 | StealthState::ArmedGuardCombat => {
                     self.state = StealthState::Clear;
                 }
                 StealthState::Interruptible911Call { .. }
                 | StealthState::CommercialAlarmCountdown { .. }
-                | StealthState::PoliceDispatched
                 | StealthState::Clear => {}
             },
             StealthEvent::Tick(dt) => {
                 let dt = dt.max(0.0);
                 match self.state {
-                    StealthState::CivilianGraceWarning { remaining_sec } => {
+                    StealthState::CivilianGraceWarning {
+                        caller_id,
+                        remaining_sec,
+                    } => {
                         let next = remaining_sec - dt;
                         if next <= 0.0 {
                             self.state = StealthState::Interruptible911Call {
-                                caller_id: 1,
+                                caller_id,
                                 remaining_sec: self.call_911_sec,
                             };
                         } else {
                             self.state = StealthState::CivilianGraceWarning {
+                                caller_id,
                                 remaining_sec: next,
                             };
                         }

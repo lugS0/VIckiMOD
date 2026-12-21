@@ -6,6 +6,10 @@ This document captures the complete design specification for **Mod 02: Property 
 
 ## 1. Core Vision & Property Categories
 
+### Later phase for legal businesses
+
+Reserve vanilla shops and service locations such as Vice Vinyl for the later legal-business phase of Mod 02. Mod 01 retains the placement IDs, rooms and traversal tools while the game supplies staff and inventory. Verify usable doors, floors and room connections before assigning property interactions. The `native_business` catalog category does not confer ownership or enable purchasing.
+
 Vanilla `v1.0.2.1` limits `Vice City Real Estate` (`UiPropertyManagement`) to `14` standalone garages. `properties.asi` expands ownership into **both legitimate real estate and an underground criminal empire**:
 
 1. **Legitimate Real Estate & Collector Storage:**

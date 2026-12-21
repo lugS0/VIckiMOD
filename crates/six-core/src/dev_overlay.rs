@@ -1,4 +1,4 @@
-//! Unified dev-only layered Win32 overlay for `six_core.dll`:
+//! Unified layered Win32 overlay for `six_core.dll`:
 //! - `[F11]` Multi-tab Dev Inspector (`[PgUp]/[PgDn]` switches between Mod 01 / Mod 02 / ...)
 //! - `[F9]` Discovered Interiors / Garages Debug Radar synced with VODKA's 3-state monitor
 //! - Automatically hides and isolates keys whenever VODKA's `[F10]` Settings Menu is open.
@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 use six_sdk::abi::{DevInspectorInputV1, PerfMonitorState};
+use six_sdk::abi::{MAX_VENUE_QUADS, VENUE_MAP_SIZE, VenueQuadV1};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
@@ -391,6 +392,111 @@ struct RenderSnapshot {
     inspector_open: bool,
     active_channel: u32,
     tabs: BTreeMap<u32, DevTabModel>,
+    map: VenueMap,
+}
+
+#[derive(Default, Clone, PartialEq, Eq)]
+struct VenueMap {
+    rooms: Vec<VenueQuadV1>,
+    heading: i16,
+    indoors: bool,
+}
+
+static MAP_DEBUG: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn enable_map_debug(enabled: bool) {
+    MAP_DEBUG.store(enabled, Ordering::Release);
+}
+
+static VENUE_MAP: Mutex<VenueMap> = Mutex::new(VenueMap {
+    rooms: Vec::new(),
+    heading: 0,
+    indoors: false,
+});
+
+/// # Safety
+/// For nonzero count, rooms must point to count readable VenueQuadV1 values.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn six_core_venue_map_v1(
+    rooms: *const VenueQuadV1,
+    count: usize,
+    heading: i16,
+    indoors: bool,
+) {
+    if !MAP_DEBUG.load(Ordering::Acquire) {
+        return;
+    }
+    let mut map = VENUE_MAP.lock();
+    map.rooms.clear();
+    if rooms.is_null() || count == 0 || count > MAX_VENUE_QUADS {
+        map.heading = 0;
+        map.indoors = false;
+        return;
+    }
+    map.rooms
+        .extend_from_slice(unsafe { std::slice::from_raw_parts(rooms, count) });
+    map.heading = heading;
+    map.indoors = indoors;
+}
+
+impl VenueMap {
+    fn draw(&self, pixels: &mut [u32], stride: usize, left: usize, top: usize) {
+        const SIZE: usize = VENUE_MAP_SIZE as usize;
+        const HALF: f32 = SIZE as f32 / 2.0;
+        // Rasterize clipped, rotated quads into a room index buffer, then trace
+        // exterior edges or individual room boundaries without double tinting.
+        let mut ids = vec![0u8; SIZE * SIZE];
+        for (i, room) in self.rooms.iter().enumerate().rev() {
+            for (y, row) in ids.as_chunks_mut::<{ SIZE }>().0.iter_mut().enumerate() {
+                let scan = y as f32 + 0.5 - HALF;
+                let mut start = SIZE;
+                let mut end = 0;
+                let mut prev = room.points[3];
+                for point in room.points {
+                    let [ax, ay] = prev.map(f32::from);
+                    let [bx, by] = point.map(f32::from);
+                    if (ay > scan) != (by > scan) {
+                        let x = ax + (bx - ax) * (scan - ay) / (by - ay);
+                        let col = (x + HALF).round().clamp(0.0, SIZE as f32) as usize;
+                        start = start.min(col);
+                        end = end.max(col);
+                    }
+                    prev = point;
+                }
+                if start < end {
+                    row[start..end].fill((i + 1) as u8);
+                }
+            }
+        }
+        let (sin, cos) = (self.heading as f32).to_radians().sin_cos();
+        for (index, &id) in ids.iter().enumerate() {
+            let (x, y) = (index % SIZE, index / SIZE);
+            let (dx, dy) = (x as f32 - HALF, y as f32 - HALF);
+            let forward = -dx * sin - dy * cos;
+            let side = (dx * cos - dy * sin).abs();
+            let border = x == 0 || y == 0 || x == SIZE - 1 || y == SIZE - 1;
+            let pixel = if forward >= -5.0 && side <= (9.0 - forward) * 0.4 {
+                0xffff_ffff
+            } else if dx * dx + dy * dy <= 100.0 {
+                0xff11_1821
+            } else if border {
+                premul_argb(195, 122, 144, 157)
+            } else if id != 0 {
+                let [r, g, b] = self.rooms[id as usize - 1].rgb;
+                let edge = [index - 1, index + 1, index - SIZE, index + SIZE]
+                    .iter()
+                    .any(|&n| ids[n] == 0 || (self.indoors && ids[n] != id));
+                if edge {
+                    premul_argb(250, r, g, b)
+                } else {
+                    premul_argb(190, r / 2, g / 2, b / 2)
+                }
+            } else {
+                premul_argb(155, 16, 23, 31)
+            };
+            pixels[(top + y) * stride + left + x] = pixel;
+        }
+    }
 }
 
 fn overlay_thread_main() {
@@ -509,10 +615,12 @@ fn overlay_thread_main() {
                 inspector_open: g.inspector_open,
                 active_channel: g.active_channel,
                 tabs: g.tabs.clone(),
+                map: VENUE_MAP.lock().clone(),
             }
         };
         let has_radar = snap.tabs.values().any(|t| !t.radar_lines.is_empty());
-        let visible = !host.f10_menu_open && (snap.inspector_open || has_radar);
+        let visible =
+            !host.f10_menu_open && (snap.inspector_open || has_radar || !snap.map.rooms.is_empty());
 
         if !fg_ok || !visible {
             if window_shown {
@@ -615,6 +723,27 @@ fn overlay_thread_main() {
             dirty_rects.clear();
 
             let card_bg = premul_argb(215, 14, 18, 26);
+
+            if !snap.map.rooms.is_empty() {
+                let size = VENUE_MAP_SIZE;
+                let x = dib_w - size - 28;
+                let y = dib_h - size - 36;
+                snap.map.draw(pixels, uw, x as usize, y as usize);
+                let clip = RECT {
+                    left: x,
+                    top: y,
+                    right: x + size,
+                    bottom: y + size,
+                };
+                let scale = if snap.map.indoors {
+                    "N    44 m"
+                } else {
+                    "N    140 m"
+                };
+                draw_text_clipped(mem_dc, x + 7, y + 4, &clip, scale, 0x00ff_ffff);
+                fixup_gdi_text_alpha_region(pixels, uw, uh, x, y, size, size);
+                dirty_rects.push((x, y, size, size));
+            }
 
             // Top-right [F9] radar cards stacked across registered plugin tabs.
             let mut ry_cursor = 24;
@@ -746,6 +875,27 @@ fn overlay_thread_main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn venue_map_clips_to_tile_and_draws_partitions_only_indoors() {
+        let room = |a, b| VenueQuadV1 {
+            points: [[a, -35], [b, -35], [b, 35], [a, 35]],
+            rgb: [100, 225, 150],
+        };
+        let mut map = VenueMap {
+            rooms: vec![room(-300, 20), room(20, 55)],
+            ..Default::default()
+        };
+        let mut pixels = vec![0; 200 * 200];
+        map.draw(&mut pixels, 200, 4, 4);
+        assert_eq!(pixels[100 * 200 + 3], 0);
+        assert_eq!(pixels[100 * 200 + 100], 0xffff_ffff);
+        let wall = 100 * 200 + 120;
+        assert_eq!(pixels[wall], pixels[wall + 1]);
+        map.indoors = true;
+        map.draw(&mut pixels, 200, 4, 4);
+        assert_ne!(pixels[wall], pixels[wall + 1]);
+    }
 
     #[test]
     fn gdi_text_alpha_fixup_restores_opaque_glyphs_over_card_pixels() {

@@ -298,21 +298,23 @@ impl SidecarSaveFile {
     }
 
     pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("create_dir_all {}: {e}", parent.display()))?;
-        }
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|e| format!("serialize sidecar: {e}"))?;
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, json.as_bytes())
-            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        if path.exists() {
-            let _ = fs::remove_file(path);
-        }
-        fs::rename(&tmp, path)
-            .map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), path.display()))
+        write_json_atomic(path, self)
     }
+}
+
+/// Serialize before touching disk and replace the destination in one rename.
+/// Callers serialize writes to a given path, including at shutdown.
+pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(value)
+        .map_err(|e| format!("serialize {}: {e}", path.display()))?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create_dir_all {}: {e}", parent.display()))?;
+    }
+    let tmp = path.with_added_extension("tmp");
+    fs::write(&tmp, json).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), path.display()))
 }
 
 /// Scans VODKA's `data/7952987A/saves/<user>/<title>/SARC*` containers and returns
@@ -434,9 +436,13 @@ mod tests {
 
         let sidecar_path = root.join("SARC0002.six-mods.json");
         let mut file = SidecarSaveFile::new("SARC0002");
+        file.save_atomic(&sidecar_path).unwrap();
         file.wallets.get_mut(&OwnerId::Lucia).unwrap().clean_buckme = 99_000;
         file.save_atomic(&sidecar_path).unwrap();
 
+        // Block the next temporary write. The last good save must survive.
+        fs::create_dir(sidecar_path.with_added_extension("tmp")).unwrap();
+        assert!(file.save_atomic(&sidecar_path).is_err());
         let loaded = SidecarSaveFile::load_or_default(&sidecar_path, "SARC0002");
         assert_eq!(loaded.wallets[&OwnerId::Lucia].clean_buckme, 99_000);
         let _ = fs::remove_dir_all(&root);

@@ -18,17 +18,16 @@ use six_sdk::state::{AccessDisposition, InteriorSaveRecord, OwnerId};
 
 use crate::engine::{
     DoorPolicy, ElevatorResolution, FramePlan, InteriorsEngine, active_loot_spawns,
-    active_schedules_for_hour, evaluate_door_policy, interior_step_in_pos,
+    evaluate_door_policy, in_room, interior_step_in_pos, native_only,
 };
 use crate::stealth::{StealthEvent, StealthMachine, StealthState};
 
-pub const ENTRY_INTERACT_RADIUS_M: f32 = 8.0;
+pub const ENTRY_INTERACT_RADIUS_M: f32 = 2.5;
 pub const ELEVATOR_RADIUS_M: f32 = 14.0;
 pub const LOOT_RADIUS_M: f32 = 4.5;
 pub const PROP_INTERACT_RADIUS_M: f32 = 2.8;
 pub const FENCE_RADIUS_M: f32 = 12.0;
 pub const DOOR_INDICATOR_RADIUS_M: f32 = 12.0;
-pub const VENUE_EXIT_RADIUS_M: f32 = 35.0;
 pub const MAX_CARRY_BAG_SLOTS: usize = 8;
 
 /// Unrouted `OnFoot` RAGE 9 action hashes from `keymap_default.tsv` so custom
@@ -165,7 +164,9 @@ impl BrowserFilter {
                     | VenueCategory::GangCompound
                     | VenueCategory::IllegalShopFront
             ),
-            Self::Commercial => p.category == VenueCategory::PublicCommercial,
+            Self::Commercial => {
+                p.native_business() || p.category == VenueCategory::PublicCommercial
+            }
             Self::Residences => p.category == VenueCategory::PrivateResidence,
         }
     }
@@ -205,7 +206,16 @@ pub struct InspectorMenuState {
     pub browser_idx: usize,
     pub time_preset_idx: usize,
     pub entity_set_idx: usize,
+    rooms: RoomAccess,
 }
+
+const ROOM_ROW: usize = 8;
+const MAP_ROW: usize = ROOM_ROW + 1;
+
+mod room_access;
+use room_access::RoomAccess;
+#[cfg(test)]
+use room_access::business_rooms;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GameplayEffect {
@@ -222,7 +232,25 @@ pub enum GameplayEffect {
     PostHudNotification(String),
 }
 
+/// A live ped observation for this tick. A schedule or budget reservation
+/// does not identify a spawned ped or establish line of sight.
+#[derive(Clone, Copy)]
+pub struct Witness {
+    pub npc_id: u32,
+    pub placement_id: u32,
+    pub pos: Vec3,
+    pub role: NpcRole,
+    pub sees_player: bool,
+}
+
+impl Witness {
+    fn armed(self) -> bool {
+        matches!(self.role, NpcRole::ArmedGuard | NpcRole::GangMember)
+    }
+}
+
 pub struct WorldQueryCtx<'a> {
+    pub witnesses: &'a [Witness],
     pub active_actor: OwnerId,
     pub inside_interior_collision: bool,
     pub query_access: &'a dyn Fn(u32, OwnerId) -> AccessDisposition,
@@ -238,6 +266,7 @@ impl WorldQueryCtx<'static> {
             active_actor: OwnerId::Lucia,
             inside_interior_collision: false,
             query_access: &unclaimed_access,
+            witnesses: &[],
         }
     }
 }
@@ -264,6 +293,7 @@ pub struct GameplayController {
     pub carry_bag_items: usize,
     pub carry_bag_value: i64,
     pub active_interior: Option<u32>,
+    pub active_policy: Option<DoorPolicy>,
     pub lockpick_progress: f32,
     pub safe_crack_progress: f32,
     pub inspector: InspectorMenuState,
@@ -271,15 +301,15 @@ pub struct GameplayController {
     pub radio_states: HashMap<u32, u8>,
     pub elevator_floor_idx: HashMap<u32, usize>,
     pub radar_mode: RadarMode,
+    pub(crate) map_debug: bool,
+    pub venue_map_enabled: bool,
     legal_open_visit_pid: Option<u32>,
     prev_stealth_tag: u8,
     prev_police_dispatched: bool,
     guard_exposure_sec: f32,
     civilian_warned_in_zone: bool,
-    cached_nearest_pos: Vec3,
-    cached_nearest_valid: bool,
-    cached_nearest_cat_len: usize,
-    cached_nearest_id: Option<u32>,
+    passive_alert: bool,
+    lockpick_target: Option<u32>,
 }
 
 impl Default for GameplayController {
@@ -290,6 +320,7 @@ impl Default for GameplayController {
             carry_bag_items: 0,
             carry_bag_value: 0,
             active_interior: None,
+            active_policy: None,
             lockpick_progress: 0.0,
             safe_crack_progress: 0.0,
             inspector: InspectorMenuState::default(),
@@ -297,20 +328,30 @@ impl Default for GameplayController {
             radio_states: HashMap::new(),
             elevator_floor_idx: HashMap::new(),
             radar_mode: RadarMode::SyncF9Monitor,
+            map_debug: false,
+            venue_map_enabled: false,
             legal_open_visit_pid: None,
             prev_stealth_tag: 0,
             prev_police_dispatched: false,
             guard_exposure_sec: 0.0,
             civilian_warned_in_zone: false,
-            cached_nearest_pos: Vec3::ZERO,
-            cached_nearest_valid: false,
-            cached_nearest_cat_len: 0,
-            cached_nearest_id: None,
+            passive_alert: false,
+            lockpick_target: None,
         }
     }
 }
 
 impl GameplayController {
+    pub fn reset_for_save(&mut self, save_records: HashMap<u32, InteriorSaveRecord>) {
+        *self = Self {
+            save_records,
+            map_debug: self.map_debug,
+            venue_map_enabled: self.venue_map_enabled,
+            radar_mode: self.radar_mode,
+            ..Default::default()
+        };
+    }
+
     pub fn load_sidecar(path: &Path) -> HashMap<u32, InteriorSaveRecord> {
         fs::read_to_string(path)
             .ok()
@@ -322,17 +363,7 @@ impl GameplayController {
         records: &HashMap<u32, InteriorSaveRecord>,
         path: &Path,
     ) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
-        }
-        let json = serde_json::to_string_pretty(records)
-            .map_err(|e| format!("serialize interiors sidecar: {e}"))?;
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, json.as_bytes()).map_err(|e| format!("write tmp: {e}"))?;
-        if path.exists() {
-            let _ = fs::remove_file(path);
-        }
-        fs::rename(&tmp, path).map_err(|e| format!("rename sidecar: {e}"))
+        six_sdk::state::write_json_atomic(path, records)
     }
 
     pub fn save_sidecar(&self, path: &Path) -> Result<(), String> {
@@ -372,7 +403,7 @@ impl GameplayController {
     pub fn tick_with_ctx(
         &mut self,
         engine: &InteriorsEngine,
-        _plan: &FramePlan,
+        plan: &FramePlan,
         player_pos: Vec3,
         player_vel: Vec3,
         on_mission: bool,
@@ -391,12 +422,92 @@ impl GameplayController {
         } else if input.toggle_inspector && !input.f10_menu_open {
             self.inspector.open = !self.inspector.open;
         }
-        if input.press_x && self.carry_bag_items > 0 {
+        if !on_mission && !plan.yielded_to_mission && input.press_x && self.carry_bag_items > 0 {
             self.carry_bag_items = 0;
             self.carry_bag_value = 0;
             effects.push(GameplayEffect::PostHudNotification(
                 "Dropped contraband bag.".to_owned(),
             ));
+        }
+
+        // Resolve occupancy BEFORE ticking timers, even if there is no nearby door.
+        let on_mission = on_mission || plan.yielded_to_mission;
+        let occupied = if !on_mission && ctx.inside_interior_collision {
+            engine.occupied_interior(player_pos)
+        } else {
+            None
+        };
+        let nearest = if let Some(pid) = occupied {
+            engine
+                .profile(pid)
+                .map(|p| (pid, p.effective_entry_pos().distance(player_pos)))
+        } else {
+            self.find_nearest_interior(engine, player_pos)
+        };
+        if occupied != self.active_interior || on_mission {
+            self.stealth.on_event(StealthEvent::PlayerExitedZone);
+            self.active_interior = occupied;
+            self.legal_open_visit_pid = None;
+            self.safe_crack_progress = 0.0;
+            self.seated_anchor = None;
+            if let Some(pid) = occupied
+                && let Some(p) = engine.profile(pid)
+            {
+                let rec = self.save_records.entry(pid).or_default();
+                rec.refresh_timers(epoch_seconds);
+                let access = (ctx.query_access)(pid, ctx.active_actor);
+                let policy = evaluate_door_policy(p, hour, Some(rec), access, false);
+                if matches!(policy, DoorPolicy::OpenSilent | DoorPolicy::OwnerUnlocked) {
+                    self.legal_open_visit_pid = Some(pid);
+                }
+                if !rec.discovered && p.is_unlisted_mlo && !native_only(p) {
+                    effects.push(GameplayEffect::PostHudNotification(format!(
+                        "~y~{}~s~ discovered.",
+                        p.display_name
+                    )));
+                }
+                rec.discovered = true;
+            }
+            self.clear_passive_alert();
+        }
+        self.active_policy = None;
+        // One visibility decision for trespass, forced entry and theft.
+        let witness = occupied.and_then(|pid| {
+            let p = engine.profile(pid)?;
+            ctx.witnesses
+                .iter()
+                .copied()
+                .filter(|w| {
+                    w.sees_player
+                        && w.npc_id != 0
+                        && w.placement_id == pid
+                        && w.pos.distance(player_pos) <= if w.armed() { 7.5 } else { 8.5 }
+                        && p.rooms
+                            .iter()
+                            .any(|r| in_room(p, player_pos, r) && in_room(p, w.pos, r))
+                })
+                .max_by_key(|w| w.armed())
+        });
+        let trespass = occupied.and_then(|pid| {
+            let p = engine.profile(pid)?;
+            let rec = self.save_records.get(&pid)?;
+            let access = (ctx.query_access)(pid, ctx.active_actor);
+            let policy = evaluate_door_policy(p, hour, Some(rec), access, false);
+            self.active_policy = Some(policy.clone());
+            (self.legal_open_visit_pid != Some(pid)
+                && matches!(policy, DoorPolicy::LockedBreachable { .. }))
+            .then_some((p, policy))
+        });
+        let still_seen = witness.is_some_and(|w| match self.stealth.state {
+            StealthState::CivilianGraceWarning { caller_id, .. }
+            | StealthState::Interruptible911Call { caller_id, .. } => caller_id == w.npc_id,
+            _ => true,
+        });
+        if trespass.is_none() || !still_seen {
+            self.clear_passive_alert();
+        }
+        if on_mission {
+            self.stealth.state = StealthState::Clear;
         }
 
         // Advance stealth timers (interruptible 911 / commercial alarm).
@@ -417,105 +528,36 @@ impl GameplayController {
             ));
         }
 
-        // Locate closest interior to player.
-        let nearest = self.find_nearest_interior(engine, player_pos);
-
-        // Update active interior, unlisted MLO discovery notification, and schedule-driven stealth.
-        if let Some((pid, dist)) = nearest {
-            let inside_bounds = engine
-                .profile(pid)
-                .is_some_and(|p| p.world_aabb.distance_to_point(player_pos) <= 0.5);
-            if dist <= ENTRY_INTERACT_RADIUS_M || inside_bounds {
-                if self.active_interior != Some(pid) {
-                    self.active_interior = Some(pid);
-                    self.legal_open_visit_pid = None;
-                    self.guard_exposure_sec = 0.0;
-                    self.civilian_warned_in_zone = false;
-                    let rec = self.save_records.entry(pid).or_default();
-                    rec.discovered = true;
-                    rec.refresh_timers(epoch_seconds);
-                    if let Some(p) = engine.profile(pid) {
-                        let access = (ctx.query_access)(pid, ctx.active_actor);
-                        let policy = evaluate_door_policy(p, hour, Some(rec), access, on_mission);
-                        if matches!(policy, DoorPolicy::OpenSilent | DoorPolicy::OwnerUnlocked) {
-                            self.legal_open_visit_pid = Some(pid);
-                        }
-                        if p.is_unlisted_mlo {
-                            effects.push(GameplayEffect::PostHudNotification(format!(
-                                "~y~{}~s~ discovered.",
-                                p.display_name
-                            )));
-                        }
-                    }
-                }
-            } else if dist > VENUE_EXIT_RADIUS_M && self.active_interior.is_some() {
-                self.active_interior = None;
-                self.legal_open_visit_pid = None;
-                self.stealth.on_event(StealthEvent::PlayerExitedZone);
-                self.prev_police_dispatched = false;
-                self.guard_exposure_sec = 0.0;
-                self.civilian_warned_in_zone = false;
-                self.lockpick_progress = 0.0;
-                self.safe_crack_progress = 0.0;
-            }
-        }
-
-        // Schedule-driven witness/guard detection while trespassing inside a non-open interior.
-        if !on_mission
-            && let Some((pid, dist)) = nearest
-            && let Some(profile) = engine.profile(pid)
-            && (dist <= 14.0 || profile.world_aabb.distance_to_point(player_pos) <= 0.5)
-        {
-            let rec_snap = self.save_records.get(&pid).cloned().unwrap_or_default();
-            let access = (ctx.query_access)(pid, ctx.active_actor);
-            let policy = evaluate_door_policy(profile, hour, Some(&rec_snap), access, on_mission);
-            let door_forced = (rec_snap.forced_doors_mask & 1) != 0;
-            let balcony_bypass = is_balcony_bypass_active(profile, &policy, player_pos);
-            if balcony_bypass && self.stealth.state == StealthState::Clear {
+        if let Some((profile, policy)) = trespass {
+            if is_balcony_bypass_active(profile, &policy, player_pos) {
                 self.stealth.on_event(StealthEvent::UnlockedBalconyEntry);
             }
-            let legal_visit = self.legal_open_visit_pid == Some(pid);
-            let trespassing = !legal_visit
-                && !matches!(policy, DoorPolicy::OpenSilent | DoorPolicy::OwnerUnlocked)
-                && (door_forced || balcony_bypass || ctx.inside_interior_collision);
-            if trespassing {
-                let on_shift = active_schedules_for_hour(
-                    profile,
-                    hour,
-                    rec_snap.security_heat_tier > 0,
-                );
-                let mut closest_guard_d2 = f32::MAX;
-                let mut closest_civ_d2 = f32::MAX;
-                for s in &on_shift {
-                    let d2 = s.spawn_pos.dist_sq_2d(player_pos);
-                    if matches!(s.role, NpcRole::ArmedGuard | NpcRole::GangMember) {
-                        closest_guard_d2 = closest_guard_d2.min(d2);
-                    } else {
-                        closest_civ_d2 = closest_civ_d2.min(d2);
-                    }
-                }
-                if closest_guard_d2 < f32::MAX {
-                    if player_vel.length() > 3.5 {
+            let guard = witness.is_some_and(Witness::armed);
+            if !guard {
+                self.guard_exposure_sec = 0.0;
+            }
+            if matches!(
+                self.stealth.state,
+                StealthState::Clear | StealthState::UndetectedStealth
+            ) {
+                if guard {
+                    self.guard_exposure_sec += dt;
+                    if player_vel.length() > 3.5 || self.guard_exposure_sec >= 1.5 {
+                        self.passive_alert = true;
                         self.stealth.on_event(StealthEvent::SpottedByArmedGuard);
-                    } else if closest_guard_d2 <= 7.5 * 7.5 {
-                        self.guard_exposure_sec += dt;
-                        if self.guard_exposure_sec >= 1.5 {
-                            self.stealth.on_event(StealthEvent::SpottedByArmedGuard);
-                        }
                     }
-                } else if closest_civ_d2 < f32::MAX
+                } else if let Some(w) = witness
                     && !self.civilian_warned_in_zone
-                    && (player_vel.length() > 3.8 || closest_civ_d2 <= 8.5 * 8.5)
                 {
+                    self.passive_alert = true;
                     self.civilian_warned_in_zone = true;
                     self.stealth
-                        .on_event(StealthEvent::SpottedByCivilian { npc_id: 1 });
+                        .on_event(StealthEvent::SpottedByCivilian { npc_id: w.npc_id });
                 }
             }
         }
 
-        // Handle [F7/F8] Inspector Menu navigation if open.
-        if self.inspector.open && !input.f10_menu_open {
+        if self.inspector.open && !input.f10_menu_open && !on_mission {
             self.handle_inspector_input(
                 engine,
                 nearest.map(|(pid, _)| pid),
@@ -525,6 +567,23 @@ impl GameplayController {
                 &mut effects,
             );
         }
+        let room_label = if self.inspector.open {
+            let site = nearest.and_then(|(pid, distance)| {
+                let nearby = !ctx.inside_interior_collision && distance <= 12.0;
+                engine
+                    .profile(pid)
+                    .filter(|_| occupied == Some(pid) || nearby)
+            });
+            let controls =
+                (self.inspector.selected_row == ROOM_ROW && !input.f10_menu_open).then_some(input);
+            Some(
+                self.inspector
+                    .rooms
+                    .update(site, player_pos, on_mission, controls, &mut effects),
+            )
+        } else {
+            None
+        };
 
         // Context prompts & interactions (when dev inspector is closed).
         let mut native_prompt: Option<String> = None;
@@ -549,13 +608,16 @@ impl GameplayController {
             if native_prompt.is_none()
                 && let Some((pid, dist)) = nearest
                 && let Some(profile) = engine.profile(pid)
+                && !native_only(profile)
+                && (!ctx.inside_interior_collision || occupied == Some(pid))
             {
                 let rec_snapshot = self.save_records.get(&pid).cloned().unwrap_or_default();
                 let access = (ctx.query_access)(pid, ctx.active_actor);
                 let policy =
                     evaluate_door_policy(profile, hour, Some(&rec_snapshot), access, on_mission);
                 let door_forced = (rec_snapshot.forced_doors_mask & 1) != 0;
-                let balcony_unlocked = is_balcony_bypass_active(profile, &policy, player_pos);
+                let balcony_unlocked =
+                    occupied == Some(pid) && is_balcony_bypass_active(profile, &policy, player_pos);
                 let door_open = door_forced
                     || balcony_unlocked
                     || self.legal_open_visit_pid == Some(pid)
@@ -563,6 +625,7 @@ impl GameplayController {
 
                 // 1. Fence / Pawn shop cash-out has top priority when carrying loot inside an open fence.
                 if self.carry_bag_value > 0
+                    && occupied == Some(pid)
                     && profile.is_fence_or_pawn
                     && door_open
                     && dist <= FENCE_RADIUS_M
@@ -584,7 +647,8 @@ impl GameplayController {
                     }
                 }
                 // 2. Native inline elevator floor cycling & ride.
-                else if dist <= ELEVATOR_RADIUS_M
+                else if occupied == Some(pid)
+                    && dist <= ELEVATOR_RADIUS_M
                     && let ElevatorResolution::SyntheticFloorPicker(stops) =
                         engine.resolve_elevator_mode(profile)
                     && !stops.is_empty()
@@ -623,6 +687,10 @@ impl GameplayController {
                         balcony_bypass_open,
                     } = policy
                 {
+                    if self.lockpick_target != Some(pid) {
+                        self.lockpick_progress = 0.0;
+                        self.lockpick_target = Some(pid);
+                    }
                     at_locked_door = true;
                     let bypass_hint = if balcony_bypass_open {
                         "  (Balcony Open)"
@@ -633,24 +701,14 @@ impl GameplayController {
                         self.lockpick_progress = 0.0;
                         let rec = self.save_records.entry(pid).or_default();
                         rec.forced_doors_mask |= 1;
+                        self.passive_alert = false;
                         self.stealth.on_event(StealthEvent::LoudForceEntry {
                             has_commercial_alarm: profile.has_commercial_alarm,
                         });
-                        let on_shift = active_schedules_for_hour(
-                            profile,
-                            hour,
-                            rec.security_heat_tier > 0,
-                        );
-                        if on_shift
-                            .iter()
-                            .any(|s| matches!(s.role, NpcRole::ArmedGuard | NpcRole::GangMember))
+                        if !profile.has_commercial_alarm
+                            && let Some(w) = witness
                         {
-                            self.stealth.on_event(StealthEvent::SpottedByArmedGuard);
-                        } else if !on_shift.is_empty() {
-                            self.stealth
-                                .on_event(StealthEvent::SpottedByCivilian { npc_id: 1 });
-                            self.stealth
-                                .on_event(StealthEvent::SpottedByCivilian { npc_id: 1 });
+                            self.witnessed_crime(w);
                         }
                         if !ctx.inside_interior_collision {
                             effects.push(GameplayEffect::SetPlayerPose(
@@ -675,6 +733,7 @@ impl GameplayController {
                             rec.forced_doors_mask |= 1;
                             self.stealth.on_event(StealthEvent::QuietLockpickEntry);
                             if profile.has_commercial_alarm && difficulty_tier >= 2 {
+                                self.passive_alert = false;
                                 self.stealth.on_event(StealthEvent::CommercialAlarmTripped);
                             }
                             effects.push(GameplayEffect::PostHudNotification(
@@ -690,11 +749,11 @@ impl GameplayController {
                     }
                 }
                 // 4. Looting, Safe cracking, Diegetic Furniture, and Threshold Step-In when open.
-                else if door_open {
+                else if door_open && occupied == Some(pid) {
                     let avail = active_loot_spawns(profile, Some(&rec_snapshot));
                     if let Some((best_loot, _)) = avail
                         .into_iter()
-                        .map(|l| (l, l.pos.dist_sq_2d(player_pos)))
+                        .map(|l| (l, (l.pos - player_pos).length_sq()))
                         .filter(|(_, d2)| *d2 <= LOOT_RADIUS_M * LOOT_RADIUS_M)
                         .min_by(|a, b| a.1.total_cmp(&b.1))
                     {
@@ -724,7 +783,7 @@ impl GameplayController {
                                         best_loot.kind,
                                         best_loot.base_value,
                                         true,
-                                        hour,
+                                        witness,
                                         epoch_seconds,
                                         profile,
                                         player_vel,
@@ -762,7 +821,7 @@ impl GameplayController {
                                     best_loot.kind,
                                     best_loot.base_value,
                                     false,
-                                    hour,
+                                    witness,
                                     epoch_seconds,
                                     profile,
                                     player_vel,
@@ -774,7 +833,7 @@ impl GameplayController {
                     } else if let Some((anchor, _)) = profile
                         .prop_anchors
                         .iter()
-                        .map(|a| (a, a.pos.dist_sq_2d(player_pos)))
+                        .map(|a| (a, (a.pos - player_pos).length_sq()))
                         .filter(|(_, d2)| *d2 <= PROP_INTERACT_RADIUS_M * PROP_INTERACT_RADIUS_M)
                         .min_by(|a, b| a.1.total_cmp(&b.1))
                     {
@@ -840,18 +899,29 @@ impl GameplayController {
                                 }
                             }
                         }
-                    } else if !ctx.inside_interior_collision && dist <= 3.0 {
-                        prompt_uses_interact = true;
-                        native_prompt = Some(format!("~INPUT_LOOT~ Enter {}", profile.display_name));
-                        if input.press_e {
-                            effects.push(GameplayEffect::SetPlayerPose(
-                                interior_step_in_pos(profile),
-                                0.0,
-                            ));
-                        }
+                    }
+                } else if door_open
+                    && !profile.native_business()
+                    && !ctx.inside_interior_collision
+                    && dist <= ENTRY_INTERACT_RADIUS_M
+                {
+                    prompt_uses_interact = true;
+                    native_prompt = Some(format!("~INPUT_LOOT~ Enter {}", profile.display_name));
+                    if input.press_e {
+                        effects.push(GameplayEffect::SetPlayerPose(
+                            interior_step_in_pos(profile),
+                            0.0,
+                        ));
                     }
                 }
             }
+        }
+        if !at_locked_door {
+            self.lockpick_target = None;
+            self.lockpick_progress = 0.0;
+        }
+        if !at_safe {
+            self.safe_crack_progress = 0.0;
         }
 
         // Priority override for interruptible 911 witness call + transition-only stealth notifications.
@@ -877,7 +947,7 @@ impl GameplayController {
         if stealth_tag != self.prev_stealth_tag {
             self.prev_stealth_tag = stealth_tag;
             match self.stealth.state {
-                StealthState::CivilianGraceWarning { remaining_sec } => {
+                StealthState::CivilianGraceWarning { remaining_sec, .. } => {
                     effects.push(GameplayEffect::PostHudNotification(format!(
                         "~y~Trespassing~s~ — leave within {:.0}s.",
                         remaining_sec.ceil()
@@ -914,7 +984,7 @@ impl GameplayController {
 
         // Build context-scoped PAD::* watched actions (empty in idle freeroam!).
         let mut watched_actions = Vec::new();
-        if self.carry_bag_items > 0 {
+        if !on_mission && self.carry_bag_items > 0 {
             let prompt_has_drop = native_prompt
                 .as_deref()
                 .is_some_and(|p| p.contains("INPUT_SWITCH_SHOULDER"));
@@ -936,14 +1006,10 @@ impl GameplayController {
                 ..Default::default()
             });
         }
-        let near_for_input = self.seated_anchor.is_some()
-            || nearest.is_some_and(|(pid, dist)| {
-                dist <= ELEVATOR_RADIUS_M
-                    || engine
-                        .profile(pid)
-                        .is_some_and(|p| p.world_aabb.distance_to_point(player_pos) <= 0.5)
-            });
-        if !on_mission && !self.inspector.open && near_for_input {
+        if !on_mission
+            && !self.inspector.open
+            && (prompt_uses_interact || at_locked_door || at_safe)
+        {
             watched_actions.push(WatchedActionV1 {
                 action_hash: ACTION_INTERACT,
                 suppress_vanilla: prompt_uses_interact,
@@ -986,7 +1052,7 @@ impl GameplayController {
             }
         }
 
-        if self.inspector.open && !input.f10_menu_open {
+        if self.inspector.open && !input.f10_menu_open && !on_mission {
             for &action_hash in INSPECTOR_SUPPRESS_ACTIONS {
                 watched_actions.push(WatchedActionV1 {
                     action_hash,
@@ -1016,12 +1082,23 @@ impl GameplayController {
         };
 
         let inspector_lines = if self.inspector.open {
-            self.build_inspector_lines(
+            let mut lines = self.build_inspector_lines(
                 engine,
                 player_pos,
                 nearest.map(|(pid, _)| pid),
                 ctx.active_actor,
-            )
+            );
+            if let Some(label) = room_label {
+                lines.push((label, self.inspector.selected_row == ROOM_ROW));
+            }
+            if self.map_debug {
+                let state = if self.venue_map_enabled { "On" } else { "Off" };
+                lines.push((
+                    format!("Venue Map: < {state} >"),
+                    self.inspector.selected_row == MAP_ROW,
+                ));
+            }
+            lines
         } else {
             Vec::new()
         };
@@ -1051,7 +1128,7 @@ impl GameplayController {
         kind: LootKind,
         base_value: u32,
         is_safe: bool,
-        hour: u8,
+        witness: Option<Witness>,
         epoch_seconds: i64,
         profile: &InteriorProfile,
         player_vel: Vec3,
@@ -1094,55 +1171,49 @@ impl GameplayController {
             }
         }
 
-        let on_shift = active_schedules_for_hour(profile, hour, heat > 0);
         if is_safe && heat >= 2 && profile.has_commercial_alarm {
+            self.passive_alert = false;
             self.stealth.on_event(StealthEvent::CommercialAlarmTripped);
-        } else if !on_shift.is_empty()
+        } else if let Some(w) = witness
             && (player_vel.length() > 4.5
                 || profile.category == VenueCategory::PublicCommercial
                 || profile.category == VenueCategory::HighSecurityBank)
         {
-            if on_shift
-                .iter()
-                .any(|s| matches!(s.role, NpcRole::ArmedGuard | NpcRole::GangMember))
-            {
-                self.stealth.on_event(StealthEvent::SpottedByArmedGuard);
-            } else {
-                // Ensure civilian sighting escalates to interruptible 911 call on repeat/crime.
-                self.stealth
-                    .on_event(StealthEvent::SpottedByCivilian { npc_id: 1 });
-                self.stealth
-                    .on_event(StealthEvent::SpottedByCivilian { npc_id: 1 });
-            }
+            self.witnessed_crime(w);
         }
     }
 
-    fn find_nearest_interior(&mut self, engine: &InteriorsEngine, pos: Vec3) -> Option<(u32, f32)> {
-        let cat_len = engine.catalog().interiors.len();
-        if self.cached_nearest_valid
-            && self.cached_nearest_cat_len == cat_len
-            && (pos - self.cached_nearest_pos).length_sq() < 0.25
-        {
-            return self.cached_nearest_id.and_then(|pid| {
-                let p = engine.profile(pid)?;
-                let d = p.effective_entry_pos().dist_sq_2d(pos).sqrt();
-                Some((pid, d))
-            });
+    fn witnessed_crime(&mut self, w: Witness) {
+        self.passive_alert = false;
+        if w.armed() {
+            self.stealth.on_event(StealthEvent::SpottedByArmedGuard);
+        } else {
+            self.stealth
+                .on_event(StealthEvent::WitnessedCrime { npc_id: w.npc_id });
         }
-        let cands = engine.nearby_candidates(pos, 180.0);
-        let res = cands
+    }
+
+    fn clear_passive_alert(&mut self) {
+        self.guard_exposure_sec = 0.0;
+        self.civilian_warned_in_zone = false;
+        // Deliberate breaches and witnessed theft can still bring the police.
+        if self.passive_alert {
+            self.stealth.state = StealthState::Clear;
+            self.passive_alert = false;
+        }
+    }
+
+    fn find_nearest_interior(&self, engine: &InteriorsEngine, pos: Vec3) -> Option<(u32, f32)> {
+        engine
+            .nearby_candidates(pos, 180.0)
             .into_iter()
             .filter_map(|pid| {
-                let p = engine.profile(pid)?;
-                let d2 = p.effective_entry_pos().dist_sq_2d(pos);
-                Some((pid, d2.sqrt()))
+                Some((
+                    pid,
+                    engine.profile(pid)?.effective_entry_pos().distance(pos),
+                ))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        self.cached_nearest_pos = pos;
-        self.cached_nearest_valid = true;
-        self.cached_nearest_cat_len = cat_len;
-        self.cached_nearest_id = res.map(|(pid, _)| pid);
-        res
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     fn filtered_interiors<'a>(&self, engine: &'a InteriorsEngine) -> Vec<&'a InteriorProfile> {
@@ -1170,11 +1241,11 @@ impl GameplayController {
         input: &UiInputSnapshot,
         effects: &mut Vec<GameplayEffect>,
     ) {
-        const ROW_COUNT: usize = 8;
+        let row_count = ROOM_ROW + 1 + usize::from(self.map_debug);
         if input.nav_up {
             self.inspector.selected_row = self.inspector.selected_row.saturating_sub(1);
         }
-        if input.nav_down && self.inspector.selected_row + 1 < ROW_COUNT {
+        if input.nav_down && self.inspector.selected_row + 1 < row_count {
             self.inspector.selected_row += 1;
         }
         if input.nav_back {
@@ -1252,7 +1323,8 @@ impl GameplayController {
             4 => {
                 if input.nav_confirm {
                     effects.push(GameplayEffect::SetWantedLevel(0));
-                    self.stealth.on_event(StealthEvent::PlayerExitedZone);
+                    self.stealth.state = StealthState::Clear;
+                    self.clear_passive_alert();
                     self.prev_police_dispatched = false;
                 }
             }
@@ -1310,6 +1382,11 @@ impl GameplayController {
                 };
                 effects.push(GameplayEffect::SetActiveActor(next as u8));
             }
+            MAP_ROW
+                if self.map_debug && (input.nav_left || input.nav_right || input.nav_confirm) =>
+            {
+                self.venue_map_enabled = !self.venue_map_enabled;
+            }
             _ => {}
         }
     }
@@ -1360,8 +1437,14 @@ impl GameplayController {
             (format!("Time: < {} > [Enter]", preset.label()), self.inspector.selected_row == 3),
             ("Clear Wanted Level [Enter]".to_owned(), self.inspector.selected_row == 4),
             (es_line, self.inspector.selected_row == 5),
-            (format!("Debug Radar [F9]: < {radar_label} >"), self.inspector.selected_row == 6),
-            (format!("Active Protagonist: < {actor_label} >"), self.inspector.selected_row == 7),
+            (
+                format!("Debug Radar [F9]: < {radar_label} >"),
+                self.inspector.selected_row == 6,
+            ),
+            (
+                format!("Active Protagonist: < {actor_label} >"),
+                self.inspector.selected_row == 7,
+            ),
         ]
     }
 
@@ -1411,7 +1494,7 @@ impl GameplayController {
                 continue;
             };
             let ep = p.effective_entry_pos();
-            if (ep.z - player_pos.z).abs() > 6.0 {
+            if native_only(p) || p.native_business() || (ep.z - player_pos.z).abs() > 3.0 {
                 continue;
             }
             let d = ep.dist_sq_2d(player_pos).sqrt();
@@ -1494,7 +1577,35 @@ mod tests {
     use six_sdk::catalog::{ElevatorFloorStop, ElevatorPriority, InteriorCatalog, LootSpawn};
     use six_sdk::math::{Aabb3, PlacementTransform};
 
+    const JANITOR: Witness = Witness {
+        npc_id: 77,
+        placement_id: 1,
+        pos: Vec3 {
+            x: 100.0,
+            y: 100.0,
+            z: 5.0,
+        },
+        role: NpcRole::Janitor,
+        sees_player: true,
+    };
+
+    fn indoors() -> WorldQueryCtx<'static> {
+        WorldQueryCtx {
+            inside_interior_collision: true,
+            ..WorldQueryCtx::unclaimed()
+        }
+    }
+
     fn test_catalog() -> InteriorCatalog {
+        let room = six_sdk::catalog::RoomProfile {
+            name_hash: 99,
+            room_key_hash: 1,
+            local_aabb: Aabb3 {
+                min: Vec3::new(-5.0, -4.0, -1.0),
+                max: Vec3::new(6.0, 4.0, 5.0),
+            },
+            restricted: false,
+        };
         let shop_pos = Vec3::new(100.0, 100.0, 5.0);
         let pawn_pos = Vec3::new(300.0, 100.0, 5.0);
         let shop = InteriorProfile {
@@ -1526,7 +1637,7 @@ mod tests {
             }],
             entity_sets: vec![0xBEEF_0001],
             conflicting_entity_sets: Vec::new(),
-            rooms: Vec::new(),
+            rooms: vec![room.clone()],
             prop_anchors: Vec::new(),
             loot_spawns: vec![
                 LootSpawn {
@@ -1578,7 +1689,7 @@ mod tests {
             elevator_stops: Vec::new(),
             entity_sets: Vec::new(),
             conflicting_entity_sets: Vec::new(),
-            rooms: Vec::new(),
+            rooms: vec![room.clone()],
             prop_anchors: Vec::new(),
             loot_spawns: Vec::new(),
             npc_schedules: Vec::new(),
@@ -1589,6 +1700,8 @@ mod tests {
             interiors: vec![shop, pawn],
         }
     }
+
+    mod occupancy;
 
     #[test]
     fn full_end_to_end_lockpick_loot_witness_fence_and_inspector_flow() {
@@ -1621,7 +1734,7 @@ mod tests {
         assert_eq!(ctrl.save_records[&1].forced_doors_mask, 1);
 
         // 2. Press [E] to loot Jewelry ($3,500) -> witness starts 911 call -> press [R] to silence.
-        let (hud, _) = ctrl.tick(
+        let (hud, _) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             shop_pos,
@@ -1635,17 +1748,21 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &WorldQueryCtx {
+                witnesses: &[JANITOR],
+                ..indoors()
+            },
         );
         assert_eq!(hud.carry_bag_value, 3_500);
         assert_eq!(
             ctrl.stealth.state,
             StealthState::Interruptible911Call {
-                caller_id: 1,
+                caller_id: 77,
                 remaining_sec: 5.0
             }
         );
 
-        let _ = ctrl.tick(
+        let _ = ctrl.tick_with_ctx(
             &engine,
             &plan,
             shop_pos,
@@ -1659,12 +1776,13 @@ mod tests {
                 press_r: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert_eq!(ctrl.stealth.state, StealthState::UndetectedStealth);
 
         // 3. Walk to Zenon's Pawn Shop (300, 100, 5) and press [E] to fence stolen goods.
         let pawn_pos = Vec3::new(300.0, 100.0, 5.0);
-        let (_, eff) = ctrl.tick(
+        let (_, eff) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             pawn_pos,
@@ -1678,6 +1796,7 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert!(eff.contains(&GameplayEffect::CreditDirtyCash(3_500)));
         assert_eq!(ctrl.carry_bag_value, 0);
@@ -1811,7 +1930,7 @@ mod tests {
 
         // 1. Balcony/roof approach at elevated Z -> unlocks without lockpick + UndetectedStealth.
         let balcony_pos = Vec3::new(100.0, 100.0, 9.0);
-        let (hud, _) = ctrl.tick(
+        let (hud, _) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             balcony_pos,
@@ -1822,12 +1941,13 @@ mod tests {
             0.05,
             0,
             &UiInputSnapshot::default(),
+            &indoors(),
         );
         assert!(hud.native_prompt.is_some());
         assert_eq!(ctrl.stealth.state, StealthState::UndetectedStealth);
 
         // 2. Empty off-hours room -> looting jewelry stays undetected (no psychic 911).
-        let (_, _) = ctrl.tick(
+        let (_, _) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             shop_pos,
@@ -1841,6 +1961,7 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert_eq!(ctrl.stealth.state, StealthState::UndetectedStealth);
 
@@ -1901,6 +2022,8 @@ mod tests {
                 base_value: 7_000,
             },
         ];
+        cat.interiors[0].world_aabb.max.x = 116.0;
+        cat.interiors[0].rooms[0].local_aabb.max.x = 16.0;
         cat.interiors[0].prop_anchors = vec![
             six_sdk::catalog::PropAnchor {
                 kind: PropInteractionKind::Sit,
@@ -1922,7 +2045,7 @@ mod tests {
         ctrl.save_records.entry(1).or_default().forced_doors_mask |= 1;
 
         // LooseCash credits immediately with 0 carry bag slots used.
-        let (_, cash_eff) = ctrl.tick(
+        let (_, cash_eff) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             shop_pos,
@@ -1936,12 +2059,13 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert!(cash_eff.contains(&GameplayEffect::CreditDirtyCash(1_250)));
         assert_eq!(ctrl.carry_bag_items, 0);
 
         // MedicalSnack heals immediately.
-        let (_, med_eff) = ctrl.tick(
+        let (_, med_eff) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             Vec3::new(102.0, 100.0, 5.0),
@@ -1955,12 +2079,13 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert!(med_eff.contains(&GameplayEffect::HealPlayer));
         assert_eq!(ctrl.carry_bag_items, 0);
 
         // DrugBrick fills carry bag, [X] drops it.
-        let _ = ctrl.tick(
+        let _ = ctrl.tick_with_ctx(
             &engine,
             &plan,
             Vec3::new(104.0, 100.0, 5.0),
@@ -1974,9 +2099,10 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert_eq!(ctrl.carry_bag_items, 1);
-        let _ = ctrl.tick(
+        let _ = ctrl.tick_with_ctx(
             &engine,
             &plan,
             Vec3::new(104.0, 100.0, 5.0),
@@ -1990,11 +2116,12 @@ mod tests {
                 press_x: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert_eq!(ctrl.carry_bag_items, 0);
 
         // Sit Down -> Stand Up; SleepBed -> +6h & HealPlayer.
-        let (_, sit_eff) = ctrl.tick(
+        let (_, sit_eff) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             Vec3::new(110.0, 100.0, 5.0),
@@ -2008,6 +2135,7 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert!(sit_eff.contains(&GameplayEffect::SetPlayerPose(
             Vec3::new(110.0, 100.0, 5.0),
@@ -2015,7 +2143,7 @@ mod tests {
         )));
         assert!(ctrl.seated_anchor.is_some());
 
-        let (_, bed_eff) = ctrl.tick(
+        let (_, bed_eff) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             Vec3::new(114.0, 100.0, 5.0),
@@ -2029,6 +2157,7 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert!(bed_eff.contains(&GameplayEffect::SetTimeOfDay(18, 0, 0)));
         assert!(bed_eff.contains(&GameplayEffect::HealPlayer));
@@ -2048,6 +2177,7 @@ mod tests {
             active_actor: OwnerId::Jason,
             inside_interior_collision: false,
             query_access: &|_pid, _actor| AccessDisposition::OwnerFullAccess,
+            witnesses: &[],
         };
 
         // Owned venue at 02:00 night grants OwnerUnlocked + threshold step-in prompt.
@@ -2070,7 +2200,27 @@ mod tests {
         );
         assert!(hud.visible);
         assert!(!hud.discovery_radar_lines.is_empty());
-        assert!(hud.discovery_radar_lines[0].contains("Vice Jewelry"));
+        assert!(!hud.discovery_radar_lines[0].contains("Vice Jewelry"));
+        let (inside, _) = ctrl.tick_with_ctx(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            2,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot {
+                perf_monitor: PerfMonitorState::Simple,
+                ..Default::default()
+            },
+            &WorldQueryCtx {
+                inside_interior_collision: true,
+                ..owned_ctx
+            },
+        );
+        assert!(inside.discovery_radar_lines[0].contains("Vice Jewelry"));
         assert!(eff
             .iter()
             .any(|e| matches!(e, GameplayEffect::SetPlayerPose(_, _))));
@@ -2126,7 +2276,7 @@ mod tests {
 
         // 3. Unlisted shop (#1, is_unlisted_mlo = true) at night -> entry notification + Locked indicator + ~INPUT_*~ elevator cycling.
         let shop_pos = Vec3::new(100.0, 100.0, 5.0);
-        let (shop_hud, shop_eff) = ctrl.tick(
+        let (shop_hud, shop_eff) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             shop_pos,
@@ -2140,12 +2290,26 @@ mod tests {
                 cycle_floor: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert!(shop_eff
             .iter()
             .any(|e| matches!(e, GameplayEffect::PostHudNotification(s) if s.contains("discovered"))));
-        assert_eq!(shop_hud.door_indicators.len(), 1);
-        assert_eq!(shop_hud.door_indicators[0].state, 1);
+        assert!(shop_hud.door_indicators.is_empty());
+        let (outside, _) = ctrl.tick(
+            &engine,
+            &plan,
+            shop_pos,
+            Vec3::ZERO,
+            false,
+            2,
+            1_000_000,
+            0.05,
+            0,
+            &UiInputSnapshot::default(),
+        );
+        assert_eq!(outside.door_indicators.len(), 1);
+        assert_eq!(outside.door_indicators[0].state, 1);
         let prompt = shop_hud.native_prompt.as_deref().unwrap_or("");
         assert!(prompt.contains("~INPUT_LOOT~"));
         assert!(prompt.contains("~INPUT_REVEAL_HUD~"));
@@ -2163,7 +2327,7 @@ mod tests {
 
         // Enter during open hours (12:00) and loot jewelry -> security_heat_tier rises,
         // but legal_open_visit_pid keeps door_open == true so prompt doesn't flip to LockedBreachable.
-        let (hud, _) = ctrl.tick(
+        let (hud, _) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             shop_pos,
@@ -2177,10 +2341,11 @@ mod tests {
                 press_e: true,
                 ..Default::default()
             },
+            &indoors(),
         );
         assert_eq!(ctrl.carry_bag_items, 1);
         assert!(ctrl.save_records[&1].security_heat_tier > 0);
-        let (after_hud, _) = ctrl.tick(
+        let (after_hud, _) = ctrl.tick_with_ctx(
             &engine,
             &plan,
             shop_pos,
@@ -2191,6 +2356,7 @@ mod tests {
             0.05,
             0,
             &UiInputSnapshot::default(),
+            &indoors(),
         );
         assert!(!after_hud
             .native_prompt

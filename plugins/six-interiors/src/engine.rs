@@ -21,10 +21,42 @@ pub const MAX_LOOKAHEAD_SHIFT_M: f32 = 160.0;
 pub const POST_MISSION_GRACE_SEC: f32 = 5.0;
 pub const MAX_ACTIVE_MOD_NPCS: usize = 20;
 pub const MAX_ACTIVE_MOD_PROPS: usize = 32;
+pub const LIMBO_JOAAT: u32 = 0xE69E_4C84;
+
+/// Room boxes are in model space. The world AABB includes rotated corners,
+/// empty gaps, and the exterior "limbo" room, so use it only for broad phase.
+pub fn in_room(profile: &InteriorProfile, pos: Vec3, room: &six_sdk::catalog::RoomProfile) -> bool {
+    let tr = profile.transform;
+    if room.name_hash == LIMBO_JOAAT
+        || room.name_hash == 0
+        || !(tr.scale_xy > 0.0 && tr.scale_z > 0.0)
+    {
+        return false;
+    }
+    let p = tr.rot.rotate_vec3(pos - tr.pos);
+    let b = room.local_aabb;
+    // Leave a small strip at walls and thresholds. Never pad through floors.
+    const INSET: f32 = 0.35;
+    p.x > b.min.x * tr.scale_xy + INSET
+        && p.x < b.max.x * tr.scale_xy - INSET
+        && p.y > b.min.y * tr.scale_xy + INSET
+        && p.y < b.max.y * tr.scale_xy - INSET
+        && p.z > b.min.z * tr.scale_z
+        && p.z < b.max.z * tr.scale_z
+}
+
+pub fn native_only(p: &InteriorProfile) -> bool {
+    p.preserve_native_keypad
+        || matches!(
+            p.category,
+            VenueCategory::KeypadGarage | VenueCategory::UnknownUnlisted
+        )
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoorPolicy {
     YieldedToMission,
+    Unmanaged,
     PreservedNativeKeypad,
     OwnerUnlocked,
     OpenSilent,
@@ -103,7 +135,29 @@ impl InteriorsEngine {
         self.last_reload_stamp = Some(stamp);
     }
 
-    pub fn rebuild_index(&mut self, catalog: InteriorCatalog) {
+    pub fn rebuild_index(&mut self, mut catalog: InteriorCatalog) {
+        // Also protect legacy catalogs and elevators targeting native-only doors.
+        let unmanaged: BTreeSet<_> = catalog
+            .interiors
+            .iter()
+            .filter(|p| native_only(p))
+            .map(|p| p.placement_id)
+            .collect();
+        for p in &mut catalog.interiors {
+            if p.native_business() || native_only(p) {
+                p.has_commercial_alarm = false;
+                p.npc_schedules.clear();
+                p.prop_anchors.clear();
+                p.loot_spawns.clear();
+            }
+            if native_only(p) {
+                p.entity_sets.clear();
+                p.elevator_stops.clear();
+            } else {
+                p.elevator_stops
+                    .retain(|s| !unmanaged.contains(&s.target_placement_id));
+            }
+        }
         let mut grid = SpatialGrid2D::new(128.0);
         let mut by_placement = HashMap::with_capacity(catalog.interiors.len());
         for (idx, p) in catalog.interiors.iter().enumerate() {
@@ -124,6 +178,17 @@ impl InteriorsEngine {
 
     pub fn catalog(&self) -> &InteriorCatalog {
         &self.catalog
+    }
+
+    /// A global collision flag cannot tell two overlapping placements apart.
+    /// Ambiguous positions grant neither placement permission to report a crime.
+    pub fn occupied_interior(&self, pos: Vec3) -> Option<u32> {
+        let mut hits = self.nearby_candidates(pos, 0.0).into_iter().filter(|&pid| {
+            self.profile(pid)
+                .is_some_and(|p| p.rooms.iter().any(|r| in_room(p, pos, r)))
+        });
+        let first = hits.next()?;
+        hits.next().is_none().then_some(first)
     }
 
     pub fn nearby_candidates(&self, pos: Vec3, radius_m: f32) -> Vec<u32> {
@@ -383,8 +448,14 @@ pub fn evaluate_door_policy(
     if mission_yielding {
         return DoorPolicy::YieldedToMission;
     }
-    if profile.preserve_native_keypad {
+    if profile.preserve_native_keypad || profile.category == VenueCategory::KeypadGarage {
         return DoorPolicy::PreservedNativeKeypad;
+    }
+    if profile.native_business() {
+        return DoorPolicy::OpenSilent;
+    }
+    if profile.category == VenueCategory::UnknownUnlisted {
+        return DoorPolicy::Unmanaged;
     }
     match access {
         AccessDisposition::OwnerFullAccess | AccessDisposition::GuestKeyAccess => {
@@ -402,13 +473,18 @@ pub fn evaluate_door_policy(
     let heat = save_rec.map_or(0, |r| r.security_heat_tier);
     match profile.category {
         VenueCategory::PublicCommercial
+            if profile.open_hour == profile.close_hour && !profile.has_commercial_alarm =>
+        {
+            DoorPolicy::OpenSilent
+        }
+        VenueCategory::PublicCommercial | VenueCategory::HighSecurityBank
             if heat == 0 && is_open_hour(profile.open_hour, profile.close_hour, hour) =>
         {
             DoorPolicy::OpenSilent
         }
         VenueCategory::HighSecurityBank | VenueCategory::GangCompound => {
             DoorPolicy::LockedBreachable {
-                difficulty_tier: 3.min(2 + heat),
+                difficulty_tier: 2u8.saturating_add(heat).min(3),
                 balcony_bypass_open: profile.has_balcony_or_roof_entry,
             }
         }
@@ -422,7 +498,6 @@ pub fn evaluate_door_policy(
 /// Computes a safe interior step-in point just inside the first non-`limbo` room
 /// (or 2.2 m inside the shell AABB center) for sealed/static door threshold traversal.
 pub fn interior_step_in_pos(profile: &InteriorProfile) -> Vec3 {
-    const LIMBO_JOAAT: u32 = 0xE69E_4C84;
     if let Some(room) = profile.rooms.iter().find(|r| r.name_hash != LIMBO_JOAAT) {
         let local = Vec3::new(
             0.5 * (room.local_aabb.min.x + room.local_aabb.max.x) * profile.transform.scale_xy,
@@ -455,6 +530,9 @@ pub fn active_loot_spawns<'a>(
     profile: &'a InteriorProfile,
     save_rec: Option<&InteriorSaveRecord>,
 ) -> Vec<&'a LootSpawn> {
+    if profile.native_business() {
+        return Vec::new();
+    }
     let looted_mask = save_rec.map_or(0, |r| r.looted_mask);
     profile
         .loot_spawns
@@ -468,6 +546,9 @@ pub fn active_schedule_count(
     hour: u8,
     save_rec: Option<&InteriorSaveRecord>,
 ) -> usize {
+    if native_only(profile) || profile.native_business() {
+        return 0;
+    }
     let base = profile
         .npc_schedules
         .iter()

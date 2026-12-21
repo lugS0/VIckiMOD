@@ -13,6 +13,100 @@ import build_interior_catalog as bic  # noqa: E402
 
 
 class BuildInteriorCatalogTests(unittest.TestCase):
+    def test_vinyl_rotation_only_changes_the_reviewed_instance_once(self):
+        profile = {
+            "placement_id": 565, "archetype_hash": 0x09DE09B8,
+            "display_name": "LOCATION_VICEVINYL_NAME", "category": "public_commercial",
+            "transform": {
+                "pos": dict(x=-392.558, y=1683.548, z=2.180),
+                "rot": dict(x=0, y=0, z=0.503773, w=0.863836),
+                "scale_xy": 1, "scale_z": 1,
+            },
+            "rooms": [dict(name_hash=42, local_aabb=dict(
+                min=dict(x=-9, y=-24, z=0), max=dict(x=10, y=-4, z=7)))],
+            "npc_schedules": [{}], "prop_anchors": [{}],
+        }
+        moved = dict(profile, transform=dict(profile["transform"], pos=dict(x=0, y=0, z=0)))
+        self.assertFalse(bic.correct_placement(moved))
+        profile["placement_id"] = 566
+        bic.apply_venue(profile, "NM05B_MOD_1_BESPOKE", [], profile["display_name"], False)
+        self.assertFalse(bic.correct_placement(dict(profile, archetype_hash=1)))
+        catalog = bic.enrich_existing_catalog({"interiors": [profile]})
+        self.assertAlmostEqual(profile["transform"]["rot"]["z"], -0.503773)
+        self.assertGreater(profile["world_aabb"]["max"]["x"], -367)
+        self.assertEqual(profile["category"], "native_business")
+        self.assertFalse(profile["npc_schedules"] or profile["prop_anchors"] or profile["loot_spawns"])
+        self.assertTrue(profile["rooms"])
+        before = json.dumps(catalog)
+        self.assertEqual(json.dumps(bic.enrich_existing_catalog(catalog)), before)
+
+    def test_distant_single_tenant_does_not_name_another_placement(self):
+        pos = dict(x=0, y=0, z=0)
+        entry = dict(archetype_hash=9, transform=dict(pos=pos), world_aabb=dict(min=pos, max=pos))
+        self.assertEqual(bic.match_location(entry, {9: "Bank"}, {9: [[100, 0, 0]]}, {}), "")
+        self.assertEqual(entry["entry_pos"], pos)
+
+    def test_failed_refresh_preserves_the_previous_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "catalog.json"
+            bic.write_json(path, {"version": 1})
+            with self.assertRaises(ValueError):
+                bic.write_json(path, {"version": float("nan")})
+            self.assertEqual(json.loads(path.read_text()), {"version": 1})
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_titles_and_tokens_avoid_false_positives(self):
+        for key, title, expected in [
+            ("NM09_GYM_1_GFA", "LOCATION_DYNAMIX_FITNESS_NAME", "native_business"),
+            ("NM05B_MOD_1_BESPOKE", "LOCATION_VICEVINYL_NAME", "native_business"),
+            ("DN05B_CLT_10_GFA", "LOCATION_TELEGRAPHE_NAME", "native_business"),
+            ("INT_CLT_1", "LOCATION_DRIPDROPS_NAME", "illegal_shop_front"),
+            ("WHATEVER", "LOCATION_FLEECABANK_NAME", "high_security_bank"),
+            ("DN20_BNK_1_GF", "", "high_security_bank"),
+            ("SS_WHS_1", "LOCATION_KOLT_STASH_HOUSE_NAME", "gang_compound"),
+            ("SS_HSE_1", "LOCATION_DYNAMIX_FITNESS_NAME", "native_business"),
+            ("INT_DEL_26", "", "unknown_unlisted"),
+            ("INT_GRG_3", "LOCATION_RESIDENTIAL_HOUSE_NAME", "unknown_unlisted"),
+            ("HARBOR_FOREST", "Corked Winebank", "unknown_unlisted"),
+            ("", "Donovanbanks Jewelry", "public_commercial"),
+        ]:
+            self.assertEqual(bic.classify_venue(key, [], title)[0], expected)
+
+    def test_shared_model_matches_titles_by_position_and_leaves_unknown_empty(self):
+        xml = b"""<GameShape__Data__LocationNameLoopkup><InteriorNames><Item key="SHARED">
+            <Item><Name>Gym</Name><Pos x="1" y="0" z="0"/></Item>
+            <Item><Name>Bank</Name><Pos x="101" y="0" z="0"/></Item>
+            <Item><Name/><Pos x="201" y="0" z="0"/></Item>
+        </Item></InteriorNames></GameShape__Data__LocationNameLoopkup>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "common.rpf"
+            path.write_bytes(b"9FPR" + struct.pack("<I", 8) + zlib.compress(xml))
+            titles = {}
+            names, keys, points = bic.extract_location_names_from_common_rpf(path, titles)
+            h = bic.joaat_ci("SHARED")
+            cat = bic.build_catalog_from_records(
+                {h: {"key_name": keys[h], "rooms": [[42, [-2, -2, -1], [2, 2, 4], 0]]}},
+                [{"position": [x, 0, 0], "archetype": h} for x in (100, 0, 200)],
+                names, points, titles,
+            )
+            bank, gym, unknown = cat["interiors"]
+            self.assertEqual(bank["display_name"], "Bank")
+            self.assertEqual(bank["loot_spawns"][0]["kind"], "safe")
+            self.assertEqual(gym["display_name"], "Gym")
+            self.assertEqual(gym["open_hour"], gym["close_hour"])
+            self.assertFalse(gym["has_commercial_alarm"] or gym["loot_spawns"] or gym["npc_schedules"])
+            self.assertEqual(unknown["category"], "unknown_unlisted")
+            unknown.update(npc_schedules=[{}], prop_anchors=[{}], loot_spawns=[{}])
+            source, out = Path(tmp) / "before.json", Path(tmp) / "after.json"
+            source.write_text(json.dumps(cat), encoding="utf-8")
+            bic.main(["--enrich-existing", str(source), "--refresh-locations", str(path), "--out", str(out)])
+            profiles = json.loads(out.read_text(encoding="utf-8"))["interiors"]
+            self.assertEqual([p["placement_id"] for p in profiles], [1, 2, 3])
+            for field in ("npc_schedules", "prop_anchors", "loot_spawns"):
+                self.assertFalse(profiles[2][field])
+            review = json.loads(out.with_suffix(".review.json").read_text(encoding="utf-8"))
+            self.assertEqual([r["placement_id"] for r in review], [3])
+
     def test_excludes_unplaced_mlo_and_links_multifloor_elevator(self):
         limbo = bic.LIMBO_JOAAT
         archetypes = {

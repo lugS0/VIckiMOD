@@ -16,10 +16,11 @@ use six_sdk::abi::{
 use six_sdk::math::Vec3;
 
 use crate::natives::{
-    CLEAR_PLAYER_WANTED_LEVEL, GET_ENTITY_COORDS, GRAPHICS_DRAW_MARKER,
-    IS_COLLISION_MARKED_OUTSIDE_CANDIDATE, Natives, PAD_DISABLE_CONTROL_ACTION,
-    PAD_IS_DISABLED_CONTROL_JUST_PRESSED, PAD_IS_DISABLED_CONTROL_PRESSED, PLAYER_PED_ID,
-    SET_ENTITY_COORDS, SET_ENTITY_HEADING, call_native, pe_sections,
+    CLEAR_PLAYER_WANTED_LEVEL, GET_ENTITY_COORDS, GET_INTERIOR_FROM_COLLISION,
+    GET_INTERIOR_FROM_ENTITY, GET_ROOM_KEY_FROM_ENTITY, GRAPHICS_DRAW_MARKER, Natives,
+    PAD_DISABLE_CONTROL_ACTION, PAD_IS_DISABLED_CONTROL_JUST_PRESSED,
+    PAD_IS_DISABLED_CONTROL_PRESSED, PLAYER_PED_ID, SET_ENTITY_COORDS, SET_ENTITY_HEADING,
+    call_native, pe_sections,
 };
 
 const CHEAT_QUEUE: u32 = 4;
@@ -115,12 +116,51 @@ pub struct CachedBridgeAddrs {
     pub get_coords_fn: Option<usize>,
     pub set_coords_fn: Option<usize>,
     pub set_heading_fn: Option<usize>,
-    pub is_outside_fn: Option<usize>,
+    pub interior_from_collision_fn: Option<usize>,
+    pub interior_from_entity_fn: Option<usize>,
+    pub room_from_entity_fn: Option<usize>,
     pub clear_wanted_fn: Option<usize>,
     pub pad_disable_fn: Option<usize>,
     pub pad_pressed_fn: Option<usize>,
     pub pad_just_pressed_fn: Option<usize>,
     pub draw_marker_fn: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct InteriorSample {
+    pub collision: u32,
+    pub entity: u32,
+    pub room: u32,
+}
+
+impl InteriorSample {
+    pub fn confirmed(self) -> bool {
+        // A point under a roof may hit interior collision while the player
+        // is still outside. Require the ped to be in that same interior.
+        const LIMBO: u32 = 0xE69E_4C84;
+        !matches!(self.entity, 0 | u32::MAX)
+            && self.entity == self.collision
+            && !matches!(self.room, 0 | LIMBO | u32::MAX)
+    }
+
+    fn read(
+        addrs: &CachedBridgeAddrs,
+        ped: [u64; 2],
+        pos: Vec3,
+        mut invoke: impl FnMut(usize, &[u64]) -> u32,
+    ) -> Option<Self> {
+        let collision = addrs.interior_from_collision_fn?;
+        let entity = addrs.interior_from_entity_fn?;
+        let room = addrs.room_from_entity_fn?;
+        // Both inputs occupy two slots. The first call takes packed XYZ.
+        // The other two take the full 128-bit PLAYER_PED_ID handle.
+        let xy = u64::from(pos.x.to_bits()) | (u64::from(pos.y.to_bits()) << 32);
+        Some(Self {
+            collision: invoke(collision, &[xy, u64::from(pos.z.to_bits())]),
+            entity: invoke(entity, &ped),
+            room: invoke(room, &ped),
+        })
+    }
 }
 
 pub struct GameBridge {
@@ -463,8 +503,14 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
         get_coords_fn: natives.find(GET_ENTITY_COORDS).map(|r| title_base + r as usize),
         set_coords_fn: natives.find(SET_ENTITY_COORDS).map(|r| title_base + r as usize),
         set_heading_fn: natives.find(SET_ENTITY_HEADING).map(|r| title_base + r as usize),
-        is_outside_fn: natives
-            .find(IS_COLLISION_MARKED_OUTSIDE_CANDIDATE)
+        interior_from_collision_fn: natives
+            .find(GET_INTERIOR_FROM_COLLISION)
+            .map(|r| title_base + r as usize),
+        interior_from_entity_fn: natives
+            .find(GET_INTERIOR_FROM_ENTITY)
+            .map(|r| title_base + r as usize),
+        room_from_entity_fn: natives
+            .find(GET_ROOM_KEY_FROM_ENTITY)
             .map(|r| title_base + r as usize),
         clear_wanted_fn: natives
             .find(CLEAR_PLAYER_WANTED_LEVEL)
@@ -507,6 +553,10 @@ pub fn enqueue_request(req: GameThreadRequest) -> bool {
 
 pub fn live_wanted_level() -> u8 {
     LIVE_WANTED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn native_rva(hash: u64) -> Option<u32> {
+    BRIDGE.lock().as_ref()?.natives.find(hash)
 }
 
 pub fn last_probe() -> Option<(u64, [u64; 4])> {
@@ -694,6 +744,7 @@ unsafe extern "system" fn deferred_worker(_ticket: *mut u32) {
     if res.is_err() {
         BROKEN.store(true, Ordering::Relaxed);
         crate::host::with_host(|h| {
+            h.invalidate_player_sample();
             h.log(0, "game_thread: panic in deferred_worker; bridge disabled");
         });
     }
@@ -724,6 +775,7 @@ fn run_deferred_body() {
         LAST_SAMPLE_SEQ.store(cur_seq, Ordering::Relaxed);
 
         let mut sampled_pos = None;
+        let mut interior = None;
         if let (Some(ped_fn), Some(get_coords_fn)) = (addrs.ped_fn, addrs.get_coords_fn)
             && player_ped.is_some()
         {
@@ -739,13 +791,16 @@ fn run_deferred_body() {
                     && x.abs() < 50_000.0
                     && y.abs() < 50_000.0
                 {
-                    sampled_pos = Some(Vec3::new(x, y, z));
+                    let pos = Vec3::new(x, y, z);
+                    sampled_pos = Some(pos);
+                    interior =
+                        InteriorSample::read(&addrs, [me[0], me[1]], pos, |addr, args| unsafe {
+                            call_native(addr, args)[0] as u32
+                        });
                 }
             }
-        } else if player_ped.is_none() {
-            sampled_pos = crate::title_v1021::read_gameplay_camera_pos(addrs.base);
         }
-        if sampled_pos.is_some() {
+        if let Some(pos) = sampled_pos {
             let mut heading_deg = 0.0f32;
             if let Some(ped) = player_ped
                 && let Some(fwd) = crate::memory::peek_val::<[f32; 3]>(ped + ENTITY_FORWARD_AT)
@@ -755,20 +810,29 @@ fn run_deferred_body() {
             {
                 heading_deg = (-fwd[0]).atan2(fwd[1]).to_degrees().rem_euclid(360.0);
             }
-            let mut inside_collision = false;
-            if let (Some(pos), Some(is_out_fn)) = (sampled_pos, addrs.is_outside_fn) {
-                let xy = u64::from(pos.x.to_bits()) | (u64::from(pos.y.to_bits()) << 32);
-                let z = u64::from(pos.z.to_bits());
-                let res = unsafe { call_native(is_out_fn, &[xy, z]) };
-                inside_collision = (res[0] & 0xFF) == 0;
-            }
+            let inside_collision = interior.is_some_and(InteriorSample::confirmed);
             crate::host::with_host(|h| {
+                crate::script_context::advance(cur_seq);
+                if let Some(publisher) = &mut h.map_areas
+                    && let Some(message) = publisher.sample(cur_seq)
+                {
+                    h.log(2, &format!("native_map {message}"));
+                }
+                if let Some(trace) = &mut h.region_trace
+                    && let Some(line) = trace.sample(cur_seq, pos, live_wanted_level(), interior)
+                {
+                    h.log(2, &line);
+                }
                 h.consume_accum_dt_and_update_kinematics_ext(
                     sampled_pos,
                     heading_deg,
                     inside_collision,
                     0.1,
                 );
+            });
+        } else {
+            crate::host::with_host(|h| {
+                h.invalidate_player_sample();
             });
         }
 
@@ -825,6 +889,9 @@ fn run_deferred_body() {
             }
         }
         *LIVE_PLAYER_VEHICLE.lock() = pveh;
+        if let Some(pos) = sampled_pos {
+            crate::features::sample(addrs.base, addrs.image_size, pveh.in_vehicle, pos);
+        }
     }
 
     if player_ped.is_some() {
@@ -1327,6 +1394,64 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interior_read_uses_packed_position_and_two_slot_ped() {
+        let mut sites = CachedBridgeAddrs {
+            interior_from_collision_fn: Some(11),
+            interior_from_entity_fn: Some(12),
+            room_from_entity_fn: Some(13),
+            ..Default::default()
+        };
+        let ped = [123, 456];
+        let pos = Vec3::new(-403.24, 1700.99, 3.08);
+        let s = InteriorSample::read(&sites, ped, pos, |addr, args| {
+            if addr == 11 {
+                assert_eq!(args[0] as u32, pos.x.to_bits());
+                assert_eq!((args[0] >> 32) as u32, pos.y.to_bits());
+                assert_eq!(args[1], u64::from(pos.z.to_bits()));
+            } else {
+                assert_eq!(args, ped);
+            }
+            if addr == 13 { 17 } else { 42 }
+        })
+        .unwrap();
+        assert!(s.confirmed());
+        for (collision, entity, room) in [
+            (0, 0, 0),
+            (42, 0, 17),
+            (0, 42, 17),
+            (41, 42, 17),
+            (42, 42, 0),
+            (42, 42, 0xE69E_4C84),
+            (42, 42, u32::MAX),
+        ] {
+            assert!(
+                !InteriorSample {
+                    collision,
+                    entity,
+                    room
+                }
+                .confirmed()
+            );
+        }
+        sites.room_from_entity_fn = None;
+        assert!(InteriorSample::read(&sites, ped, pos, |_, _| unreachable!()).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires local v1.0.2.1 executable"]
+    fn verify_local_interior_queries() {
+        let exe = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../GTA6.Xbox.v1.0.2.1/game_scarlett_master.exe"
+        ))
+        .unwrap();
+        let natives = Natives::scan_pe_file(&exe);
+        assert_eq!(natives.find(GET_INTERIOR_FROM_COLLISION), Some(0x03E9_3280));
+        assert_eq!(natives.find(GET_INTERIOR_FROM_ENTITY), Some(0x03E8_5E00));
+        assert_eq!(natives.find(GET_ROOM_KEY_FROM_ENTITY), Some(0x03E8_76E0));
+    }
 
     #[test]
     fn watched_action_latches_survive_submit_and_clear_on_poll() {

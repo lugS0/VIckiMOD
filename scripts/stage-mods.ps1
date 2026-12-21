@@ -48,8 +48,16 @@ try {
         Copy-Item (Join-Path $ReleaseDir "six_core.dll") (Join-Path $Dest "six_core.dll") -Force
     }
 
-    $AllAsi = @("six_interiors", "six_properties", "six_robberies", "six_activities", "six_coop")
+    $AllAsi = @("six_interiors", "six_properties", "six_robberies", "six_activities", "six_coop",
+                "six_gps", "six_districts", "six_story", "six_vehicles")
     $Selected = if ($AllPlugins) { $AllAsi } else { $Plugins }
+    $Features = @("gps", "districts", "story", "vehicles") | Where-Object { $Selected -contains "six_$_" }
+    if ($Features) {
+        Copy-Item -LiteralPath "docs\feature-notices.txt" -Destination $ModDataDir -Force
+        foreach ($feature in $Features) {
+            Copy-Item -LiteralPath "config\examples\$feature.json" -Destination (Join-Path $ModDataDir "$feature.example.json") -Force
+        }
+    }
     foreach ($asi in $AllAsi) {
         $targetAsi = Join-Path $Dest "$asi.asi"
         if ($Selected -contains $asi) {
@@ -72,6 +80,11 @@ try {
     }
     elseif (Test-Path $coopSrvDest) {
         Remove-Item $coopSrvDest -Force
+    }
+
+    $MapAreas = Join-Path $RepoRoot "catalog\map_areas.json"
+    if (Test-Path -LiteralPath $MapAreas -PathType Leaf) {
+        Copy-Item -LiteralPath $MapAreas -Destination (Join-Path $ModDataDir "catalog\map_areas.json") -Force
     }
 
     foreach ($pair in @(

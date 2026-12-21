@@ -5,7 +5,9 @@
 pub mod engine;
 pub mod gameplay;
 pub mod inspector;
+mod map_areas;
 pub mod stealth;
+mod venue_map;
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -42,10 +44,15 @@ struct PluginState {
     last_plan: FramePlan,
     last_pos: Vec3,
     watched_actions: Vec<WatchedActionV1>,
+    publish_map: Option<six_sdk::abi::PublishVenueMapV1>,
+    trace_regions: bool,
 }
 
 static STATE: Mutex<Option<PluginState>> = Mutex::new(None);
 static INITIALIZED: AtomicU8 = AtomicU8::new(0);
+// Order snapshots, slot changes and shutdown consistently. The worker can
+// still release STATE while writing without overwriting a newer snapshot.
+static SAVE_IO: Mutex<()> = Mutex::new(());
 static SAVE_DIRTY: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 static MAINT_THREAD: OnceLock<Thread> = OnceLock::new();
@@ -65,7 +72,7 @@ unsafe extern "system" fn on_tick(
     };
 
     let mut kin = PlayerKinematics::default();
-    let _ = unsafe { (st.api.get_player_kinematics)(&mut kin) };
+    let valid = unsafe { (st.api.get_player_kinematics)(&mut kin) } && kin.valid;
     let hour = clock.hour.clamp(0, 23) as u8;
     let mut core_overrides = HashMap::new();
     for pid in st.engine.nearby_candidates(kin.pos, 220.0) {
@@ -77,7 +84,7 @@ unsafe extern "system" fn on_tick(
     let plan = st.engine.tick_streaming_with_overrides(
         kin.pos,
         kin.vel,
-        clock.on_mission,
+        clock.on_mission || !valid,
         clock.frame_dt,
         hour,
         &st.gameplay.save_records,
@@ -97,8 +104,11 @@ unsafe extern "system" fn on_tick(
     };
     let ctx = WorldQueryCtx {
         active_actor,
-        inside_interior_collision: kin.inside_interior_collision,
+        inside_interior_collision: valid && kin.inside_interior_collision,
         query_access: &query_fn,
+        // The v1 bridge has no live NPC visibility feed. Leave ambient
+        // witness reports to the game until one is available.
+        witnesses: &[],
     };
 
     let mut dev_in = DevInspectorInputV1::default();
@@ -136,12 +146,16 @@ unsafe extern "system" fn on_tick(
         }
     }
 
+    let before = (
+        st.gameplay.active_interior,
+        std::mem::discriminant(&st.gameplay.stealth.state),
+    );
     let (hud, effects) = st.gameplay.tick_with_ctx(
         &st.engine,
         &plan,
         kin.pos,
         kin.vel,
-        clock.on_mission,
+        clock.on_mission || !valid,
         hour,
         clock.epoch_seconds,
         clock.frame_dt,
@@ -149,7 +163,43 @@ unsafe extern "system" fn on_tick(
         &input,
         &ctx,
     );
+    let state = st.gameplay.stealth.state;
+    let occupied = st.gameplay.active_interior;
+    let wanted = effects.iter().find_map(|effect| match effect {
+        GameplayEffect::SetWantedLevel(level) => Some(*level),
+        _ => None,
+    });
+    if st.trace_regions
+        && (before != (occupied, std::mem::discriminant(&state)) || wanted.is_some())
+    {
+        let msg = format!(
+            "six_interiors: placement={occupied:?} xyz={:.2},{:.2},{:.2} state={state:?} wanted_request={wanted:?}",
+            kin.pos.x, kin.pos.y, kin.pos.z
+        );
+        unsafe { (st.api.log_message)(2, msg.as_ptr().cast(), msg.len()) };
+    }
     st.watched_actions = hud.watched_actions.clone();
+    if let Some(publish) = st.publish_map {
+        let active = st.gameplay.active_interior;
+        let quads = if valid
+            && st.gameplay.venue_map_enabled
+            && !plan.yielded_to_mission
+            && !input.f10_menu_open
+            && !hud.inspector_open
+        {
+            venue_map::project(&st.engine, kin.pos, active)
+        } else {
+            Vec::new()
+        };
+        unsafe {
+            publish(
+                quads.as_ptr(),
+                quads.len(),
+                kin.heading_deg.round() as i16,
+                active.is_some(),
+            )
+        };
+    }
     let prompt_bytes = hud.native_prompt.as_deref().unwrap_or("").as_bytes();
     let _ = unsafe {
         (st.api.submit_world_ui)(
@@ -253,6 +303,17 @@ unsafe extern "system" fn on_tick(
     }
 }
 
+fn save_path(st: &PluginState) -> PathBuf {
+    st.mods_dir
+        .join("saves")
+        .join(format!("{}.interiors.json", st.active_slot))
+}
+
+fn log_save_error(api: &SixCoreApiV1, reason: &str) {
+    let msg = format!("six_interiors: save failed: {reason}");
+    unsafe { (api.log_message)(1, msg.as_ptr().cast(), msg.len()) };
+}
+
 unsafe extern "system" fn on_save_slot_changed(
     _user_data: *mut c_void,
     slot_ptr: *const c_char,
@@ -263,14 +324,22 @@ unsafe extern "system" fn on_save_slot_changed(
     let slot = unsafe { std::ffi::CStr::from_ptr(slot_ptr) }
         .to_string_lossy()
         .into_owned();
+    let _io = SAVE_IO.lock();
     let mut guard = STATE.lock();
     if let Some(st) = guard.as_mut() {
+        if st.active_slot == slot {
+            return;
+        }
+        if SAVE_DIRTY.swap(false, Ordering::AcqRel)
+            && let Err(reason) = st.gameplay.save_sidecar(&save_path(st))
+        {
+            log_save_error(st.api, &reason);
+        }
         st.active_slot = slot.clone();
-        let path = st
-            .mods_dir
-            .join("saves")
-            .join(format!("{slot}.interiors.json"));
-        st.gameplay.save_records = GameplayController::load_sidecar(&path);
+        let path = save_path(st);
+        st.gameplay
+            .reset_for_save(GameplayController::load_sidecar(&path));
+        st.watched_actions.clear();
         let msg = format!("six_interiors: switched active save slot to {slot}");
         if let Ok(c) = CString::new(msg.as_str()) {
             unsafe { (st.api.log_message)(2, c.as_ptr(), msg.len()) };
@@ -283,40 +352,47 @@ unsafe extern "system" fn on_shutdown(_user_data: *mut c_void) {
     if let Some(t) = MAINT_THREAD.get() {
         t.unpark();
     }
+    let _io = SAVE_IO.lock();
     let mut guard = STATE.lock();
     if let Some(st) = guard.as_ref() {
-        let path = st
-            .mods_dir
-            .join("saves")
-            .join(format!("{}.interiors.json", st.active_slot));
-        let _ = st.gameplay.save_sidecar(&path);
+        if let Some(publish) = st.publish_map {
+            unsafe { publish(std::ptr::null(), 0, 0, false) };
+        }
+        if let Err(reason) = st.gameplay.save_sidecar(&save_path(st)) {
+            log_save_error(st.api, &reason);
+        }
     }
     *guard = None;
 }
 
 fn maintenance_thread_main() {
     let mut last_inspector: Option<DevInspectorSnapshot> = None;
+    let mut highlights = map_areas::Watcher::default();
     loop {
         if SHUTDOWN.load(Ordering::Acquire) {
             break;
         }
 
-        if SAVE_DIRTY.swap(false, Ordering::AcqRel) {
+        if SAVE_DIRTY.load(Ordering::Acquire) {
+            let io = SAVE_IO.lock();
             let save_job = {
                 let guard = STATE.lock();
-                guard.as_ref().map(|st| {
-                    (
-                        st.api,
-                        st.mods_dir
-                            .join("saves")
-                            .join(format!("{}.interiors.json", st.active_slot)),
-                        st.gameplay.save_records.clone(),
-                    )
-                })
+                guard
+                    .as_ref()
+                    .filter(|_| SAVE_DIRTY.swap(false, Ordering::AcqRel))
+                    .map(|st| (st.api, save_path(st), st.gameplay.save_records.clone()))
             };
             if let Some((api, path, records)) = save_job {
-                let _ = GameplayController::write_records_atomic(&records, &path);
-                unsafe { (api.persist_sidecar_now)() };
+                let result = GameplayController::write_records_atomic(&records, &path);
+                if result.is_err() {
+                    SAVE_DIRTY.store(true, Ordering::Release);
+                }
+                drop(io);
+                if let Err(reason) = result {
+                    log_save_error(api, &reason);
+                } else {
+                    unsafe { (api.persist_sidecar_now)() };
+                }
             }
         }
 
@@ -345,6 +421,19 @@ fn maintenance_thread_main() {
             }
         }
 
+        let source = STATE.lock().as_ref().map(|st| (
+            st.mods_dir.join("catalog/map_areas.json"), st.engine.last_reload_stamp()
+        ));
+        if let Some((path, stamp)) = source
+            && let Some(data) = highlights.read(&path, stamp)
+            && let Some(st) = STATE.lock().as_ref()
+        {
+            highlights.refresh(&data, &st.engine, |message| {
+                let message = format!("six_interiors: {message}");
+                unsafe { (st.api.log_message)(2, message.as_ptr().cast(), message.len()) };
+            });
+        }
+
         let insp_job = {
             let guard = STATE.lock();
             guard.as_ref().map(|st| {
@@ -354,8 +443,9 @@ fn maintenance_thread_main() {
                         &st.engine,
                         &st.last_plan,
                         st.last_pos,
+                        st.gameplay.active_interior,
                         st.gameplay.stealth.state,
-                        None,
+                        st.gameplay.active_policy.as_ref(),
                     ),
                 )
             })
@@ -387,9 +477,18 @@ fn init_plugin() {
 
     let mut engine = InteriorsEngine::new(InteriorCatalog::default());
     engine.set_watch_paths(cat_path, ov_dir);
-    let _ = engine.hot_reload_if_changed();
+    let log = |message: &str| {
+        let message = format!("six_interiors: {message}");
+        unsafe { (api.log_message)(2, message.as_ptr().cast(), message.len()) };
+    };
+    if let Err(reason) = engine.hot_reload_if_changed() {
+        log(&reason);
+    }
 
+    let map_debug = six_sdk::map_debug_enabled(&mods_dir);
+    let publish_map = map_debug.then(six_sdk::abi::venue_map_publisher).flatten();
     let mut gameplay = GameplayController::default();
+    gameplay.map_debug = publish_map.is_some();
     let save_path = mods_dir.join("saves/SARC0000.interiors.json");
     gameplay.save_records = GameplayController::load_sidecar(&save_path);
 
@@ -399,12 +498,14 @@ fn init_plugin() {
             api,
             engine,
             gameplay,
+            trace_regions: map_debug,
             mods_dir,
             active_slot: "SARC0000".to_owned(),
             inspector_path,
             last_plan: FramePlan::default(),
             last_pos: Vec3::ZERO,
             watched_actions: Vec::new(),
+            publish_map,
         });
     }
 

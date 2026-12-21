@@ -1,0 +1,11 @@
+{
+  "wrong_way": false,
+  "shortest": false,
+  "avoid_highways": false,
+  "better_side": true,
+  "arrows": true,
+  "spacing_m": 12,
+  "reach_m": 180,
+  "zoom_foot": 100,
+  "zoom_vehicle": 100
+}
