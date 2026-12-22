@@ -8,9 +8,9 @@ Six Mods adds modular gameplay features to **Grand Theft Auto VI** running throu
 
 You need **Windows x64**, the **Xbox Series 1.0.2.1** game files and a compatible Six VODKA build with native mods enabled. Test the game without plugins first. Linux through Proton or Wine needs in-game testing.
 
-If your ZIP comes with a matching `vodka-mod.json`, you can [install Six Core, Interiors and Vehicles through the launcher](docs/installation.md#install-with-the-launcher). Launchers that show **Update or repair** can also [check installed files, reuse generated data and uninstall Six Mods](docs/installation.md#manage-a-launcher-installation). For manual installation or other plugins, follow these steps.
+With the combined ZIP, `vodka-mod.json` and `vodka-mod.json.sig`, you can [install Six Core, Interiors and Vehicles through the launcher](docs/installation.md#install-with-the-launcher). Launchers that show **Update or repair** can also [check installed files, reuse generated data and uninstall Six Mods](docs/installation.md#manage-a-launcher-installation). For manual installation or other plugins, follow these steps.
 
-1. Get `six-mods-win64.zip` and `SHA256SUMS.txt` from the [same release](https://github.com/lugS0/six-mods/releases). If a release is unavailable, [build a local preview](docs/building.md).
+1. [Download Core and individual plugins](docs/installation.md#download-individual-plugins) or get the combined `six-mods-win64.zip`. Get `SHA256SUMS.txt` from the [same release](https://github.com/lugS0/six-mods/releases). If a release is unavailable, [build a local preview](docs/building.md).
 2. [Verify and extract the ZIP](docs/installation.md#verify-and-extract). Close the game and launcher and back up your game saves and old `mods/` folder.
 3. Choose plugins from `optional/` or [prepare Interiors and Vehicles](docs/installation.md#prepare-interiors-and-vehicles) with the included setup script. It generates data from your local inputs and selects the matching plugins.
 4. Copy the resulting `mods/` folder beside `vodka.exe`. You should see `mods/six_core.dll`, your selected `.asi` files and `mods/six_mods/`. In the launcher, open **Mods**, enable **Native mods** and check the list.

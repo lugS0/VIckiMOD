@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- Separate downloads for Six Core and each plugin. The combined launcher package remains available. Releases include a signed package index and launcher manifest.
 - Windows x64 core and nine individually selectable plugins for Six VODKA and game build 1.0.2.1.
 - Prepare Interiors from a compatible catalog or local scanner. Import Vehicles from a local Real Car Logos v1.7 ZIP and matching game files.
 - Includes the optional co-op coordinator, example settings and third-party notices. Co-op and development plugins need separate in-game testing.

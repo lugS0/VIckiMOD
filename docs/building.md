@@ -13,7 +13,7 @@ python -I -B -m unittest discover -s scripts
 python -I -B scripts/build_public.py
 ```
 
-The last command builds a fresh release target and writes a ZIP, checksum, release notes and an unsigned `vodka-mod.json` in `dist/preview/`. The manifest covers Six Core, Six Vehicles and Six Interiors. It pins that exact ZIP and both platform builds of the vehicle importer and catalog generator. The builder uses Rust’s bundled linker and the musl target for Linux x64. Placement corrections are compiled into Six Catalog. No game files are needed. Keep the manifest beside its matching ZIP for launcher review. See [manifest generation and optional signing](releasing.md#launcher-manifest-and-optional-signing).
+The last command builds a fresh release target and writes Core and nine plugin ZIPs, the combined ZIP, checksums, release notes, `six-mods-index.json` and `vodka-mod.json` (both unsigned) in `dist/preview/`. The manifest covers Six Core, Six Vehicles and Six Interiors. It pins that exact ZIP and both platform builds of the vehicle importer and catalog generator. The builder uses Rust’s bundled linker and the musl target for Linux x64. Placement corrections are compiled into Six Catalog. No game files are needed. Keep the manifest beside its matching ZIP for launcher review. See [release rehearsal and signing](releasing.md#rehearse-locally).
 
 For manual setup, verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
 

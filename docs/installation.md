@@ -2,7 +2,25 @@
 
 Use [Six VODKA](https://github.com/lugS0/six-vodka/releases) on Windows x64 with game build 1.0.2.1. Start the game once without mods. Close it and the launcher, then back up your game saves and the entire previous `mods` folder. Use a fresh test installation for your first run. Linux gameplay with these plugins still needs testing.
 
+## Download individual plugins
+
+For manual installation, get `six-core-win64.zip` once and one ZIP per plugin from the **same release**. For example, GPS and Vehicles need `six-gps-win64.zip` and `six-vehicles-win64.zip` in addition to Core. Each plugin archive has one ASI under `optional/`. Vehicles and Interiors include their own Windows and Linux preparation tools. Co-op includes its coordinator. Core supplies shared data, notices, example settings and `tools/setup_mods.py`.
+
+Check each download against `SHA256SUMS.txt` before extraction. The signed `six-mods-index.json` lists archive names, byte counts, hashes and Core dependencies. See [signature verification](releasing.md#verify-downloads). Extract just the selected archives into the same **new** folder. The package paths are disjoint. For example, after verification in PowerShell, run
+
+```powershell
+New-Item -ItemType Directory .\six-package
+foreach ($id in 'core', 'gps', 'vehicles') {
+    Expand-Archive -LiteralPath ".\six-$id-win64.zip" -DestinationPath .\six-package
+}
+Set-Location .\six-package
+```
+
+Follow the manual steps below with these files. Copy only the chosen ASIs from `optional/` into `mods/`. For generated data, use [the setup script](#prepare-interiors-and-vehicles) first and add any other chosen ASIs to the prepared folder. Keep separate copies of older installs.
+
 ## Install with the launcher
+
+The current launcher expects the combined `six-mods-win64.zip`, `vodka-mod.json` and `vodka-mod.json.sig` together. The individual ZIPs and their index are for manual installs. Do not pass a plugin ZIP to the combined manifest.
 
 If you have a matching `vodka-mod.json`, open **Mods → Install mod** and select the ZIP and manifest without extracting the archive. Leave `vodka-mod.json.sig` beside the manifest if provided. The launcher can install reviewed packages and compatible builds signed by lugS0. It can review and cache inputs for other supported packages. For a ZIP without a manifest, use the [manual instructions](#verify-and-extract).
 
@@ -32,6 +50,8 @@ Stop the game and open **Mods → Install mod**. If the launcher installed Six M
 If you kept a vehicle import, select **Real Car Logos** again when reinstalling Six Vehicles. Include the names option if you previously used it. Older packages that only include the Windows importer still allow Linux to reuse intact managed assets. For a new import or repair on Linux, use a current launcher and a matching package and manifest containing both importers.
 
 ## Verify and extract
+
+These steps cover the combined ZIP. Skip them if you already extracted the individual packages.
 
 Download `six-mods-win64.zip` and `SHA256SUMS.txt` from the same [Six Mods release](https://github.com/lugS0/six-mods/releases). In PowerShell, compare the hash below with the ZIP entry. Stop if they differ.
 

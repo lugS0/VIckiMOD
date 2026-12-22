@@ -20,11 +20,15 @@ import setup_mods as setup
 SHA = "1" * 40
 
 
-class PublicTests(unittest.TestCase):
+class ReleaseFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="Six public ")
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
+        # platform.machine() can run a Windows subprocess inside a mocked importer.
+        machine = patch.object(setup.platform, "machine", return_value="x86_64")
+        machine.start()
+        self.addCleanup(machine.stop)
         self.build = self.base / release.TARGET / "release"
         self.build.mkdir(parents=True)
         self.linux = self.base / release.LINUX / "release/six-catalog"
@@ -42,6 +46,9 @@ class PublicTests(unittest.TestCase):
                 data[87] = 0x20
             (self.build / name).write_bytes(data)
 
+
+
+class PublicTests(ReleaseFixture):
     def make_package(self):
         package = self.base / "package"
         for name, data in release.payload(self.build, "0.1.0", SHA).items():
@@ -120,8 +127,8 @@ class PublicTests(unittest.TestCase):
         files[release.LINUX_LOGOS_TOOL] += b"native"
         files[release.LOGOS_TOOL] += b"win32"
         out = self.base / "fresh release"
-        (self.base / "target").mkdir()
-        with (patch.object(release, "ROOT", self.base), patch.object(release, "payload", return_value=files),
+        (release.ROOT / "target").mkdir(exist_ok=True)
+        with (patch.object(release, "payload", return_value=files),
               patch.object(subprocess, "run") as run):
             release.build(out, version, SHA, "Test notes")
         self.assertEqual(run.call_count, 2)
@@ -132,7 +139,7 @@ class PublicTests(unittest.TestCase):
             self.assertIn(target, call.args[0])
             self.assertIn("--locked", call.args[0])
         self.assertCountEqual((p.name for p in out.iterdir()),
-                              [release.pack.SIX, release.pack.SUMS, "release-notes.md", "vodka-mod.json"])
+                              release.UNSIGNED | {release.NOTES})
         manifest = (out / "vodka-mod.json").read_bytes()
         self.assertNotIn(b"\r", manifest)
         doc = json.loads(manifest)
@@ -141,7 +148,9 @@ class PublicTests(unittest.TestCase):
         package = out / release.pack.SIX
         sha = hashlib.sha256(package.read_bytes()).hexdigest()
         self.assertEqual(doc["package"], {"file": package.name, "sha256": sha})
-        self.assertEqual((out / release.pack.SUMS).read_bytes(), f"{sha}  {package.name}\n".encode())
+        hashes = {name: hashlib.sha256((out / name).read_bytes()).hexdigest()
+                  for name in release.UNSIGNED - {release.pack.SUMS}}
+        self.assertEqual((out / release.pack.SUMS).read_bytes(), release.pack.manifest(hashes))
         core, vehicles, interiors = doc["components"]
         self.assertEqual(core["install"], [{"from": n, "to": n} for n in sorted(setup.BASE_FILES)])
         self.assertEqual(vehicles["requires"], [core["id"]])
@@ -373,24 +382,26 @@ class PublicTests(unittest.TestCase):
         self.assertNotRegex(text, "pull_request|workflow_dispatch|--friends|pack_six_mods|--clobber|schedule:")
         for action in re.findall(r"uses: (\S+)", text):
             self.assertRegex(action, r"^actions/[a-z-]+@[0-9a-f]{40}$")
-        build, publish = text.split("\n  publish:\n")
+        build, draft = text.split("\n  draft:\n")
         self.assertIn("github.event.created && !github.event.deleted && !github.event.forced", build)
         self.assertNotRegex(build, "contents: write|GH_TOKEN")
         self.assertIn("persist-credentials: false", build)
         self.assertIn("scripts/build_public.py --tag", build)
         self.assertEqual(re.findall(r"(?m)^\s*(dist/.+)$", build), [
-            "dist/public/six-mods-win64.zip", "dist/public/SHA256SUMS.txt", "dist/public/release-notes.md"])
+            "dist/public/six-*-win64.zip", "dist/public/six-mods-index.json", "dist/public/vodka-mod.json",
+            "dist/public/SHA256SUMS.txt", "dist/public/release-notes.md"])
         linux = build.split("\n  linux:\n")[1]
         for required in ("needs: build", "contents: read", "digest-mismatch: error",
                          "needs.build.outputs.artifact", "needs.build.outputs.sha256",
                          "scripts/check_linux_tools.py", "cargo test --locked", "cargo clippy --locked"):
             self.assertIn(required, linux)
-        self.assertIn("needs: [build, linux]", publish)
-        self.assertIn("contents: write", publish)
-        self.assertNotIn("actions/checkout", publish)
-        for check in ("digest-mismatch: error", "needs.build.outputs.artifact", "$hash -cne $env:ZIP_SHA256",
-                      "$remote -cne $env:BUILD_COMMIT", "--verify-tag", "--prerelease", "--latest=false"):
-            self.assertIn(check, publish)
+        self.assertIn("needs: [build, linux]", draft)
+        self.assertIn("contents: write", draft)
+        self.assertNotRegex(draft, r"actions/checkout|--draft=false|ssh-keygen|release edit|\.sig\b")
+        self.assertRegex(draft, r"gh release create .* --draft --verify-tag")
+        for check in ("digest-mismatch: error", "needs.build.outputs.artifact", "needs.build.outputs.sums",
+                      "$remote -cne $env:TAG_ID", "--target $env:BUILD_COMMIT", "--prerelease", "--latest=false"):
+            self.assertIn(check, draft)
 
 
 if __name__ == "__main__":

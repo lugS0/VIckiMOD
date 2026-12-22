@@ -9,9 +9,45 @@ Six Mods has its own version. The source of truth is `workspace.package.version`
 3. Run the [build checks](building.md#run-the-release-checks), verify a clean extraction and test in-game with a backed-up save. Check Interiors and Vehicles independently. CI uses synthetic fixtures and cannot verify gameplay.
 4. Sign and push the reviewed commits to `main`. Confirm your working tree is clean and `git rev-parse HEAD origin/main` prints the same commit twice.
 
-## Publish deliberately
+## Rehearse locally
 
-**Pushing a matching new version tag initiates publication.** Only the owner can create `v*` tags. The repository rules prevent changes and deletion. Use a signed annotated tag and verify the signature locally. The workflow checks the tag target and ancestry. It does not authenticate the signer's identity.
+Use Python 3.11 or newer, OpenSSH with SSH signing support and the [build prerequisites](building.md). Run from the checkout root. No tag, GitHub credentials, publisher key or game files are needed.
+
+```powershell
+python -I -B scripts/build_public.py
+python -I -B scripts/finalize_release.py rehearse dist/preview
+```
+
+The rehearsal takes the unsigned preview through a local draft, verifies package contents, signs both JSON files with a disposable Ed25519 key and downloads the staged files again for verification. It also checks the individual packages as a consumer would. The test key and draft live in temporary directories. The unsigned preview remains in `dist/preview/`. The launcher treats arbitrary previews as unverified.
+
+## Release assets
+
+All packages use the same Six Mods version and target the same game build. Download Core once per release. Every plugin lists `core` in `requires`. Use matching versions even if an older plugin seems to work.
+
+| Files | Purpose |
+| --- | --- |
+| `six-core-win64.zip` | Shared DLL, data, example settings, notices, setup script and guide |
+| `six-<plugin>-win64.zip` | One optional ASI per ZIP, its license and any dedicated tools |
+| `six-mods-index.json` and `.sig` | Signed list of components, dependencies, file sizes and SHA-256 digests, including the combined ZIP and launcher manifest |
+| `six-mods-win64.zip` | Compatibility download for the current launcher and complete manual installations |
+| `vodka-mod.json` and `.sig` | Schema 1 launcher recipe for Core, Vehicles and Interiors |
+| `SHA256SUMS.txt` | Checksums for the eleven ZIPs and both unsigned JSON documents |
+
+Each individual archive includes `checksums/<id>.txt`. Extracting any combination of packages into a new folder produces no overlapping paths. The combined ZIP contains the same built files, with its own inventory. Vehicle assets, game files, generated catalogs and private distributions stay outside the release.
+
+## Verify downloads
+
+For manual installation, get `six-mods-index.json`, `six-mods-index.json.sig`, Core and the plugin ZIPs you want from one release. From a trusted checkout of this project, verify the index with the pinned publisher key and check the selected ZIPs. For example, to check Core, GPS and Vehicles for version 0.1.0, run
+
+```powershell
+python -I -B scripts/finalize_release.py verify .\downloads 0.1.0 gps vehicles
+```
+
+Use the release's actual version without `v`. The verifier always checks Core. It needs no account, network access or installation. Stop if verification fails. The [launcher installation](installation.md#install-with-the-launcher) checks the combined ZIP using the separate launcher manifest and signature.
+
+## Create a draft
+
+**Pushing a matching signed tag starts a draft build.** Branch pushes and pull requests have no release side effects. Only push the intended tag after reviewing the version, changelog, source and local tests. Use the lugS0 SSH signing key through the local agent.
 
 ```powershell
 $tag = python -I -B -c "import tomllib; print('v' + tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])"
@@ -19,44 +55,40 @@ git tag -s $tag -m "Six Mods $tag"
 git verify-tag $tag
 ```
 
-When ready to publish that exact version, run `git push origin "refs/tags/$tag"`. Do not push unrelated tags.
+When ready to request the draft, run `git push origin "refs/tags/$tag"`. Leave protected tags intact.
 
-## What runs
+1. The [Windows job](../.github/workflows/release.yml) checks the signed tag against the pinned key, verifies the event and ancestry on `origin/main`, runs tests and builds the Windows and Linux tools. It compares the split archives with the combined build. Save the **SHA256SUMS.txt digest for local review** from this trusted build log.
+2. The read-only Linux job checks the exact artifact, compares both native tools against the individual archives, runs their entry points, then runs importer tests and Clippy.
+3. The draft job alone has write permission. It checks the artifact and inventory hashes and rechecks the signed tag object. It creates a draft with 14 assets. Release notes become the draft body. The workflow has no signing key or publication step.
 
-The [release workflow](../.github/workflows/release.yml) runs on new version tags only. Branch pushes and pull requests have no release side effects.
+## Review and publish
 
-- A read-only Windows job tests the locked workspace, Clippy, catalog generator and packaging fixtures. It verifies the tag and event against a clean checkout reachable from `origin/main`, builds new x64 binaries, checks the binary headers and build paths and verifies the ZIP inventory. It transfers only the ZIP, its checksum and the release notes.
-- A read-only Linux job retrieves the same artifact by ID and compares the ZIP against the Windows job's SHA-256 before running either tool. It checks the two native entry points without game files, then runs tests and Clippy for the importer and shared assets.
-- After both checks pass, an isolated publishing job retrieves that artifact by ID. It verifies the checksum and live tag again before creating a [GitHub release](https://github.com/lugS0/six-mods/releases). This is the only job with write permission. Beta and RC releases are marked as prereleases and excluded from Latest.
-- Release assets are `six-mods-win64.zip` and `SHA256SUMS.txt`. The generator, importer and tracked project data are included. No local catalog, profile, logo pack, game assets, VODKA runtime or private bundle is an input.
+Use a clean checkout of the tagged commit with the matching local tag, an up-to-date `origin/main` and GitHub CLI authenticated as `lugS0`. Review the draft, source commit, checks and notes. Supply the trusted checksum-file digest from the Windows build log independently of the draft.
 
-After publication, download the ZIP and checksum and repeat the [installation checks](installation.md). If a run fails, inspect the failed step and check for an existing release or draft before retrying. For source changes, use a new version and a new tag. Leave published tags intact.
+```powershell
+$pin = Read-Host "SHA-256 of SHA256SUMS.txt from the trusted build job"
+python -I -B scripts/finalize_release.py review $tag --sums-sha256 $pin
+```
+
+Review is read-only. It checks the signed tag, release channel, notes, pinned inventory, exact asset list, source data, ZIP contents and generated recipes. If anything differs, investigate before signing. Never change a checksum to make a mismatch pass.
+
+Only when ready to make the draft public, run
+
+```powershell
+python -I -B scripts/finalize_release.py publish $tag --sums-sha256 $pin
+```
+
+The command repeats review, then requests SSH signatures through the local agent. The index uses `six-mods-index-v1` and the launcher uses `six-vodka-mod-v1`. It uploads only missing signatures, then retrieves and verifies the entire signed set again before publishing the same draft by ID. Beta and RC builds remain prereleases and stay out of Latest. After a partial upload, rerun review first. A valid signature is reused. Changed or invalid assets stop publication. After publication, verify the downloads and run the [installation checks](installation.md).
 
 ## Launcher manifest and optional signing
 
-[The public builder](../scripts/build_public.py) writes an unsigned `vodka-mod.json` beside the finished ZIP. Schema 1 describes Six Core, Six Vehicles with optional Real Car Logos v1.7, and Six Interiors with its required catalog. The builder records the SHA-256 of the ZIP and reads both platform builds of the catalog generator and importer from that archive to calculate their individual digests. Rebuilding the same source can produce different bytes.
-
-The current workflow publishes only the ZIP and its checksum. To recreate a manifest for a published build, use the matching source tag and put the original `six-mods-win64.zip` and `SHA256SUMS.txt` together in a fresh folder such as `target/review`. Confirm the ZIP digest against the trusted build record. From the checkout root run
-
-```powershell
-python -I -B scripts/build_public.py --manifest-only target/review
-```
-
-This checks the archive checksum, inventory, member hashes, version and game build before writing the manifest. It works offline and never runs the packaged tools. The combined manifest requires all four native tools. Keep the original manifest for older packages with a Windows-only importer. Review the component destinations, download URLs, hashes and tool arguments before signing. A matching checksum alone does not establish the publisher's identity.
-
-Signing is a separate maintainer step. For builds outside its exact reviewed references, the launcher requires a matching recipe and a signature from its pinned lugS0 public key. Review and dependency caching work without a signature. In the folder with the reviewed manifest, use the following command with the path to the signing key's public file. The corresponding private key must be available through the local SSH agent.
-
-```powershell
-ssh-keygen -Y sign -n six-vodka-mod-v1 -f "path/to/signing-key.pub" vodka-mod.json
-```
-
-Keep `vodka-mod.json.sig`, the unmodified `vodka-mod.json` and the exact ZIP together. Editing the JSON, including its line endings, invalidates the signature. Move the signed set to a separate folder before building again. The builder refuses to overwrite a signed set. Keep private keys out of Git and CI.
+The combined manifest pins the exact ZIP and all four tool digests. For an older combined-only workflow, `python -I -B scripts/build_public.py --manifest-only target/review` regenerates the unsigned recipe from a matching combined ZIP and checksum list using the corresponding source revision. This command never signs or publishes. Keep signed sets separate. Editing even the line endings of signed JSON invalidates its signature.
 
 ## Interior catalog compatibility
 
 Test [catalog reuse and generation](installation.md#install-six-interiors-with-the-launcher) separately. Catalog schema 1 targets game build 1.0.2.1. The launcher selects `tools/six-catalog.exe` on Windows x64 or `tools/six-catalog` on Linux x64. Both executables include the reviewed placement corrections. Generated data stays local.
 
-For a scanner or placement correction change, [compare the output](building.md#compare-the-native-and-reference-generators) before signing. A compatible signed build can change the release version, ZIP digest and three tool digests. Changes to destinations, inputs or commands require a launcher recipe update.
+For a scanner or placement correction change, [compare the output](building.md#compare-the-native-and-reference-generators) before signing. A compatible signed build can change the release version, ZIP digest and four tool digests. Changes to destinations, inputs or commands require a launcher recipe update.
 
 ## Vehicle data compatibility
 

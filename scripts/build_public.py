@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,10 @@ from setup_mods import BASE_FILES, CATALOG, DATA, GAME, LOGOS_SHA256
 
 TARGET = "x86_64-pc-windows-msvc"
 MOD_MANIFEST = "vodka-mod.json"
+INDEX = "six-mods-index.json"
+NOTES = "release-notes.md"
+PUBLISHER = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIc3t24dnu7kJFLfics3WJ7yzlMvMOn0xxIjqcqAyLJQ"
+LIMIT = 256 * 1024 * 1024
 LOGOS_TOOL = "tools/six-logos.exe"
 CATALOG_TOOL = "tools/six-catalog.exe"
 LINUX_TOOL = "tools/six-catalog"
@@ -84,6 +89,20 @@ def check_tag(tag, event, version):
     return head
 
 
+def verify_tag(tag):
+    ref = "refs/tags/" + tag
+    tag_id = git("rev-parse", "--verify", ref + "^{tag}")
+    annotation = git("cat-file", "tag", tag_id)
+    if (annotation.splitlines()[1:3] != ["type commit", f"tag {tag}"]
+            or not annotation.endswith("-----END SSH SIGNATURE-----")):
+        raise ValueError("Expected an SSH-signed annotated tag")
+    with tempfile.TemporaryDirectory() as temp:
+        allowed = Path(temp) / "allowed_signers"
+        allowed.write_bytes(f'lugS0 namespaces="git" {PUBLISHER}\n'.encode())
+        git("-c", f"gpg.ssh.allowedSignersFile={allowed}", "verify-tag", tag_id)
+    return tag_id
+
+
 def windows_binary(path, data):
     offset = int.from_bytes(data[60:64], "little")
     if (data[:2] != b"MZ" or offset < 64 or data[offset:offset+6] != b"PE\0\0\x64\x86"
@@ -114,11 +133,17 @@ def payload(build, version, revision):
     for name in LINUX_TOOLS:
         path = build.parents[1] / LINUX / "release" / Path(name).name
         files[name] = linux_binary(path, path.read_bytes())
+    files.update(static_files(version, revision))
+    return files
+
+
+def static_files(version, revision):
+    files = {}
     for name, src in STATIC.items():
         path = ROOT / src
         if path.resolve() != path.absolute() or not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing or linked package input: {src}")
-        files[name] = path.read_bytes()
+        files[name] = path.read_text("utf-8").encode()
     guide = (ROOT / "docs/installation.md").read_text("utf-8")
     files[pack.README] = f"Six Mods {version} | Windows x64 | Game {GAME}\nSource {revision}\n\n{guide}".encode()
     return files
@@ -189,54 +214,176 @@ def mod_manifest(version, archive_hash, hashes):
 
 
 def check_unsigned(output):
-    signature = output / (MOD_MANIFEST + ".sig")
-    if signature.exists() or signature.is_symlink():
-        raise ValueError("A signed manifest may be present. Keep signed packages in a separate folder.")
+    for name in (MOD_MANIFEST, INDEX):
+        signature = output / (name + ".sig")
+        if signature.exists() or signature.is_symlink():
+            raise ValueError("A signed manifest may be present. Keep signed packages in a separate folder.")
+
+
+def json_bytes(document):
+    return (json.dumps(document, indent=2) + "\n").encode("utf-8")
+
+
+def read_zip(path, expected, inventory=pack.SUMS):
+    if path.stat().st_size > LIMIT:
+        raise ValueError("ZIP exceeds launcher size limit")
+    with zipfile.ZipFile(path) as z:
+        if sorted(z.namelist()) != sorted(set(expected) | {inventory}):
+            raise ValueError("Unexpected public ZIP inventory")
+        if (sum(i.file_size for i in z.infolist()) > LIMIT
+                or any(not i.file_size or i.flag_bits & 1 or i.orig_filename != i.filename
+                       or stat.S_IFMT(i.external_attr >> 16) not in (0, stat.S_IFREG)
+                       for i in z.infolist())):
+            raise ValueError("Invalid, empty or oversized package contents")
+        files = {name: z.read(name) for name in expected}
+        if z.read(inventory) != pack.manifest({k: pack.digest(v) for k, v in files.items()}):
+            raise ValueError("Public ZIP member checksum mismatch")
+        return files
+
+
+def combined(output, version):
+    expected = set(BINARIES) | set(STATIC) | {pack.README, *LINUX_TOOLS}
+    path = output / pack.SIX
+    if path.stat().st_size > LIMIT:
+        raise ValueError("ZIP exceeds launcher size limit")
+    with path.open("rb") as stream:
+        sha = hashlib.file_digest(stream, "sha256").hexdigest()
+    inventory = (output / pack.SUMS).read_bytes()
+    if len(inventory) > 16384:
+        raise ValueError("Oversized inventory")
+    pins = {}
+    for line in inventory.decode("ascii").splitlines():
+        digest, _, name = line.partition("  ")
+        if not re.fullmatch("[a-f0-9]{64}", digest) or name in pins:
+            raise ValueError("Invalid checksum entry")
+        pins[name] = digest
+    if (set(pins) not in ({pack.SIX}, UNSIGNED - {pack.SUMS}) or pack.manifest(pins) != inventory
+            or pins.get(pack.SIX) != sha):
+        raise ValueError("Public ZIP checksum mismatch")
+    files = read_zip(path, expected)
+    for name, data in files.items():
+        if name in LINUX_TOOLS:
+            linux_binary(Path(name), data)
+        elif name in BINARIES:
+            windows_binary(Path(BINARIES[name]), data)
+    header = f"Six Mods {version} | Windows x64 | Game {GAME}\n".encode()
+    if not files[pack.README].startswith(header):
+        raise ValueError("ZIP and checkout versions differ")
+    manifest = mod_manifest(version, sha, {k: pack.digest(v) for k, v in files.items()})
+    data = json_bytes(manifest)
+    if MOD_MANIFEST in pins and pack.digest(data) != pins[MOD_MANIFEST]:
+        raise ValueError("Launcher recipe checksum mismatch")
+    return files, data
 
 
 def write_mod_manifest(output, version):
-    """Reproduce the unsigned sidecar from the final ZIP without extracting it."""
+    """Reproduce the schema 1 sidecar for an existing combined ZIP."""
     check_unsigned(output)
-    expected = set(BINARIES) | set(STATIC) | {pack.README, *LINUX_TOOLS}
-    limit = 256 * 1024 * 1024
-    with (output / pack.SIX).open("rb") as stream:
-        if os.fstat(stream.fileno()).st_size > limit:
-            raise ValueError("ZIP exceeds launcher size limit")
-        sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        if (output / pack.SUMS).read_bytes() != pack.manifest({pack.SIX: sha}):
-            raise ValueError("Public ZIP checksum mismatch")
-        stream.seek(0)
-        with zipfile.ZipFile(stream) as z:
-            if sorted(z.namelist()) != sorted(expected | {pack.SUMS}):
-                raise ValueError("Unexpected public ZIP inventory")
-            if sum(i.file_size for i in z.infolist()) > limit or any(i.file_size == 0 for i in z.infolist()):
-                raise ValueError("Empty or oversized package contents")
-            hashes = {}
-            for name in expected:
-                data = z.read(name)
-                if name in LINUX_TOOLS:
-                    linux_binary(Path(name), data)
-                elif name in BINARIES:
-                    windows_binary(Path(BINARIES[name]), data)
-                hashes[name] = pack.digest(data)
-            if z.read(pack.SUMS) != pack.manifest(hashes):
-                raise ValueError("Public ZIP member checksum mismatch")
-            header = f"Six Mods {version} | Windows x64 | Game {GAME}\n".encode()
-            if not z.read(pack.README).startswith(header):
-                raise ValueError("ZIP and checkout versions differ")
-
-    manifest = mod_manifest(version, sha, hashes)
+    _, data = combined(output, version)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         path = Path(temp) / MOD_MANIFEST
-        path.write_bytes((json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
+        path.write_bytes(data)
         path.replace(output / MOD_MANIFEST)
     print(f"Unsigned manifest: {output / MOD_MANIFEST}")
+
+
+# Shared files keep the same paths as the launcher's reviewed Core recipe.
+# Each plugin adds one ASI and only the tools needed by that plugin.
+PARTS = {"core": (*BASE_FILES, "tools/setup_mods.py", "LICENSE.txt", pack.README)}
+for plugin in PLUGINS:
+    tools = {"coop": ("tools/six_coop_server.exe",),
+             "vehicles": (LOGOS_TOOL, LINUX_LOGOS_TOOL),
+             "interiors": (CATALOG_TOOL, LINUX_TOOL)}.get(plugin, ())
+    PARTS[plugin] = (f"optional/six_{plugin}.asi", *tools)
+ARCHIVES = {key: f"six-{key}-win64.zip" for key in PARTS}
+UNSIGNED = {pack.SIX, *ARCHIVES.values(), MOD_MANIFEST, INDEX, pack.SUMS}
+
+
+def part_files(key, files):
+    result = {name: files[name] for name in PARTS[key]}
+    if key != "core":
+        result[f"licenses/six-{key}.txt"] = files["LICENSE.txt"]
+    return result
+
+
+def index_bytes(output, version, revision, hashes):
+    def asset(name):
+        return {"file": name, "bytes": (output / name).stat().st_size, "sha256": hashes[name]}
+
+    return json_bytes({
+        "schema": 1, "id": "six-mods", "version": version, "gameBuild": GAME,
+        "source": revision,
+        "packages": [
+            {"id": key, "requires": [] if key == "core" else ["core"], **asset(name)}
+            for key, name in ARCHIVES.items()
+        ],
+        "launcher": {"package": asset(pack.SIX), "manifest": asset(MOD_MANIFEST)},
+    })
+
+
+def release_notes(version, notes):
+    guide = f"https://github.com/lugS0/six-mods/blob/v{version}/docs/installation.md"
+    return (f"{notes}\n\nDownload **six-core-win64.zip** and the plugin ZIPs you want from this release. "
+            f"For the current launcher, use **{pack.SIX}**, **{MOD_MANIFEST}** and **{MOD_MANIFEST}.sig** together. "
+            f"Verify files against **{pack.SUMS}**. See the [installation guide]({guide}). "
+            "Six VODKA, game files, generated catalogs and vehicle packs are separate.\n")
+
+
+def assemble(output, files, version, revision, notes):
+    if sorted(name for members in PARTS.values() for name in members) != sorted(files):
+        raise ValueError("Every release file must have exactly one package owner")
+    sha = pack.write_archive(output / pack.SIX, sorted(files.items()), 9)
+    hashes = {pack.SIX: sha}
+    for key, name in ARCHIVES.items():
+        hashes[name] = pack.write_archive(output / name, sorted(part_files(key, files).items()), 9,
+                                          inventory=f"checksums/{key}.txt")
+    manifest = mod_manifest(version, sha, {k: pack.digest(v) for k, v in files.items()})
+    data = json_bytes(manifest)
+    (output / MOD_MANIFEST).write_bytes(data)
+    hashes[MOD_MANIFEST] = pack.digest(data)
+    index = index_bytes(output, version, revision, hashes)
+    (output / INDEX).write_bytes(index)
+    hashes[INDEX] = pack.digest(index)
+    (output / pack.SUMS).write_bytes(pack.manifest(hashes))
+    (output / NOTES).write_bytes(release_notes(version, notes).encode())
+    proof = verify_assets(output, version, revision)
+    print(f"SHA256SUMS.txt digest for local review: {proof}")
+    return sha
+
+
+def verify_assets(output, version, revision):
+    """Verify the immutable draft inventory. Never extract or run the binaries."""
+    names = {p.name for p in output.iterdir()}
+    if names not in (UNSIGNED, UNSIGNED | {NOTES}):
+        raise ValueError("Unexpected release asset inventory")
+    for path in output.iterdir():
+        if path.resolve() != path.absolute() or not path.is_file() or not 0 < path.stat().st_size <= LIMIT:
+            raise ValueError(f"Unexpected release file: {path.name}")
+    hashes = {name: pack.digest((output / name).read_bytes()) for name in UNSIGNED - {pack.SUMS}}
+    if (output / pack.SUMS).read_bytes() != pack.manifest(hashes):
+        raise ValueError("Release checksum mismatch")
+    files, manifest = combined(output, version)
+    if (output / MOD_MANIFEST).read_bytes() != manifest:
+        raise ValueError("Launcher recipe mismatch")
+    if (output / INDEX).read_bytes() != index_bytes(output, version, revision, hashes):
+        raise ValueError("Release index mismatch")
+    for name, data in static_files(version, revision).items():
+        if files[name] != data:
+            raise ValueError(f"Unexpected source data: {name}")
+    for key, name in ARCHIVES.items():
+        expected = part_files(key, files)
+        if read_zip(output / name, expected, f"checksums/{key}.txt") != expected:
+            raise ValueError(f"Component differs from verified build: {key}")
+    return pack.digest((output / pack.SUMS).read_bytes())
 
 
 def build(output, version, revision, notes):
     # A new Cargo target directory prevents a stale plugin or tool from being selected.
     check_unsigned(output)
     output.mkdir(parents=True, exist_ok=True)
+    if any(p.name not in UNSIGNED | {NOTES} or p.resolve() != p.absolute() or not p.is_file()
+           for p in output.iterdir()):
+        raise ValueError("Use an isolated release directory")
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
         flags = [f"--remap-path-prefix={Path.home()}=/user",
                  f"--remap-path-prefix={ROOT}=/six-mods"]
@@ -251,15 +398,7 @@ def build(output, version, revision, notes):
                        env=dict(env, CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld"),
                        cwd=ROOT, check=True)
         files = payload(Path(temp) / TARGET / "release", version, revision)
-    sha = pack.write_archive(output / pack.SIX, sorted(files.items()), 9)
-    (output / pack.SUMS).write_bytes(pack.manifest({pack.SIX: sha}))
-    write_mod_manifest(output, version)
-    guide = f"https://github.com/lugS0/six-mods/blob/v{version}/docs/installation.md"
-    (output / "release-notes.md").write_text(
-        f"{notes}\n\nDownload **{pack.SIX}** and verify it against **{pack.SUMS}**. "
-        f"Follow the [installation guide]({guide}) to select plugins and prepare local data. "
-        "Six VODKA, game files, generated catalogs and vehicle packs are separate.\n", "utf-8")
-    return sha
+    return assemble(output, files, version, revision, notes)
 
 
 def main():
@@ -280,16 +419,20 @@ def main():
     tagged = args.tag is not None
     if tagged:
         head = check_tag(args.tag, args.event_sha, version)
+        tag_id = verify_tag(args.tag)
     else:
         head = git("rev-parse", "HEAD") + " (local preview)"
     (ROOT / "target").mkdir(exist_ok=True)
     output = ROOT / "dist" / ("public" if tagged else "preview")
     sha = build(output, version, head, notes)
     if tagged:
-        if head != check_tag(args.tag, args.event_sha, version):
+        if head != check_tag(args.tag, args.event_sha, version) or verify_tag(args.tag) != tag_id:
             raise ValueError("Release source changed during build")
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                print(f"tag_id={tag_id}", file=out)
+                print(f"notes={pack.digest((output / NOTES).read_bytes())}", file=out)
+                print(f"sums={pack.digest((output / pack.SUMS).read_bytes())}", file=out)
                 print(f"commit={head}\nsha256={sha}", file=out)
 
 

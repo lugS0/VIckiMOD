@@ -169,12 +169,12 @@ real-car-logos-credits.txt. Keep this package out of public releases.
         yield prefix + name, data
 
 
-def write_archive(out, entries, level):
+def write_archive(out, entries, level, *, inventory=SUMS):
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         path = Path(temp) / out.name
         hashes = {}
-        seen = {SUMS.casefold()}
+        seen = {inventory.casefold()}
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=level) as z:
             for name, data in entries:
                 verify(name.casefold() not in seen and not re.search(r"[:\\]|(^|/)\.{0,2}(/|$)", name),
@@ -182,10 +182,10 @@ def write_archive(out, entries, level):
                 seen.add(name.casefold())
                 hashes[name] = digest(data)
                 z.writestr(name, data)
-            z.writestr(SUMS, manifest(hashes))
+            z.writestr(inventory, manifest(hashes))
         print(f"Checking {len(hashes)} files in {out.name}", flush=True)
         with zipfile.ZipFile(path) as z:
-            verify(z.read(SUMS) == manifest(hashes), "Invalid package inventory")
+            verify(z.read(inventory) == manifest(hashes), "Invalid package inventory")
             for name, expected in hashes.items():
                 checked(z.read(name), expected, name)
         with path.open("rb") as f:

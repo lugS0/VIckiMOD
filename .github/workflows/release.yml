@@ -22,6 +22,9 @@ jobs:
       contents: read
     outputs:
       commit: ${{ steps.package.outputs.commit }}
+      tag_id: ${{ steps.package.outputs.tag_id }}
+      sums: ${{ steps.package.outputs.sums }}
+      notes: ${{ steps.package.outputs.notes }}
       sha256: ${{ steps.package.outputs.sha256 }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -45,16 +48,18 @@ jobs:
       - name: Test packaging, setup and release policy
         run: python -I -B -m unittest discover -s scripts
 
-      - name: Verify tag and main ancestry, build and check the public ZIP
+      - name: Verify tag and main ancestry, build and check the release packages
         id: package
         run: python -I -B scripts/build_public.py --tag "$env:GITHUB_REF_NAME" --event-sha "$env:GITHUB_SHA"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: six-mods-win64-${{ github.run_attempt }}
+          name: six-mods-${{ github.run_attempt }}
           path: |
-            dist/public/six-mods-win64.zip
+            dist/public/six-*-win64.zip
+            dist/public/six-mods-index.json
+            dist/public/vodka-mod.json
             dist/public/SHA256SUMS.txt
             dist/public/release-notes.md
           if-no-files-found: error
@@ -82,14 +87,15 @@ jobs:
       - name: Check the packaged Linux importer and catalog generator
         env:
           ZIP_SHA256: ${{ needs.build.outputs.sha256 }}
-        run: python3 -I -B scripts/check_linux_tools.py release/six-mods-win64.zip "$ZIP_SHA256"
+          SUMS_SHA256: ${{ needs.build.outputs.sums }}
+        run: python3 -I -B scripts/check_linux_tools.py release/six-mods-win64.zip "$ZIP_SHA256" --sums-sha256 "$SUMS_SHA256"
 
       - name: Test the native vehicle importer
         run: |
           cargo test --locked -p six-core-assets -p six-vehicles
           cargo clippy --locked -p six-core-assets -p six-vehicles --all-targets -- -D warnings
 
-  publish:
+  draft:
     needs: [build, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -103,13 +109,15 @@ jobs:
           digest-mismatch: error
           path: release
 
-      - name: Verify the archive and live tag before publishing
+      - name: Verify the signed tag and assets before creating a draft
         working-directory: release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_COMMIT: ${{ needs.build.outputs.commit }}
-          ZIP_SHA256: ${{ needs.build.outputs.sha256 }}
+          TAG_ID: ${{ needs.build.outputs.tag_id }}
+          SUMS_SHA256: ${{ needs.build.outputs.sums }}
+          NOTES_SHA256: ${{ needs.build.outputs.notes }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
@@ -117,14 +125,23 @@ jobs:
           if ($repo -cne 'lugS0/six-mods' -or $tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$') {
             throw 'Unexpected repository or tag.'
           }
-          $zip = 'six-mods-win64.zip'
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -cne $env:ZIP_SHA256 -or (Get-Content -LiteralPath SHA256SUMS.txt -Raw).TrimEnd() -cne "$hash  $zip") {
-            throw 'Unexpected Six Mods ZIP checksum.'
+          if ((Get-FileHash SHA256SUMS.txt).Hash.ToLowerInvariant() -cne $env:SUMS_SHA256 -or
+              (Get-FileHash release-notes.md).Hash.ToLowerInvariant() -cne $env:NOTES_SHA256) {
+            throw 'Unexpected inventory or notes.'
           }
-          if (!(Get-Content -LiteralPath release-notes.md -Raw).Trim()) { throw 'Empty release notes.' }
-          $remote = gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha
-          if ($LASTEXITCODE -or $remote -cne $env:BUILD_COMMIT) { throw 'Tag moved or disappeared.' }
+          $files = foreach ($line in Get-Content SHA256SUMS.txt) {
+            if ($line -cnotmatch '^([0-9a-f]{64})  (six-[a-z]+-win64\.zip|six-mods-index\.json|vodka-mod\.json)$') {
+              throw 'Invalid asset name.'
+            }
+            $name = $Matches[2]
+            if ((Get-FileHash -LiteralPath $name).Hash.ToLowerInvariant() -cne $Matches[1]) {
+              throw "Unexpected digest for $name"
+            }
+            $name
+          }
+          $remote = gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha
+          if ($LASTEXITCODE -or $remote -cne $env:TAG_ID) { throw 'Signed tag moved or disappeared.' }
           $flags = @()
           if ($tag.Contains('-')) { $flags = @('--prerelease', '--latest=false') }
-          gh release create $tag --repo $repo --verify-tag --title "Six Mods $tag" --notes-file release-notes.md @flags $zip SHA256SUMS.txt
+          gh release create $tag --repo $repo --draft --verify-tag --target $env:BUILD_COMMIT --title "Six Mods $tag" --notes-file release-notes.md @flags @files SHA256SUMS.txt
+          if ($LASTEXITCODE) { throw 'Draft creation failed. Inspect the draft before retrying.' }
