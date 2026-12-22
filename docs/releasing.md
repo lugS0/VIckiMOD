@@ -26,14 +26,15 @@ When ready to publish that exact version, run `git push origin "refs/tags/$tag"`
 The [release workflow](../.github/workflows/release.yml) runs on new version tags only. Branch pushes and pull requests have no release side effects.
 
 - A read-only Windows job tests the locked workspace, Clippy, catalog generator and packaging fixtures. It verifies the tag and event against a clean checkout reachable from `origin/main`, builds new x64 binaries, checks the binary headers and build paths and verifies the ZIP inventory. It transfers only the ZIP, its checksum and the release notes.
-- An isolated publishing job retrieves that artifact by ID. It verifies the checksum and live tag again before creating a [GitHub release](https://github.com/lugS0/six-mods/releases). This is the only job with write permission. Beta and RC releases are marked as prereleases and excluded from Latest.
+- A read-only Linux job retrieves the same artifact by ID and compares the ZIP against the Windows job's SHA-256 before running either tool. It checks the two native entry points without game files, then runs tests and Clippy for the importer and shared assets.
+- After both checks pass, an isolated publishing job retrieves that artifact by ID. It verifies the checksum and live tag again before creating a [GitHub release](https://github.com/lugS0/six-mods/releases). This is the only job with write permission. Beta and RC releases are marked as prereleases and excluded from Latest.
 - Release assets are `six-mods-win64.zip` and `SHA256SUMS.txt`. The generator, importer and tracked project data are included. No local catalog, profile, logo pack, game assets, VODKA runtime or private bundle is an input.
 
 After publication, download the ZIP and checksum and repeat the [installation checks](installation.md). If a run fails, inspect the failed step and check for an existing release or draft before retrying. For source changes, use a new version and a new tag. Leave published tags intact.
 
 ## Launcher manifest and optional signing
 
-[The public builder](../scripts/build_public.py) writes an unsigned `vodka-mod.json` beside the finished ZIP. Schema 1 describes Six Core, Six Vehicles with optional Real Car Logos v1.7, and Six Interiors with its required catalog. The builder records the SHA-256 of the ZIP and reads both catalog executables and the importer from that archive to calculate their individual digests. Rebuilding the same source can produce different bytes.
+[The public builder](../scripts/build_public.py) writes an unsigned `vodka-mod.json` beside the finished ZIP. Schema 1 describes Six Core, Six Vehicles with optional Real Car Logos v1.7, and Six Interiors with its required catalog. The builder records the SHA-256 of the ZIP and reads both platform builds of the catalog generator and importer from that archive to calculate their individual digests. Rebuilding the same source can produce different bytes.
 
 The current workflow publishes only the ZIP and its checksum. To recreate a manifest for a published build, use the matching source tag and put the original `six-mods-win64.zip` and `SHA256SUMS.txt` together in a fresh folder such as `target/review`. Confirm the ZIP digest against the trusted build record. From the checkout root run
 
@@ -41,7 +42,7 @@ The current workflow publishes only the ZIP and its checksum. To recreate a mani
 python -I -B scripts/build_public.py --manifest-only target/review
 ```
 
-This checks the archive checksum, inventory, member hashes, version and game build before writing the manifest. It works offline and never runs the packaged tools. The combined manifest needs both native generators in the ZIP. Use the original manifest for an older Vehicles-only package. Review the component destinations, download URLs, hashes and tool arguments before signing. A matching checksum alone does not establish the publisher's identity.
+This checks the archive checksum, inventory, member hashes, version and game build before writing the manifest. It works offline and never runs the packaged tools. The combined manifest requires all four native tools. Keep the original manifest for older packages with a Windows-only importer. Review the component destinations, download URLs, hashes and tool arguments before signing. A matching checksum alone does not establish the publisher's identity.
 
 Signing is a separate maintainer step. For builds outside its exact reviewed references, the launcher requires a matching recipe and a signature from its pinned lugS0 public key. Review and dependency caching work without a signature. In the folder with the reviewed manifest, use the following command with the path to the signing key's public file. The corresponding private key must be available through the local SSH agent.
 

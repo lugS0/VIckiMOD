@@ -19,17 +19,17 @@ Both choices work offline without Python. Keep the catalog private. The game fil
 
 ### Install Six Vehicles with the launcher
 
-Choose **Six Vehicles** for the plugin alone. On Windows x64 you can optionally add **Real Car Logos** and the vehicle names list. Verify the downloads or supply local copies. The asset import needs separate permission to run `six-logos.exe` offline. See the [launcher guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md) for details.
+Choose **Six Vehicles** for the plugin alone. On Windows x64 and Linux x64 you can optionally add **Real Car Logos** and the vehicle names list. Verify the downloads or supply local copies. The asset import needs separate permission to run the bundled offline importer. Check its path and SHA-256 before approving. Windows uses `tools/six-logos.exe` and Linux uses `tools/six-logos`. See the [launcher guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md) for details.
 
 ## Manage a launcher installation
 
 Stop the game and open **Mods → Install mod**. If the launcher installed Six Mods and saved `six-mods-install.json` beside `vodka.exe`, it checks the recorded files and lists missing, modified and disabled files. Keep that record with the runtime when updating Six VODKA. Older or manual installations have no ownership record. Back them up before migrating to a fresh runtime.
 
 - **Update or repair** by selecting the approved ZIP and matching manifest. Keep the installed choices selected. Use the same build to restore missing files or choose a newer compatible build to update. Disabled plugins stay disabled. If a file has changed locally, back it up and move it aside before retrying.
-- **Reuse verified files** skips the generator and its downloads when the game build, data version, format, selected inputs and installed hashes still match. A missing vehicle file requires the Windows importer and verified dependencies. The launcher checks its cache before asking you for a download or local copy. A missing catalog can be regenerated offline or restored from a trusted local copy.
+- **Reuse verified files** skips the generator and its downloads when the game build, data version, format, selected inputs and installed hashes still match. A missing vehicle file requires the native importer for your platform and verified dependencies. The launcher checks its cache before asking you for a download or local copy. A missing catalog can be regenerated offline or restored from a trusted local copy.
 - **Uninstall** works without the ZIP. By default, the launcher keeps generated data for reinstalls. To remove that data too, select it explicitly before confirming. The launcher leaves settings, saves, modified files, pre-existing files, caches and any shared core still needed by another Six plugin in place.
 
-If you kept a vehicle import, select **Real Car Logos** again when reinstalling Six Vehicles. Include the names option if you previously used it. A Linux launcher can verify and reuse an intact managed import made on Windows.
+If you kept a vehicle import, select **Real Car Logos** again when reinstalling Six Vehicles. Include the names option if you previously used it. Older packages that only include the Windows importer still allow Linux to reuse intact managed assets. For a new import or repair on Linux, use a current launcher and a matching package and manifest containing both importers.
 
 ## Verify and extract
 
@@ -63,9 +63,16 @@ chmod u+x tools/six-catalog
 ./tools/six-catalog generate --game-dir "/path/to/game" --out ./local/interiors_catalog.json
 ```
 
-### Prepare a complete mods folder on Windows
+### Prepare a complete mods folder
 
 The optional setup script requires Python 3.11 or newer. Run it from the extracted package. Choose a new output folder each time. Setup reads local files, generates a separate `mods/` folder and never downloads data or changes your game. You can omit either feature.
+
+On Linux x64, use the following command for a vehicle import. Set the executable bit if your extraction tool removed it. The PowerShell examples below use the same options.
+
+```sh
+chmod u+x tools/six-logos tools/six-catalog
+python3 -I -B tools/setup_mods.py --game-dir "/path/to/game" --logos-zip "/path/to/Vrais-Logos-Voitures-1.7.zip" --out ./prepared-vehicles
+```
 
 **Interiors with an existing catalog** is the simplest option when upgrading. Use a schema 1 catalog for game build 1.0.2.1, usually found at `mods\six_mods\catalog\generated\interiors_catalog.json` in the previous installation.
 

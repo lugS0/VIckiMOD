@@ -1,9 +1,10 @@
-"""Prepare a fresh mods folder from an extracted Six Mods Windows release."""
+"""Prepare a fresh mods folder from an extracted Six Mods release."""
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -34,8 +35,10 @@ def require_file(path):
     return path
 
 
-def catalog_tool():
-    return ROOT / ("tools/six-catalog.exe" if sys.platform == "win32" else "tools/six-catalog")
+def native_tool(name):
+    if sys.platform not in ("win32", "linux") or platform.machine().lower() not in ("amd64", "x86_64"):
+        raise ValueError("Setup tools require Windows x64 or Linux x64")
+    return ROOT / "tools" / (name + ".exe" if sys.platform == "win32" else name)
 
 
 def check_inputs(args):
@@ -53,7 +56,7 @@ def check_inputs(args):
         require_file(args.game_dir / "levels.rpf")
     if args.generate_catalog:
         require_file(args.game_dir / "common.rpf")
-        require_file(catalog_tool())
+        require_file(native_tool("six-catalog"))
     if args.catalog:
         require_file(args.catalog)
     if args.logos_zip:
@@ -63,6 +66,7 @@ def check_inputs(args):
         with args.logos_zip.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != LOGOS_SHA256:
                 raise ValueError("Unexpected ZIP checksum. Use the original Real Car Logos v1.7 release ZIP.")
+        require_file(native_tool("six-logos"))
         if args.vehicle_list:
             require_file(args.vehicle_list)
         for name in ("data.rpf", "packs.rpf"):
@@ -81,7 +85,7 @@ def interiors(args, data, staging):
         # Only the catalog belongs in the prepared mod installation.
         generated = staging / "interiors_catalog.json"
         subprocess.run([
-            catalog_tool(), "generate", "--game-dir", args.game_dir,
+            native_tool("six-catalog"), "generate", "--game-dir", args.game_dir,
             "--jobs", str(args.jobs), "--out", generated,
         ], check=True)
         generated.rename(dest)
@@ -94,7 +98,7 @@ def interiors(args, data, staging):
 
 def vehicles(args, data):
     # The importer creates its own directory and writes catalog.json last.
-    command = [ROOT / "tools/six-logos.exe", "--offline", args.logos_zip, args.game_dir, data]
+    command = [native_tool("six-logos"), "--offline", args.logos_zip, args.game_dir, data]
     if args.vehicle_list:
         command.append(args.vehicle_list)
     subprocess.run(command, check=True)

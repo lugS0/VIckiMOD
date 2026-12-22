@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install the native Linux catalog target
+      - name: Install the native Linux tools target
         run: rustup target add x86_64-unknown-linux-musl
       - name: Test the locked Rust workspace
         run: cargo test --locked --workspace
@@ -61,8 +61,36 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  publish:
+  linux:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: release
+
+      - name: Check the packaged Linux importer and catalog generator
+        env:
+          ZIP_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: python3 -I -B scripts/check_linux_tools.py release/six-mods-win64.zip "$ZIP_SHA256"
+
+      - name: Test the native vehicle importer
+        run: |
+          cargo test --locked -p six-core-assets -p six-vehicles
+          cargo clippy --locked -p six-core-assets -p six-vehicles --all-targets -- -D warnings
+
+  publish:
+    needs: [build, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

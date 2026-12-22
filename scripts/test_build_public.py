@@ -14,6 +14,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_public as release
+import check_linux_tools
 import setup_mods as setup
 
 SHA = "1" * 40
@@ -29,6 +30,8 @@ class PublicTests(unittest.TestCase):
         self.linux = self.base / release.LINUX / "release/six-catalog"
         self.linux.parent.mkdir(parents=True)
         self.linux.write_bytes(b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\0\x3e\0" + bytes(44))
+        self.logos = self.linux.with_name("six-logos")
+        self.logos.write_bytes(self.linux.read_bytes() + b"importer")
         for name in release.BINARIES.values():
             data = bytearray(128)
             data[:2] = b"MZ"
@@ -59,7 +62,7 @@ class PublicTests(unittest.TestCase):
         expected = {
             "LICENSE.txt", "README-FIRST.txt", "mods/six_core.dll", "tools/setup_mods.py",
             "tools/six-catalog.exe", "tools/six-catalog",
-            "tools/six-logos.exe", "tools/six_coop_server.exe", "mods/six_mods/feature-notices.txt",
+            "tools/six-logos.exe", "tools/six-logos", "tools/six_coop_server.exe", "mods/six_mods/feature-notices.txt",
             *(f"optional/six_{name}.asi" for name in (
                 "activities", "coop", "districts", "gps", "interiors", "properties", "robberies", "story", "vehicles")),
             *(f"mods/six_mods/{name}.example.json" for name in ("districts", "gps", "story", "vehicles")),
@@ -84,14 +87,14 @@ class PublicTests(unittest.TestCase):
         exe = self.build / "six-logos.exe"
         exe.write_bytes(exe.read_bytes() + str(release.ROOT).encode("utf-16le"))
         with self.assertRaisesRegex(ValueError, "build path"):
-            release.binary(exe)
+            release.windows_binary(exe, exe.read_bytes())
         core.unlink()
         with self.assertRaises(FileNotFoundError):
             release.payload(self.build, "0.1.0", SHA)
 
     def test_code_rebuilds_keep_data_keys_and_catalog_changes_are_independent(self):
         def keys(version, pin):
-            tools = (release.LOGOS_TOOL, release.CATALOG_TOOL, release.LINUX_TOOL)
+            tools = (release.LOGOS_TOOL, release.CATALOG_TOOL, *release.LINUX_TOOLS)
             doc = release.mod_manifest(version, pin, dict.fromkeys(tools, pin))
             return {
                 feature["id"]: (doc["gameBuild"], feature["dataVersion"], feature["dataFormat"],
@@ -111,15 +114,19 @@ class PublicTests(unittest.TestCase):
     def test_build_emits_unsigned_manifest_for_the_actual_package(self):
         version = "2.1.0-rc.2"
         files = release.payload(self.build, version, SHA)
-        # Both pins must be computed from the actual ZIP.
+        # All tool pins must be computed from the actual ZIP.
         files[release.CATALOG_TOOL] += b"windows"
         files[release.LINUX_TOOL] += b"linux"
+        files[release.LINUX_LOGOS_TOOL] += b"native"
+        files[release.LOGOS_TOOL] += b"win32"
         out = self.base / "fresh release"
         (self.base / "target").mkdir()
         with (patch.object(release, "ROOT", self.base), patch.object(release, "payload", return_value=files),
               patch.object(subprocess, "run") as run):
             release.build(out, version, SHA, "Test notes")
         self.assertEqual(run.call_count, 2)
+        for tool in ("six-catalog", "six-logos"):
+            self.assertIn(tool, run.call_args.args[0])
         for call, target in zip(run.call_args_list, (release.TARGET, release.LINUX), strict=True):
             self.assertEqual(call.args[0][:2], ["cargo", "build"])
             self.assertIn(target, call.args[0])
@@ -158,6 +165,8 @@ class PublicTests(unittest.TestCase):
         with zipfile.ZipFile(package) as z:
             self.assertNotIn("vodka-mod.json", z.namelist())
             self.assertEqual(tool["path"], "tools/six-logos.exe")
+            self.assertEqual(tool["linuxPath"], "tools/six-logos")
+            self.assertEqual(tool["linuxSha256"], hashlib.sha256(z.read(tool["linuxPath"])).hexdigest())
             self.assertEqual(tool["sha256"], hashlib.sha256(z.read(tool["path"])).hexdigest())
             self.assertEqual(catalog["inputs"], [])
             self.assertEqual(catalog["prepare"], [{
@@ -174,6 +183,37 @@ class PublicTests(unittest.TestCase):
             release.main()
             run.assert_not_called()
         self.assertEqual((out / "vodka-mod.json").read_bytes(), manifest)
+
+    def test_manifest_rejects_wrong_platform_even_with_consistent_checksums(self):
+        package = self.base / release.pack.SIX
+        for dest, src, message in (
+            (release.LINUX_LOGOS_TOOL, release.LOGOS_TOOL, "Linux x64"),
+            (release.LOGOS_TOOL, release.LINUX_LOGOS_TOOL, "Windows x64"),
+        ):
+            files = release.payload(self.build, "0.1.0", SHA)
+            files[dest] = files[src]
+            sha = release.pack.write_archive(package, files.items(), 1)
+            (self.base / release.pack.SUMS).write_bytes(release.pack.manifest({package.name: sha}))
+            with self.assertRaisesRegex(ValueError, message):
+                release.write_mod_manifest(self.base, "0.1.0")
+
+    def test_linux_importer_is_required_and_checked_before_execution(self):
+        package = self.base / release.pack.SIX
+        package.write_bytes(b"tampered")
+        with patch.object(subprocess, "run") as run, self.assertRaisesRegex(ValueError, "checksum"):
+            check_linux_tools.check(package, "a" * 64)
+        run.assert_not_called()
+        self.logos.unlink()
+        with self.assertRaises(FileNotFoundError):
+            release.payload(self.build, "0.1.0", SHA)
+
+    def test_setup_selects_only_native_executables(self):
+        for host, arch, suffix in (("win32", "AMD64", ".exe"), ("linux", "x86_64", "")):
+            with patch.object(sys, "platform", host), patch.object(setup.platform, "machine", return_value=arch):
+                for name in ("six-catalog", "six-logos"):
+                    self.assertEqual(setup.native_tool(name), setup.ROOT / "tools" / (name + suffix))
+        with patch.object(sys, "platform", "darwin"), self.assertRaisesRegex(ValueError, "x64"):
+            setup.native_tool("six-logos")
 
     def test_rejects_windows_executable_in_linux_slot(self):
         self.linux.write_bytes((self.build / "six-catalog.exe").read_bytes())
@@ -284,7 +324,8 @@ class PublicTests(unittest.TestCase):
 
         def offline(command, check):
             self.assertTrue(check)
-            self.assertEqual(command[:-1], [package / "tools/six-logos.exe", "--offline", source, game])
+            tool = "six-logos.exe" if sys.platform == "win32" else "six-logos"
+            self.assertEqual(command[:-1], [package / "tools" / tool, "--offline", source, game])
             data = command[-1]
             (data / "vehicle-assets").mkdir(parents=True)
             (data / "vehicle-textures.six").write_bytes(b"textures")
@@ -339,6 +380,12 @@ class PublicTests(unittest.TestCase):
         self.assertIn("scripts/build_public.py --tag", build)
         self.assertEqual(re.findall(r"(?m)^\s*(dist/.+)$", build), [
             "dist/public/six-mods-win64.zip", "dist/public/SHA256SUMS.txt", "dist/public/release-notes.md"])
+        linux = build.split("\n  linux:\n")[1]
+        for required in ("needs: build", "contents: read", "digest-mismatch: error",
+                         "needs.build.outputs.artifact", "needs.build.outputs.sha256",
+                         "scripts/check_linux_tools.py", "cargo test --locked", "cargo clippy --locked"):
+            self.assertIn(required, linux)
+        self.assertIn("needs: [build, linux]", publish)
         self.assertIn("contents: write", publish)
         self.assertNotIn("actions/checkout", publish)
         for check in ("digest-mismatch: error", "needs.build.outputs.artifact", "$hash -cne $env:ZIP_SHA256",

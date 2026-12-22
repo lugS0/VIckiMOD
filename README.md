@@ -31,7 +31,7 @@ Install one plugin at a time on a test save. Native plugins run code on your PC.
 | `six_activities.asi` | Development build for side activities. |
 | `six_coop.asi` | Experimental co-op client. The separate coordinator is in `tools/`. Use an isolated profile. |
 
-The public ZIP excludes game data and third-party vehicle assets. For Interiors, reuse a compatible catalog or generate one from your game files. The launcher runs the bundled Rust scanner offline with your approval on Windows or Linux x64. A first full Vehicles import needs the original Real Car Logos v1.7 release ZIP. [Compatible updates can reuse the converted files](docs/installation.md#reuse-a-vehicle-import-on-update) without downloading the pack again.
+The public ZIP excludes game data and third-party vehicle assets. For Interiors, reuse a compatible catalog or generate one from your game files. The launcher can run the bundled Rust scanner and vehicle importer offline with separate approvals on Windows or Linux x64. The game plugins remain Windows binaries. A first full Vehicles import needs the original Real Car Logos v1.7 release ZIP. [Compatible updates can reuse the converted files](docs/installation.md#reuse-a-vehicle-import-on-update) without downloading the pack again.
 
 ## Troubleshooting and development
 

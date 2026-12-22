@@ -13,13 +13,13 @@ python -I -B -m unittest discover -s scripts
 python -I -B scripts/build_public.py
 ```
 
-The last command builds a fresh release target and writes a ZIP, checksum, release notes and an unsigned `vodka-mod.json` in `dist/preview/`. The manifest covers Six Core, Six Vehicles and Six Interiors. It pins that exact ZIP, vehicle importer and both native catalog executables. The builder uses Rust’s bundled linker and the musl target for Linux x64. Placement corrections are compiled into Six Catalog. No game files are needed. Keep the manifest beside its matching ZIP for launcher review. See [manifest generation and optional signing](releasing.md#launcher-manifest-and-optional-signing).
+The last command builds a fresh release target and writes a ZIP, checksum, release notes and an unsigned `vodka-mod.json` in `dist/preview/`. The manifest covers Six Core, Six Vehicles and Six Interiors. It pins that exact ZIP and both platform builds of the vehicle importer and catalog generator. The builder uses Rust’s bundled linker and the musl target for Linux x64. Placement corrections are compiled into Six Catalog. No game files are needed. Keep the manifest beside its matching ZIP for launcher review. See [manifest generation and optional signing](releasing.md#launcher-manifest-and-optional-signing).
 
 For manual setup, verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
 
 ## Build and check the vehicle importer
 
-The standalone `six-logos` importer runs on Windows and Linux x64. Both use the same Rust archive reader, patch decoder, texture checks and catalog writer. The game's plugin entry points and file handle callbacks are Windows-only. The launcher still needs Windows to prepare a new vehicle import.
+The standalone `six-logos` importer runs on Windows and Linux x64. Both use the same Rust archive reader, patch decoder, texture checks and catalog writer. The game's plugin entry points and file handle callbacks are Windows-only. The current launcher uses the host's importer for new installs and repairs. Older packages without the Linux importer allow verified reuse on Linux.
 
 On Windows, build the two release executables with the pinned toolchain. Use the musl target for a self-contained Linux executable. Cargo may report that it skipped the `cdylib` on this target because the Windows plugin and CLI share a package.
 

@@ -23,6 +23,8 @@ MOD_MANIFEST = "vodka-mod.json"
 LOGOS_TOOL = "tools/six-logos.exe"
 CATALOG_TOOL = "tools/six-catalog.exe"
 LINUX_TOOL = "tools/six-catalog"
+LINUX_LOGOS_TOOL = "tools/six-logos"
+LINUX_TOOLS = (LINUX_TOOL, LINUX_LOGOS_TOOL)
 # These describe the generated files independently of the ZIP and tool builds.
 # Bump dataVersion for changed output semantics and dataFormat for a changed
 # reader contract. Coordinate changes with the launcher's reviewed recipes.
@@ -82,8 +84,7 @@ def check_tag(tag, event, version):
     return head
 
 
-def binary(path):
-    data = path.read_bytes()
+def windows_binary(path, data):
     offset = int.from_bytes(data[60:64], "little")
     if (data[:2] != b"MZ" or offset < 64 or data[offset:offset+6] != b"PE\0\0\x64\x86"
             or data[offset+24:offset+26] != b"\x0b\x02"
@@ -92,8 +93,7 @@ def binary(path):
     return check_paths(path, data)
 
 
-def linux_binary(path):
-    data = path.read_bytes()
+def linux_binary(path, data):
     if (len(data) < 64 or data[:7] != b"\x7fELF\x02\x01\x01"
             or data[16:18] not in (b"\x02\0", b"\x03\0") or data[18:20] != b"\x3e\0"):
         raise ValueError(f"Unexpected Linux x64 executable: {path.name}")
@@ -110,8 +110,10 @@ def check_paths(path, data):
 
 
 def payload(build, version, revision):
-    files = {name: binary(build / src) for name, src in BINARIES.items()}
-    files[LINUX_TOOL] = linux_binary(build.parents[1] / LINUX / "release/six-catalog")
+    files = {name: windows_binary(build / src, (build / src).read_bytes()) for name, src in BINARIES.items()}
+    for name in LINUX_TOOLS:
+        path = build.parents[1] / LINUX / "release" / Path(name).name
+        files[name] = linux_binary(path, path.read_bytes())
     for name, src in STATIC.items():
         path = ROOT / src
         if path.resolve() != path.absolute() or not path.is_file() or not path.stat().st_size:
@@ -156,6 +158,7 @@ def mod_manifest(version, archive_hash, hashes):
         "prepare": [
             {"type": "package-tool", "platform": "windows-x86_64", "path": LOGOS_TOOL,
              "sha256": hashes[LOGOS_TOOL],
+             "linuxPath": LINUX_LOGOS_TOOL, "linuxSha256": hashes[LINUX_LOGOS_TOOL],
              "args": [{"literal": "--offline"}, {"input": "logos"}, {"path": "gameDir"},
                       {"path": "newOutputDir"}, {"input": "names", "omitIfAbsent": True}]},
             {"type": "copy-zip-member", "input": "logos", "member": "Vrais-Logos-Voitures-1.7/CREDITS.txt",
@@ -194,7 +197,7 @@ def check_unsigned(output):
 def write_mod_manifest(output, version):
     """Reproduce the unsigned sidecar from the final ZIP without extracting it."""
     check_unsigned(output)
-    expected = set(BINARIES) | set(STATIC) | {pack.README, LINUX_TOOL}
+    expected = set(BINARIES) | set(STATIC) | {pack.README, *LINUX_TOOLS}
     limit = 256 * 1024 * 1024
     with (output / pack.SIX).open("rb") as stream:
         if os.fstat(stream.fileno()).st_size > limit:
@@ -208,7 +211,14 @@ def write_mod_manifest(output, version):
                 raise ValueError("Unexpected public ZIP inventory")
             if sum(i.file_size for i in z.infolist()) > limit or any(i.file_size == 0 for i in z.infolist()):
                 raise ValueError("Empty or oversized package contents")
-            hashes = {name: pack.digest(z.read(name)) for name in expected}
+            hashes = {}
+            for name in expected:
+                data = z.read(name)
+                if name in LINUX_TOOLS:
+                    linux_binary(Path(name), data)
+                elif name in BINARIES:
+                    windows_binary(Path(BINARIES[name]), data)
+                hashes[name] = pack.digest(data)
             if z.read(pack.SUMS) != pack.manifest(hashes):
                 raise ValueError("Public ZIP member checksum mismatch")
             header = f"Six Mods {version} | Windows x64 | Game {GAME}\n".encode()
@@ -235,7 +245,8 @@ def build(output, version, revision, notes):
         subprocess.run(["cargo", "build", "--locked", "--workspace", "--release",
                         "--target", TARGET, "--target-dir", temp], env=env, cwd=ROOT, check=True)
         # Rust's bundled linker and the self-contained musl target need no Linux SDK.
-        subprocess.run(["cargo", "build", "--locked", "-p", "six-catalog", "--release",
+        subprocess.run(["cargo", "build", "--locked", "-p", "six-catalog", "-p", "six-vehicles",
+                        "--bin", "six-catalog", "--bin", "six-logos", "--release",
                         "--target", LINUX, "--target-dir", temp],
                        env=dict(env, CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld"),
                        cwd=ROOT, check=True)
