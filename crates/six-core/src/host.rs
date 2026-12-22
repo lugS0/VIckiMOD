@@ -204,11 +204,19 @@ impl CoreHost {
 
     pub fn attach_title_with_size(&mut self, base: usize, image_size: usize, install_hooks: bool) {
         if let Some(owner) = clock::CLOCK.claim(base, image_size) {
-            self.attach(base, image_size, install_hooks, owner);
+            let installed = self.attach(base, image_size, install_hooks, owner);
+            clock::CLOCK.report_install(installed);
         }
     }
 
-    fn attach(&mut self, base: usize, image_size: usize, install_hooks: bool, owner: clock::Owner) {
+    // None means Core never attempted to install clock detours.
+    fn attach(
+        &mut self,
+        base: usize,
+        image_size: usize,
+        install_hooks: bool,
+        owner: clock::Owner,
+    ) -> Option<bool> {
         self.title_base = base;
         self.title_size = image_size;
         FAST_TITLE_BASE.store(base, Ordering::Release);
@@ -218,7 +226,7 @@ impl CoreHost {
             &format!("attached mapped title image at {base:#x} (size={image_size:#x})"),
         );
         if !install_hooks {
-            return;
+            return None;
         }
         let map_debug = six_sdk::map_debug_enabled(&self.mods_root().join("six_mods"));
         crate::dev_overlay::enable_map_debug(map_debug);
@@ -256,8 +264,8 @@ impl CoreHost {
             }
         }
 
-        if owner == clock::Owner::Core {
-            self.install_clock_detours(base, cheats_hooked);
+        let installed = if owner == clock::Owner::Core {
+            Some(self.install_clock_detours(base, cheats_hooked))
         } else {
             let tick = if cheats_hooked {
                 "CheatsUpdate"
@@ -266,7 +274,8 @@ impl CoreHost {
             };
             self.log(2, &format!("VODKA owns clock detours, tick via {tick}"));
             clock::CLOCK.activate(cheats_hooked);
-        }
+            None
+        };
         let scripts = if cheats_hooked {
             crate::script_context::install(&mut self.detours, base, image_size)
         } else {
@@ -284,9 +293,10 @@ impl CoreHost {
                 self.log(1, &format!("native map areas unavailable: {reason}"));
             }
         }
+        installed
     }
 
-    fn install_clock_detours(&mut self, base: usize, cheats_hooked: bool) {
+    fn install_clock_detours(&mut self, base: usize, cheats_hooked: bool) -> bool {
         let save_spec = DetourSpec {
             name: "weather_clock_save",
             target: base + RVA_SAVE_CLOCK,
@@ -320,10 +330,12 @@ impl CoreHost {
             ]
         };
         let total = specs.len();
-        match self.detours.install_all_atomic(&specs) {
+        let result = self.detours.install_all_atomic(&specs);
+        match &result {
             Ok(n) => self.log(2, &format!("installed {n}/{total} v1.0.2.1 clock detours atomically")),
             Err(e) => self.log(1, &format!("clock detours skipped (safe fallback): {e}")),
         }
+        result.is_ok()
     }
 
     pub(crate) fn refresh_features(&mut self) {
@@ -585,7 +597,8 @@ pub fn start_watcher_thread() {
                     && read_clock_snapshot_fast(base, size).is_some()
                     && let Some(owner) = clock::CLOCK.claim(base, size)
                 {
-                    with_host(|h| h.attach(base, size, !no_hooks, owner));
+                    let installed = with_host(|h| h.attach(base, size, !no_hooks, owner));
+                    clock::CLOCK.report_install(installed);
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
@@ -621,7 +634,7 @@ extern "system" fn hook_save_clock(save_buf: usize) -> i64 {
     let orig = ORIG_SAVE_CLOCK.load(Ordering::Acquire);
     let ret = if orig != 0 {
         let f: extern "system" fn(usize) -> i64 = unsafe { std::mem::transmute(orig) };
-        f(save_buf)
+        clock::CLOCK.save(|| f(save_buf))
     } else {
         0
     };
@@ -642,7 +655,7 @@ extern "system" fn hook_load_clock(save_buf: usize) -> u64 {
     let orig = ORIG_LOAD_CLOCK.load(Ordering::Acquire);
     let ret = if orig != 0 {
         let f: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(orig) };
-        f(save_buf)
+        clock::CLOCK.load(|| f(save_buf))
     } else {
         0
     };

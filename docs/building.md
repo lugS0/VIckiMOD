@@ -120,3 +120,9 @@ Use a disposable profile and restart between checks. Load one `six_core.dll` at 
 - With `SIX_CORE_NO_HOOKS=1`, Core installs no hooks and receives no clock notifications. A successful weather install alone gives no evidence of Core callbacks.
 
 Run both weather settings separately on Windows and through Proton before claiming gameplay compatibility.
+
+### Observe clock boundaries during save diagnostics
+
+Start a compatible VODKA build with `VODKA_TRACE_SAVE_SLOTS=1` in a disposable profile. The runtime can register a process-lifetime observer through `six_core_clock_trace_v1` before mapping the title. Leave the optional weather fix off to exercise Core's own hooks. Check the runtime trace for installation success (8) or failure (9), load entry (5) and return (6), and save return (4). These are the private event codes. Core passes no save buffers, slot names or return values to the observer.
+
+When VODKA owns the hooks, it traces the clock boundaries directly. The Core observer stays silent. A clock callback alone cannot establish which world the title entered. Slot selection and sidecar writes retain their existing behavior.
