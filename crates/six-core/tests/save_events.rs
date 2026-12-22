@@ -19,7 +19,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 static LIFE: OnceLock<(EventCallback, usize)> = OnceLock::new();
 static EVENTS: OnceLock<GameEventCallback> = OnceLock::new();
-const MASK: u32 = LOAD_OBSERVED | SAVE_COMMITTED;
+const MASK: u32 = LOAD_OBSERVED | SAVE_COMMITTED | SAVE_DELETED;
 
 unsafe extern "system" fn lifecycle(
     _: *mut c_void,
@@ -81,8 +81,15 @@ unsafe extern "system" fn query(
         subscribe,
         unsubscribe,
     };
+    static PRE_DELETE: GameEventsV1 = GameEventsV1 {
+        capabilities: LOAD_OBSERVED | SAVE_COMMITTED,
+        ..E
+    };
     let table = match unsafe { std::slice::from_raw_parts(name, len) } {
         b"lifecycle" => (&raw const L).cast(),
+        b"game_events" if env::var("SIX_TEST_NO_EVENTS").as_deref() == Ok("old") => {
+            (&raw const PRE_DELETE).cast()
+        }
         b"game_events" if env::var_os("SIX_TEST_NO_EVENTS").is_some() => return UNAVAILABLE,
         b"game_events" => (&raw const E).cast(),
         _ => return UNAVAILABLE,
@@ -94,10 +101,10 @@ unsafe extern "system" fn query(
 fn send(generation: u64, scope: u64, slot_state: u32, slot: [u8; 8]) {
     let event = GameEventV1 {
         size: size_of::<GameEventV1>() as u32,
-        kind: if slot_state == SLOT_COMMITTED {
-            SAVE_COMMITTED
-        } else {
-            LOAD_OBSERVED
+        kind: match slot_state {
+            SLOT_COMMITTED => SAVE_COMMITTED,
+            SLOT_DELETED => SAVE_DELETED,
+            _ => LOAD_OBSERVED,
         },
         sequence: generation,
         generation,
@@ -240,8 +247,47 @@ fn run_child(root: &Path) {
         restored["plugins"]["six_properties"]["market"]["flags"]["raided_compounds"],
         serde_json::json!([42])
     );
-    send(7, 2, SLOT_COMMITTED, *b"SARC0006");
+    // Deleting an inactive slot keeps the source. Reusing its number
+    // must not resurrect the destination's old components or seed data.
+    send(7, 1, SLOT_DELETED, *b"SARC0003");
+    send(7, 1, SLOT_COMMITTED, *b"SARC0003");
+    wait("committed SARC0003 generation=7");
+    let prior = dir.join("orphaned/SARC0003-1/SARC0003.validation.json");
+    assert!(prior.is_file());
+    let reused: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("SARC0003.validation.json")).unwrap()).unwrap();
+    assert_eq!(
+        reused["plugins"]["six_properties"]["market"]["flags"]["raided_compounds"],
+        serde_json::json!([42])
+    );
+
+    // Deleting the loaded save suspends persistence until another load.
+    fs::write(dir.join("SARC0005.six-mods.json"), b"stale seed").unwrap();
+    send(8, 0, SLOT_UNKNOWN, [0; 8]);
+    send(8, 1, SLOT_DELETED, *b"SARC0005");
+    send(8, 1, SLOT_COMMITTED, *b"SARC0006");
+    send(9, 1, SLOT_INFERRED, *b"SARC0005");
+    send(9, 1, SLOT_COMMITTED, *b"SARC0005");
+    wait("committed SARC0005 generation=9");
+    let clean: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(clean["core"]["wallets"]["lucia"]["dirty_cash"], 0);
+    assert_eq!(clean["plugins"]["six_interiors"], serde_json::json!({}));
+    assert_eq!(
+        clean["plugins"]["six_properties"]["market"]["flags"]["raided_compounds"],
+        serde_json::json!([])
+    );
+    let archived = dir.join("orphaned/SARC0005-1");
+    assert_eq!(
+        fs::read(archived.join("SARC0005.six-mods.json")).unwrap(),
+        b"stale seed"
+    );
+    let old: serde_json::Value =
+        serde_json::from_slice(&fs::read(archived.join("SARC0005.validation.json")).unwrap())
+            .unwrap();
+    assert_eq!(old, restored);
+    send(9, 2, SLOT_DELETED, *b"SARC0005");
     wait("save validation paused");
+    assert!(saved.is_file());
     unsafe { cb(user as *mut _, SHUTDOWN) };
     for name in ["SARC0002", "SARC0004", "SARC0006"] {
         assert!(!dir.join(format!("{name}.validation.json")).exists());
@@ -277,11 +323,12 @@ fn native_handoff() {
     }
     let child = root.join("six-save-child.exe");
     fs::copy(exe, &child).unwrap();
-    for (omit, missing_service) in [
-        (Some("SIX_CORE_SAVE_PROFILE"), false),
-        (Some("VODKA_EXPERIMENTAL_SAVE_EVENTS"), false),
-        (None, true),
-        (None, false),
+    for (omit, unavailable) in [
+        (Some("SIX_CORE_SAVE_PROFILE"), None),
+        (Some("VODKA_EXPERIMENTAL_SAVE_EVENTS"), None),
+        (None, Some("missing")),
+        (None, Some("old")),
+        (None, None),
     ] {
         let mut cmd = Command::new(&child);
         cmd.current_dir(&root)
@@ -290,8 +337,8 @@ fn native_handoff() {
             .env("VODKA_EXPERIMENTAL_SAVE_EVENTS", "1")
             .env("SIX_CORE_SAVE_PROFILE", "smoke");
         cmd.env_remove("SIX_TEST_NO_EVENTS");
-        if missing_service {
-            cmd.env("SIX_TEST_NO_EVENTS", "1");
+        if let Some(mode) = unavailable {
+            cmd.env("SIX_TEST_NO_EVENTS", mode);
         }
         if let Some(var) = omit {
             cmd.env_remove(var);
@@ -301,7 +348,7 @@ fn native_handoff() {
             .status()
             .unwrap();
         assert!(status.success(), "inspect {}", root.display());
-        if omit.is_some() || missing_service {
+        if omit.is_some() || unavailable.is_some() {
             fs::remove_dir_all(mods.join("six_mods")).unwrap();
         }
     }

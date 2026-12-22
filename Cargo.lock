@@ -669,7 +669,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vodka-mod-api"
 version = "0.1.0"
-source = "git+https://github.com/lugS0/six-vodka.git?rev=3ec350dea502284d25043616a10c12eb47c181a6#3ec350dea502284d25043616a10c12eb47c181a6"
+source = "git+https://github.com/lugS0/six-vodka.git?rev=bfc4a30a33be3ca5cde66ddd679c055275373c7b#bfc4a30a33be3ca5cde66ddd679c055275373c7b"
 
 [[package]]
 name = "windows-link"

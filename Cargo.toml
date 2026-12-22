@@ -25,7 +25,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
-vodka-mod-api = { git = "https://github.com/lugS0/six-vodka.git", rev = "3ec350dea502284d25043616a10c12eb47c181a6" }
+vodka-mod-api = { git = "https://github.com/lugS0/six-vodka.git", rev = "bfc4a30a33be3ca5cde66ddd679c055275373c7b" }
 six-sdk = { path = "crates/six-sdk" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"

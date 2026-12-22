@@ -14,11 +14,11 @@ use std::sync::{
     mpsc::{SyncSender, sync_channel},
 };
 use vodka_mod_api::{
-    GameEventV1, Host, HostV1, LOAD_OBSERVED, LOG_WARN, OK, READY, SAVE_COMMITTED, SHUTDOWN,
-    SLOT_COMMITTED, SLOT_INFERRED, SLOT_UNKNOWN,
+    GameEventV1, Host, HostV1, LOAD_OBSERVED, LOG_WARN, OK, READY, SAVE_COMMITTED, SAVE_DELETED,
+    SHUTDOWN, SLOT_COMMITTED, SLOT_DELETED, SLOT_INFERRED, SLOT_UNKNOWN,
 };
 
-const MASK: u32 = LOAD_OBSERVED | SAVE_COMMITTED;
+const MASK: u32 = LOAD_OBSERVED | SAVE_COMMITTED | SAVE_DELETED;
 static QUEUE: OnceLock<SyncSender<Job>> = OnceLock::new();
 static FAILED: AtomicBool = AtomicBool::new(false);
 static WAITING_FOR_LOAD: AtomicBool = AtomicBool::new(false);
@@ -193,7 +193,7 @@ fn start(host: &Host<'_>) -> Result<(), &'static str> {
             while let Ok(job) = rx.recv() {
                 let Job::Observe(ticket, event) = job else {
                     if matches!(job, Job::Invalid) {
-                        with_host(|h| h.log(0, "save validation paused: invalid event"));
+                        with_host(|h| h.log(0, "save validation paused: lost history or invalid event"));
                     }
                     break;
                 };
@@ -237,6 +237,7 @@ enum Kind {
     Unknown,
     Load,
     Save,
+    Delete,
 }
 
 impl Event {
@@ -248,6 +249,9 @@ impl Event {
             (LOAD_OBSERVED, SLOT_UNKNOWN) if e.scope == 0 && e.slot == [0; 8] => Kind::Unknown,
             (LOAD_OBSERVED, SLOT_INFERRED) => Kind::Load,
             (SAVE_COMMITTED, SLOT_COMMITTED) => Kind::Save,
+            // SAVE_DELETED with SLOT_UNKNOWN signals lost history. Treat it
+            // as a fatal gap, never as permission to archive anything.
+            (SAVE_DELETED, SLOT_DELETED) => Kind::Delete,
             _ => return None,
         };
         if kind != Kind::Unknown
@@ -276,7 +280,7 @@ unsafe extern "system" fn observe(_: *mut c_void, raw: *const GameEventV1) {
     let event = unsafe { GameEventV1::from_raw(raw) }
         .ok()
         .and_then(Event::parse);
-    if event.is_some_and(|e| e.kind != Kind::Save) {
+    if event.is_some_and(|e| matches!(e.kind, Kind::Load | Kind::Unknown)) {
         WAITING_FOR_LOAD.store(false, Release);
     }
     if let (Some(event), Some(queue)) = (event, QUEUE.get())
@@ -310,6 +314,13 @@ impl Session {
         self.sequence = event.sequence;
         if event.scope != 0 {
             self.scope = Some(event.scope);
+        }
+        if event.kind == Kind::Delete {
+            // The producer invalidates a deleted source first. An unrelated
+            // deletion leaves the current world and load revision intact.
+            return (self.generation == event.generation && self.active != Some(event.name))
+                .then_some(true)
+                .ok_or(());
         }
         if event.kind == Kind::Save {
             // A write may arrive before the first usable load. Never invent
@@ -345,8 +356,91 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, (
     }
 }
 
+// A partially moved bundle must never fall back to a seed on restart.
+// Only this validation profile's fixed filenames can enter the archive.
+fn pending(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.deleting"))
+}
+
+fn plain_dir(meta: &std::fs::Metadata) -> bool {
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Junctions can redirect seed moves into the normal saves directory.
+        if meta.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn ensure_available(dir: &Path, name: &str) -> Result<(), ()> {
+    for path in dir.ancestors().take(2) {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if plain_dir(&meta) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(()),
+        }
+    }
+    match std::fs::symlink_metadata(pending(dir, name)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(()),
+    }
+}
+
+fn archive(dir: &Path, name: &str) -> Result<Option<PathBuf>, ()> {
+    use std::fs;
+    ensure_available(dir, name)?;
+    let mut files = Vec::new();
+    for suffix in [
+        "validation.json",
+        "six-mods.json",
+        "interiors.json",
+        "properties.json",
+    ] {
+        let file = format!("{name}.{suffix}");
+        match fs::symlink_metadata(dir.join(&file)) {
+            Ok(meta) if meta.is_file() => files.push(file),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(()),
+        }
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let staging = pending(dir, name);
+    fs::create_dir(&staging).map_err(|_| ())?;
+    let archives = dir.join("orphaned");
+    match fs::create_dir(&archives) {
+        Ok(()) => {}
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                && fs::symlink_metadata(&archives).is_ok_and(|m| plain_dir(&m)) => {}
+        _ => return Err(()),
+    }
+    for file in files {
+        fs::rename(dir.join(&file), staging.join(file)).map_err(|_| ())?;
+    }
+    // Never overwrite an earlier incarnation, including after a restart.
+    for n in 1..=u32::MAX {
+        let dest = archives.join(format!("{name}-{n}"));
+        match fs::symlink_metadata(&dest) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(()),
+        }
+        fs::rename(&staging, &dest).map_err(|_| ())?;
+        return Ok(Some(dest));
+    }
+    Err(())
+}
+
 impl Bundle {
     fn read(dir: &Path, name: &str) -> Result<Self, ()> {
+        ensure_available(dir, name)?;
         let loaded = read_json::<Self>(&dir.join(format!("{name}.validation.json")))?;
         let bundle = if let Some(bundle) = loaded {
             bundle
@@ -369,6 +463,7 @@ impl Bundle {
     }
 
     fn write(&self, dir: &Path) -> Result<(), ()> {
+        ensure_available(dir, &self.core.slot_name)?;
         six_sdk::state::write_json_atomic(
             &dir.join(format!("{}.validation.json", self.core.slot_name)),
             self,
@@ -404,6 +499,19 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
         return Ok(());
     }
     let name = std::str::from_utf8(&event.name).map_err(|_| ())?;
+    if event.kind == Kind::Delete {
+        let archived = archive(dir, name)?.is_some();
+        with_host(|h| {
+            h.log(
+                2,
+                &format!(
+                    "save validation deleted {name} generation={} archived={archived}",
+                    event.generation
+                ),
+            )
+        });
+        return Ok(());
+    }
     let mut bundle = Bundle::read(dir, name)?;
     if event.kind == Kind::Save {
         let (core, participants) = with_host(|h| (h.sidecar.clone(), h.participants.clone()));
@@ -571,6 +679,12 @@ mod tests {
         assert!(Event::parse(&e).is_none());
         e.scope = 0;
         assert_eq!(Event::parse(&e).unwrap().kind, Kind::Unknown);
+        e.kind = SAVE_DELETED;
+        assert!(Event::parse(&e).is_none());
+        e.slot_state = SLOT_DELETED;
+        e.scope = 11;
+        e.slot = LOAD.name;
+        assert_eq!(Event::parse(&e).unwrap().kind, Kind::Delete);
         e.reserved = 1;
         assert!(Event::parse(&e).is_none());
     }
@@ -584,6 +698,74 @@ mod tests {
             profile_dir(Path::new("root"), "test_1-A").unwrap(),
             Path::new("root/save-validation/profile-test_1-A")
         );
+    }
+
+    #[test]
+    fn deletion_requires_matching_scope_and_invalidation_of_the_active_slot() {
+        let mut s = Session::default();
+        s.accept(LOAD).unwrap();
+        let delete = Event {
+            kind: Kind::Delete,
+            ..SAVE
+        };
+        assert!(s.accept(delete).unwrap());
+        assert_eq!(s.active, Some(LOAD.name));
+        assert!(s.accept(Event { scope: 2, ..delete }).is_err());
+        assert!(
+            s.accept(Event {
+                generation: 4,
+                ..delete
+            })
+            .is_err()
+        );
+        assert!(
+            s.accept(Event {
+                name: LOAD.name,
+                ..delete
+            })
+            .is_err()
+        );
+        s.accept(UNKNOWN).unwrap();
+        assert!(
+            s.accept(Event {
+                name: LOAD.name,
+                generation: 4,
+                ..delete
+            })
+            .unwrap()
+        );
+        assert!(
+            !s.accept(Event {
+                generation: 4,
+                ..SAVE
+            })
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn archived_seeds_never_reappear_and_partial_archives_block_reuse() {
+        let root = std::env::temp_dir().join(format!("six-archive-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let slot = "SARC0003";
+        let b = Bundle::read(&root, slot).unwrap();
+        b.write(&root).unwrap();
+        for suffix in ["six-mods.json", "interiors.json", "properties.json"] {
+            std::fs::write(root.join(format!("{slot}.{suffix}")), b"old").unwrap();
+        }
+        let first = archive(&root, slot).unwrap().unwrap();
+        assert_eq!(std::fs::read_dir(&first).unwrap().count(), 4);
+        assert!(archive(&root, slot).unwrap().is_none());
+        assert!(Bundle::read(&root, slot).unwrap().plugins.is_empty());
+        b.write(&root).unwrap();
+        assert_ne!(archive(&root, slot).unwrap().unwrap(), first);
+        assert_eq!(std::fs::read_dir(first).unwrap().count(), 4);
+        std::fs::create_dir(pending(&root, slot)).unwrap();
+        assert!(Bundle::read(&root, slot).is_err());
+        assert!(b.write(&root).is_err());
+        assert!(archive(&root, slot).is_err());
+        assert!(Bundle::read(&root, "SARC0004").is_ok());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

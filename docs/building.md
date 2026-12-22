@@ -19,7 +19,7 @@ For manual setup, verify the checksum, extract the archive and follow [installat
 
 ## Check the Windows host integration
 
-Six Core and the Windows build of Six Vehicles use the [VODKA Rust SDK](https://github.com/lugS0/six-vodka/tree/3ec350dea502284d25043616a10c12eb47c181a6/crates/vodka-mod-api) at the exact Git revision in [the workspace manifest](../Cargo.toml). Cargo fetches the public repository on the first build. Cache it with `cargo fetch --locked` before working offline. No extra DLL is needed. The native Linux importer has no host callbacks.
+Six Core and the Windows build of Six Vehicles use the [VODKA Rust SDK](https://github.com/lugS0/six-vodka/tree/bfc4a30a33be3ca5cde66ddd679c055275373c7b/crates/vodka-mod-api) at the exact Git revision in [the workspace manifest](../Cargo.toml). Cargo fetches the public repository on the first build. Cache it with `cargo fetch --locked` before working offline. No extra DLL is needed. The native Linux importer has no host callbacks.
 
 See [save validation](save-validation.md) to exercise Six Core, Interiors and Properties together with synthetic VODKA events.
 
