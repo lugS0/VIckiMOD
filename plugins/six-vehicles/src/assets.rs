@@ -3,6 +3,7 @@
 mod cache;
 mod delta;
 pub mod offline;
+#[cfg(windows)]
 mod provider;
 use crate::textures::{read_header, require};
 use delta::{LIMIT, decode, digest};

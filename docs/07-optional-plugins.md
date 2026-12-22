@@ -43,12 +43,18 @@ Protection restores observed drops and follows improvements after a settling int
 
 #### Full v1.7 import without driving
 
-Build `cargo build --release --locked -p six-vehicles`. Use a local copy of the [v1.7 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) and its [vehicle list](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/docs/VEHICLES.md). Run from the six-mods checkout with a fresh output directory.
+Build the [standalone importer](building.md#build-and-check-the-vehicle-importer) on Windows or Linux x64. Use a local copy of the [v1.7 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) and its [vehicle list](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/docs/VEHICLES.md). Run from the six-mods checkout with a fresh output directory.
 
 ```powershell
 $Output = Join-Path $PWD 'target/vehicle-profile'
 .\target\release\six-logos.exe --offline $ReleaseZip $GameDirectory $Output $VehicleListMarkdown
 ```
+
+With a native Linux build, use the same inputs and preserve the original case of game paths.
+
+~~~sh
+./target/release/six-logos --offline "$release_zip" "$game" target/vehicle-profile "$vehicle_list"
+~~~
 
 The last argument supplies the 168 display names for Six callers. Game text comes directly from the package even when this argument is omitted. An explicit `vehicles.json` takes precedence for matching Six model IDs. Saves retain the original IDs.
 

@@ -4,6 +4,7 @@ use flate2::read::ZlibDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+#[cfg(windows)]
 use std::{ffi::c_void, fs::File, os::windows::io::BorrowedHandle, path::PathBuf};
 
 pub const POOLS: [&str; 3] = [
@@ -15,6 +16,7 @@ const LIMIT: usize = 32 * 1024 * 1024;
 const MAGIC: &[u8; 8] = b"LOGOPAK1";
 // The host can open a texture pool before the ASI's background registration
 // thread has connected to Six. Resolve the same directory independently.
+#[cfg(windows)]
 fn pack_path() -> Option<PathBuf> {
     Some(
         std::env::current_exe()
@@ -31,6 +33,7 @@ fn pack_path() -> Option<PathBuf> {
 /// The host supplies a valid UTF-8 path buffer and a readable file handle
 /// before any reads begin, and copies each range before returning from emit.
 /// On false the host discards all ranges and uses its ordinary file cache.
+#[cfg(windows)]
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vodka_texture_ranges_v1(
     name: *const u8,
@@ -46,6 +49,7 @@ pub unsafe extern "system" fn vodka_texture_ranges_v1(
     unsafe { offer(path, name, len, handle, context, emit) }
 }
 
+#[cfg(windows)]
 unsafe fn offer(
     path: PathBuf,
     name: *const u8,
@@ -266,6 +270,7 @@ pub fn load(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     #[test]
     #[ignore = "requires a locally imported 1.6 pack and game directory"]
     fn verify_local_texture_callback() {

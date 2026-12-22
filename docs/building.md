@@ -17,6 +17,36 @@ The last command builds a fresh release target and writes a ZIP, checksum, relea
 
 For manual setup, verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
 
+## Build and check the vehicle importer
+
+The standalone `six-logos` importer runs on Windows and Linux x64. Both use the same Rust archive reader, patch decoder, texture checks and catalog writer. The game's plugin entry points and file handle callbacks are Windows-only. The launcher still needs Windows to prepare a new vehicle import.
+
+On Windows, build the two release executables with the pinned toolchain. Use the musl target for a self-contained Linux executable. Cargo may report that it skipped the `cdylib` on this target because the Windows plugin and CLI share a package.
+
+~~~powershell
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --locked -p six-vehicles --bin six-logos
+cargo build --release --locked -p six-vehicles --bin six-logos --target x86_64-unknown-linux-musl --config 'target.x86_64-unknown-linux-musl.linker="rust-lld"'
+~~~
+
+On Linux x64, the native build command is `cargo build --release --locked -p six-vehicles --bin six-logos`. For a normal import, see [full v1.7 import](07-optional-plugins.md#full-v17-import-without-driving).
+
+### Verify output and compare generation times
+
+Run the [local check](../scripts/check_vehicle_import.py) on each host with the same stock game build, v1.7 ZIP and optional names list. This check works with Python 3.10 or newer and needs about 3.1 GiB free under `target/`. The standalone importer itself needs no Python.
+
+~~~powershell
+python -I -B scripts/check_vehicle_import.py --importer target/release/six-logos.exe --game-dir $Game --logos-zip $ReleaseZip --names $VehicleListMarkdown
+~~~
+
+~~~sh
+python3 -I -B scripts/check_vehicle_import.py --importer target/x86_64-unknown-linux-musl/release/six-logos --game-dir "$game" --logos-zip "$release_zip" --names "$vehicle_list"
+~~~
+
+For a native Linux build use `target/release/six-logos`. Omit `--names` on both hosts to check the second supported inventory. The check times process startup through the last write and exit. It then hashes each output, includes the credits from the ZIP as the launcher does, and checks the file count, byte total and sorted SHA-256 list against the reviewed inventory. The temporary profile is removed after the check.
+
+Run one import at a time. Record whether Linux is using local storage or a Windows drive mounted in WSL. Reading the large archives across that filesystem boundary can substantially affect the result.
+
 ## Developer staging
 
 For work on a plugin, stage into an empty, disposable folder. The staging script removes unselected managed ASIs and replaces files at its destination. Its default selection is Interiors and Properties. Public packages keep all nine plugins in `optional/`.
