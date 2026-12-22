@@ -41,6 +41,37 @@ Protection restores observed drops and follows improvements after a settling int
 
 ### Vehicles
 
+#### VODKA provider settings
+
+With [Six VODKA host v1](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/mod-host.md), you can switch individual parts of an existing vehicle import on or off without moving any files. All three options default to `true`. A normal installation needs no settings file.
+
+Close the game. In the runtime data directory (`LARP_DATA_DIR` when supplied), create or edit `mod-plugins/plugin-six_vehicles.asi/settings.json`. Keep any unrelated values already in the file. This example keeps the original game text and enables imported textures and models.
+
+```json
+{
+  "schema": 1,
+  "values": {
+    "textures": true,
+    "models": true,
+    "game_text": false
+  }
+}
+```
+
+| Switch | What it controls |
+| --- | --- |
+| `textures` | Replacement texture ranges from `vehicle-textures.six` |
+| `models` | Streamed models and their decoded and loose metadata, kept together |
+| `game_text` | In-game label replacements from `vehicle-assets/labels.json` |
+
+Restart to apply changes. Missing keys use the defaults. A value of the wrong type disables the affected group with a warning. A damaged or unsupported document can disable all three. Correct the document or move it aside and restart. The plugin never rewrites it.
+
+These switches only affect direct VODKA providers. Six Core continues to serve display names to other Six plugins using `vehicle-assets/models.json` and `vehicles.json`. Keep those files and your import in `mods/six_mods/` beside the runtime. To disable the whole plugin, disable or remove the ASI with the game closed.
+
+Look for `Six Vehicles providers` in the runtime log. The ready and shutdown messages count completed provider calls. A positive count alone cannot confirm a match in the game. Texture offers can arrive after ready. If all three switches are off, initialization declines provider registration and there are no lifecycle messages.
+
+Older runtimes and external ASI loaders can skip the host entry point. They ignore these switches and retain their existing provider support. Use a matching host v1 build for the switches to take effect.
+
 #### Full v1.7 import without driving
 
 Build the [standalone importer](building.md#build-and-check-the-vehicle-importer) on Windows or Linux x64. Use a local copy of the [v1.7 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) and its [vehicle list](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/docs/VEHICLES.md). Run from the six-mods checkout with a fresh output directory.
@@ -77,7 +108,7 @@ The [Rust importer](../plugins/six-vehicles/src/bin/six-logos.rs) accepts a loca
 
 Texture mode accepts the three vehicle texture pools. The importer checks stream bounds, range ordering, stock sizes and the package checksums for original and reconstructed bytes. The resulting local file holds the compressed texture differences. It is excluded from Git. Keep it out of distributions. No game files, archive protections or release executables are modified or run by the importer.
 
-Use the matching custom VODKA build with the `vodka_texture_ranges_v1` provider interface and native mods enabled. Put `six_vehicles.asi` and `six_core.dll` in the runner's `mods` directory and the imported file in `mods/six_mods/vehicle-textures.six`. Restart and check the runner log for `registered texture provider` and `texture ranges active`. The original v0.8.1 executable lacks this interface. The ASI can still provide labels on that build. To disable just the texture changes, move the imported file out of the profile and restart.
+Use the matching custom VODKA build with the `vodka_texture_ranges_v1` provider interface and native mods enabled. Put `six_vehicles.asi` and `six_core.dll` in the runner's `mods` directory and the imported file in `mods/six_mods/vehicle-textures.six`. Restart and check the runner log for `registered texture provider` and `texture ranges active`. The original v0.8.1 executable lacks this interface. The ASI can still provide labels on that build. To disable just the texture changes, use [the textures switch](#vodka-provider-settings) or move the imported file out of the profile on an older runtime and restart.
 
 #### Legacy partial import from decoded cache
 

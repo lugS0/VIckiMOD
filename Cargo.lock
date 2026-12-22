@@ -590,6 +590,7 @@ dependencies = [
  "sha2",
  "six-core-assets",
  "six-sdk",
+ "vodka-mod-api",
  "windows-sys",
  "zip",
 ]
@@ -661,6 +662,11 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vodka-mod-api"
+version = "0.1.0"
+source = "git+https://github.com/lugS0/six-vodka.git?rev=2962150f47a5554fd54ed92001febf4919317df5#2962150f47a5554fd54ed92001febf4919317df5"
 
 [[package]]
 name = "windows-link"

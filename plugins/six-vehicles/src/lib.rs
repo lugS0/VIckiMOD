@@ -4,6 +4,8 @@ pub mod assets;
 pub mod textures;
 
 #[cfg(windows)]
+mod host;
+#[cfg(windows)]
 mod plugin;
 #[cfg(windows)]
 pub use plugin::init;

@@ -17,6 +17,14 @@ The last command builds a fresh release target and writes Core and nine plugin Z
 
 For manual setup, verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
 
+## Check the Six Vehicles host integration
+
+The Windows plugin uses the [VODKA Rust SDK](https://github.com/lugS0/six-vodka/tree/2962150f47a5554fd54ed92001febf4919317df5/crates/vodka-mod-api) at the exact Git revision in [its manifest](../plugins/six-vehicles/Cargo.toml). Cargo fetches the public repository on the first build. Cache it with `cargo fetch --locked` before working offline. The SDK is a build dependency of the Windows plugin. No extra DLL is needed. The native Linux importer has no host callbacks.
+
+Run `cargo test --locked -p six-vehicles --lib host::tests::host_profiles` on Windows. The [test](../plugins/six-vehicles/src/host/tests.rs) uses a fresh process for each profile to cover a legacy loader, missing services, defaults, custom switches, invalid input and all providers off. It verifies provider selection, subscription and offer counts without game assets.
+
+For a real [host v1](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/mod-host.md) check, compare the same import on an isolated installation before and after applying [provider settings](07-optional-plugins.md#vodka-provider-settings). Inspect a known label and a control, both model detail levels and texture appearance. Verify that a Six prompt still shows the configured display name with `game_text` off. The [host entry point](../plugins/six-vehicles/src/host.rs) reads the switches once before VODKA discovers providers. Its callbacks report diagnostics only. Six Core registers the display-name lookup independently.
+
 ## Build and check the vehicle importer
 
 The standalone `six-logos` importer runs on Windows and Linux x64. Both use the same Rust archive reader, patch decoder, texture checks and catalog writer. The game's plugin entry points and file handle callbacks are Windows-only. The current launcher uses the host's importer for new installs and repairs. Older packages without the Linux importer allow verified reuse on Linux.

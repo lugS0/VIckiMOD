@@ -1,6 +1,7 @@
 //! The host supplies the stock resource's flags at mount. Derive the loose
 //! RSC8 wrapper from them. Do not change any byte inside either section.
 use super::*;
+use crate::host::Provider;
 use six_sdk::hash::{joaat_ci, murmur3_x64_64_ci};
 use std::{
     ffi::c_void,
@@ -54,6 +55,11 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
 /// Host copies both UTF-8 spans before returning from each call.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vodka_text_v1(ctx: *mut c_void, emit: Text) -> bool {
+    // SAFETY: the provider only calls emit synchronously.
+    Provider::Text.offer(|| unsafe { offer_text(ctx, emit) })
+}
+
+unsafe fn offer_text(ctx: *mut c_void, emit: Text) -> bool {
     let Ok(labels) = location()
         .and_then(|dir| read_json::<Vec<six_core_assets::labels::Label>>(&dir.join("labels.json")))
     else {
@@ -72,6 +78,11 @@ pub unsafe extern "system" fn vodka_text_v1(ctx: *mut c_void, emit: Text) -> boo
 /// Host copies the archive, filename and path before returning.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vodka_loose_v1(ctx: *mut c_void, emit: Loose) -> bool {
+    // SAFETY: all paths stay live through the synchronous offer.
+    Provider::Loose.offer(|| unsafe { offer_loose(ctx, emit) })
+}
+
+unsafe fn offer_loose(ctx: *mut c_void, emit: Loose) -> bool {
     fn verified() -> io::Result<PathBuf> {
         let dir = location()?;
         let c: Catalog = read_json(&dir.join("catalog.json"))?;
@@ -222,8 +233,11 @@ pub unsafe extern "system" fn vodka_assets_v1(
     stream: Stream,
     block: Block,
 ) -> bool {
-    let Ok(dir) = location() else { return false };
-    unsafe { offer(dir, ctx, stream, block) }.is_ok()
+    Provider::Assets.offer(|| {
+        let Ok(dir) = location() else { return false };
+        // SAFETY: the host lends the context and callbacks for this call.
+        unsafe { offer(dir, ctx, stream, block) }.is_ok()
+    })
 }
 
 unsafe fn offer(root: PathBuf, ctx: *mut c_void, stream: Stream, block: Block) -> io::Result<()> {

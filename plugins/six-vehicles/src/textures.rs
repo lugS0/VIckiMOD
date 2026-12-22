@@ -42,11 +42,13 @@ pub unsafe extern "system" fn vodka_texture_ranges_v1(
     context: *mut c_void,
     emit: unsafe extern "system" fn(*mut c_void, u64, *const u8, usize) -> bool,
 ) -> bool {
-    let Some(path) = pack_path() else {
-        return false;
-    };
-    // SAFETY: all borrowed arguments follow the host's v1 contract.
-    unsafe { offer(path, name, len, handle, context, emit) }
+    crate::host::Provider::Textures.offer(|| {
+        let Some(path) = pack_path() else {
+            return false;
+        };
+        // SAFETY: all borrowed arguments follow the host's v1 contract.
+        unsafe { offer(path, name, len, handle, context, emit) }
+    })
 }
 
 #[cfg(windows)]
