@@ -20,7 +20,9 @@ Follow the manual steps below with these files. Copy only the chosen ASIs from `
 
 ## Install with the launcher
 
-The current launcher expects the combined `six-mods-win64.zip`, `vodka-mod.json` and `vodka-mod.json.sig` together. The individual ZIPs and their index are for manual installs. Do not pass a plugin ZIP to the combined manifest.
+If **Mods → Install mod** offers **Browse Six Mods**, choose individual plugins from a signed release. To update an active managed set, choose **Check for updates** when available. Review the installed and available versions, notes and ZIP changes. The launcher checks cached copies against the new signed index. Missing or damaged archives still need to be downloaded. See [the launcher guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md#browse-six-mods-on-github) for local index installation and updates.
+
+For the combined package, keep `six-mods-win64.zip`, `vodka-mod.json` and `vodka-mod.json.sig` together. Do not pass a plugin ZIP to the combined manifest.
 
 If you have a matching `vodka-mod.json`, open **Mods → Install mod** and select the ZIP and manifest without extracting the archive. Leave `vodka-mod.json.sig` beside the manifest if provided. The launcher can install reviewed packages and compatible builds signed by lugS0. It can review and cache inputs for other supported packages. For a ZIP without a manifest, use the [manual instructions](#verify-and-extract).
 

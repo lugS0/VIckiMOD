@@ -35,6 +35,8 @@ All packages use the same Six Mods version and target the same game build. Downl
 
 Each individual archive includes `checksums/<id>.txt`. Extracting any combination of packages into a new folder produces no overlapping paths. The combined ZIP contains the same built files, with its own inventory. Vehicle assets, game files, generated catalogs and private distributions stay outside the release.
 
+The launcher compares individual ZIP hashes across releases. The public build uses MSVC `/Brepro` to keep linker timestamps independent of the clock. The packer sorts entries and fixes timestamps and permissions, including the inventory. Changes to binaries, licenses or the compressor can still change a ZIP. Compare the two signed indexes to check which archives changed.
+
 ## Verify downloads
 
 For manual installation, get `six-mods-index.json`, `six-mods-index.json.sig`, Core and the plugin ZIPs you want from one release. From a trusted checkout of this project, verify the index with the pinned publisher key and check the selected ZIPs. For example, to check Core, GPS and Vehicles for version 0.1.0, run

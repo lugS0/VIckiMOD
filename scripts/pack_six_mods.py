@@ -169,20 +169,30 @@ real-car-logos-credits.txt. Keep this package out of public releases.
         yield prefix + name, data
 
 
-def write_archive(out, entries, level, *, inventory=SUMS):
+def write_archive(out, entries, level, *, inventory=SUMS, reproducible=False):
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         path = Path(temp) / out.name
         hashes = {}
         seen = {inventory.casefold()}
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=level) as z:
+            def write(name, data):
+                if not reproducible:
+                    z.writestr(name, data)
+                    return
+                # Split ZIP hashes identify unchanged plugins across releases.
+                info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=level)
+
             for name, data in entries:
                 verify(name.casefold() not in seen and not re.search(r"[:\\]|(^|/)\.{0,2}(/|$)", name),
                        f"Duplicate or unsafe entry {name}")
                 seen.add(name.casefold())
                 hashes[name] = digest(data)
-                z.writestr(name, data)
-            z.writestr(inventory, manifest(hashes))
+                write(name, data)
+            write(inventory, manifest(hashes))
         print(f"Checking {len(hashes)} files in {out.name}", flush=True)
         with zipfile.ZipFile(path) as z:
             verify(z.read(inventory) == manifest(hashes), "Invalid package inventory")

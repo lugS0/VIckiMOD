@@ -336,7 +336,7 @@ def assemble(output, files, version, revision, notes):
     hashes = {pack.SIX: sha}
     for key, name in ARCHIVES.items():
         hashes[name] = pack.write_archive(output / name, sorted(part_files(key, files).items()), 9,
-                                          inventory=f"checksums/{key}.txt")
+                                          inventory=f"checksums/{key}.txt", reproducible=True)
     manifest = mod_manifest(version, sha, {k: pack.digest(v) for k, v in files.items()})
     data = json_bytes(manifest)
     (output / MOD_MANIFEST).write_bytes(data)
@@ -389,8 +389,10 @@ def build(output, version, revision, notes):
                  f"--remap-path-prefix={ROOT}=/six-mods"]
         env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags),
                    CARGO_PROFILE_RELEASE_DEBUG="0", CARGO_PROFILE_RELEASE_STRIP="debuginfo")
+        # Omit wall-clock linker timestamps from the Windows binaries too.
+        windows = dict(env, CARGO_ENCODED_RUSTFLAGS="\x1f".join([*flags, "-Clink-arg=/Brepro"]))
         subprocess.run(["cargo", "build", "--locked", "--workspace", "--release",
-                        "--target", TARGET, "--target-dir", temp], env=env, cwd=ROOT, check=True)
+                        "--target", TARGET, "--target-dir", temp], env=windows, cwd=ROOT, check=True)
         # Rust's bundled linker and the self-contained musl target need no Linux SDK.
         subprocess.run(["cargo", "build", "--locked", "-p", "six-catalog", "-p", "six-vehicles",
                         "--bin", "six-catalog", "--bin", "six-logos", "--release",

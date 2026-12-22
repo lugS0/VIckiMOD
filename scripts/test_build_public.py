@@ -118,6 +118,25 @@ class PublicTests(ReleaseFixture):
         self.assertNotEqual(updated["catalog"], current["catalog"])
         self.assertEqual(updated["real-car-logos"], current["real-car-logos"])
 
+    def test_split_zip_hashes_follow_payload_changes_only(self):
+        files = release.payload(self.build, "0.1.0", SHA)
+
+        def hashes(version):
+            out = self.base / version
+            release.assemble(out, files, version, SHA, "Test notes")
+            for name in release.ARCHIVES.values():
+                with zipfile.ZipFile(out / name) as z:
+                    for entry in z.infolist():
+                        self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
+            return {key: release.pack.digest((out / name).read_bytes())
+                    for key, name in release.ARCHIVES.items()}
+
+        before = hashes("0.1.0")
+        files.update(release.static_files("0.1.1", SHA))
+        files["optional/six_gps.asi"] += b"update"
+        after = hashes("0.1.1")
+        self.assertEqual({k for k in before if before[k] != after[k]}, {"core", "gps"})
+
     def test_build_emits_unsigned_manifest_for_the_actual_package(self):
         version = "2.1.0-rc.2"
         files = release.payload(self.build, version, SHA)
@@ -135,6 +154,8 @@ class PublicTests(ReleaseFixture):
         for tool in ("six-catalog", "six-logos"):
             self.assertIn(tool, run.call_args.args[0])
         for call, target in zip(run.call_args_list, (release.TARGET, release.LINUX), strict=True):
+            flags = call.kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+            self.assertEqual("-Clink-arg=/Brepro" in flags, target == release.TARGET)
             self.assertEqual(call.args[0][:2], ["cargo", "build"])
             self.assertIn(target, call.args[0])
             self.assertIn("--locked", call.args[0])
