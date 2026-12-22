@@ -1,7 +1,10 @@
 //! Linked `Import Docks -> Production Labs -> Retail Fronts` supply chain,
 //! autonomous NPC runners (materializing within 250m), and Dirty Cash -> Clean `BuckMe` laundering.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use six_sdk::state::OwnerId;
 use six_sdk::math::Vec3;
 
 use crate::catalog::{PropertyCatalog, PropertyKind};
@@ -23,6 +26,8 @@ pub struct ActiveRunner {
     pub from_property: u32,
     pub to_property: u32,
     pub cargo: RunnerCargo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beneficiary: Option<OwnerId>,
     pub amount: i64,
     pub start_pos: Vec3,
     pub end_pos: Vec3,
@@ -106,7 +111,7 @@ impl EmpireLogistics {
                 .iter()
                 .any(|r| r.from_property == dock && r.to_property == lab)
         {
-            self.spawn_runner(dock, lab, RunnerCargo::RawImportSupply, 10, dp.pos, lp.pos);
+            self.spawn_runner(dock, lab, RunnerCargo::RawImportSupply, 10, (dp.pos, lp.pos), None);
         }
         if let (Some(&lab), Some(&front)) = (labs.first(), fronts.first())
             && market
@@ -122,7 +127,7 @@ impl EmpireLogistics {
             if let Some(st) = market.owned.get_mut(&lab) {
                 st.stock_units -= 5;
             }
-            self.spawn_runner(lab, front, RunnerCargo::ProcessedProduct, 5, lp.pos, fp.pos);
+            self.spawn_runner(lab, front, RunnerCargo::ProcessedProduct, 5, (lp.pos, fp.pos), None);
         }
         if let (Some(&front), Some(&laundry)) = (fronts.first(), laundries.first())
             && market
@@ -143,8 +148,8 @@ impl EmpireLogistics {
                 laundry,
                 RunnerCargo::DirtyCashDuffel,
                 25_000,
-                fp.pos,
-                lp.pos,
+                (fp.pos, lp.pos),
+                Some(market.owned[&front].original_buyer),
             );
         }
     }
@@ -155,8 +160,8 @@ impl EmpireLogistics {
         to_property: u32,
         cargo: RunnerCargo,
         amount: i64,
-        start_pos: Vec3,
-        end_pos: Vec3,
+        (start_pos, end_pos): (Vec3, Vec3),
+        beneficiary: Option<OwnerId>,
     ) {
         self.next_runner_id += 1;
         self.runners.push(ActiveRunner {
@@ -164,6 +169,7 @@ impl EmpireLogistics {
             from_property,
             to_property,
             cargo,
+            beneficiary,
             amount,
             start_pos,
             end_pos,
@@ -172,13 +178,13 @@ impl EmpireLogistics {
         });
     }
 
-    /// Advances active runners and settles completed deliveries. Returns `(washed_dirty_amount, audit_risk)`.
+    /// Advances active runners and settles completed deliveries. Returns amounts and audit risk by beneficiary.
     pub fn tick_runners(
         &mut self,
         dt: f32,
         market: &mut PropertyMarket,
         catalog: &PropertyCatalog,
-    ) -> (i64, bool) {
+    ) -> BTreeMap<OwnerId, (i64, bool)> {
         let mut completed = Vec::new();
         let mut remaining = Vec::with_capacity(self.runners.len());
 
@@ -192,10 +198,9 @@ impl EmpireLogistics {
         }
         self.runners = remaining;
 
-        let mut wash_request = 0i64;
-        let mut audit_risk = false;
+        let mut payouts = BTreeMap::new();
 
-        for r in completed {
+        for mut r in completed {
             match r.cargo {
                 RunnerCargo::RawImportSupply => {
                     if let Some(st) = market.owned.get_mut(&r.to_property) {
@@ -208,17 +213,27 @@ impl EmpireLogistics {
                     }
                 }
                 RunnerCargo::DirtyCashDuffel => {
-                    wash_request = wash_request.saturating_add(r.amount);
+                    // Older saves only recorded the source property.
+                    let Some(owner) = r.beneficiary.or_else(|| {
+                        market.owned.get(&r.from_property).map(|s| s.original_buyer)
+                    }) else {
+                        // Preserve an unresolved delivery rather than crediting a guessed wallet.
+                        r.progress = 1.0;
+                        self.runners.push(r);
+                        continue;
+                    };
+                    let payout = payouts.entry(owner).or_insert((0i64, false));
+                    payout.0 = payout.0.saturating_add(r.amount);
                     if let Some(prop) = catalog.find(r.to_property)
                         && prop.daily_wash_cap > 0
                         && r.amount > prop.daily_wash_cap
                     {
-                        audit_risk = true;
+                        payout.1 = true;
                     }
                 }
             }
         }
 
-        (wash_request, audit_risk)
+        payouts
     }
 }

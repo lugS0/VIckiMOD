@@ -92,7 +92,18 @@ unsafe extern "system" fn on_tick(
         &core_overrides,
     );
 
+    let tab_name = "MOD 01: INTERIORS";
+    if !valid {
+        st.watched_actions.clear();
+        st.last_plan = plan;
+        if let Some(publish) = st.publish_map {
+            unsafe { publish(std::ptr::null(), 0, 0, false) };
+        }
+        unsafe { six_sdk::abi::awaiting_character(st.api, PLUGIN_CHANNEL_INTERIORS, tab_name) };
+        return;
+    }
     let active_actor = owner_from_u8(kin.active_actor);
+    st.gameplay.select_character(active_actor);
     let mut dirty_cash = 0i64;
     let mut clean_buckme = 0i64;
     let _ = unsafe {
@@ -105,7 +116,7 @@ unsafe extern "system" fn on_tick(
     };
     let ctx = WorldQueryCtx {
         active_actor,
-        inside_interior_collision: valid && kin.inside_interior_collision,
+        inside_interior_collision: kin.inside_interior_collision,
         query_access: &query_fn,
         // The v1 bridge has no live NPC visibility feed. Leave ambient
         // witness reports to the game until one is available.
@@ -156,7 +167,7 @@ unsafe extern "system" fn on_tick(
         &plan,
         kin.pos,
         kin.vel,
-        clock.on_mission || !valid,
+        clock.on_mission,
         hour,
         clock.epoch_seconds,
         clock.frame_dt,
@@ -182,8 +193,7 @@ unsafe extern "system" fn on_tick(
     st.watched_actions = hud.watched_actions.clone();
     if let Some(publish) = st.publish_map {
         let active = st.gameplay.active_interior;
-        let quads = if valid
-            && st.gameplay.venue_map_enabled
+        let quads = if st.gameplay.venue_map_enabled
             && !plan.yielded_to_mission
             && !input.f10_menu_open
             && !hud.inspector_open
@@ -213,7 +223,6 @@ unsafe extern "system" fn on_tick(
             hud.door_indicators.len(),
         )
     };
-    let tab_name = "MOD 01: INTERIORS";
     let status_line = format!(
         "Bag: {}/8 (${}) | Dirty: ${} | {:02}:00 | {}",
         hud.carry_bag_items,
@@ -261,9 +270,6 @@ unsafe extern "system" fn on_tick(
             }
             GameplayEffect::HealPlayer => {
                 unsafe { (st.api.heal_player)() };
-            }
-            GameplayEffect::SetActiveActor(actor) => {
-                unsafe { (st.api.set_active_actor)(actor) };
             }
             GameplayEffect::SetWantedLevel(lvl) => {
                 unsafe { (st.api.set_wanted_level)(lvl) };

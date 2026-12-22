@@ -158,6 +158,8 @@ pub struct PlayerKinematics {
     pub valid: bool,
     pub pos: Vec3,
     pub vel: Vec3,
+    /// Only authoritative for a valid sample. Pause actor-dependent actions
+    /// while Core is confirming the campaign character after a load or switch.
     pub active_actor: u8,
     pub heading_deg: f32,
     pub inside_interior_collision: bool,
@@ -204,6 +206,7 @@ pub struct SixCoreApiV1 {
     pub persist_sidecar_now: unsafe extern "system" fn(),
     pub set_player_pose: unsafe extern "system" fn(Vec3, f32) -> bool,
     pub heal_player: unsafe extern "system" fn() -> bool,
+    /// Legacy v7 setter. Ignored when the live title supplies the character.
     pub set_active_actor: unsafe extern "system" fn(u8),
     pub poll_input_actions: unsafe extern "system" fn(u32, *mut WatchedActionV1, usize) -> usize,
     pub submit_world_ui: unsafe extern "system" fn(
@@ -235,6 +238,27 @@ pub struct SixCoreApiV1 {
         *const c_char,
         usize,
     ) -> bool,
+}
+
+/// Drop stale prompts, input bindings and wallet information during a transition.
+///
+/// # Safety
+/// The API must be live and the caller must own this UI channel.
+pub unsafe fn awaiting_character(api: &SixCoreApiV1, channel: u32, tab: &str) {
+    let status = "Waiting for the active protagonist";
+    let empty = c"".as_ptr();
+    let mut discarded = DevInspectorInputV1::default();
+    unsafe {
+        // A confirm pressed during a switch must not buy or sell on resume.
+        (api.poll_dev_inspector)(channel, &mut discarded);
+        (api.submit_world_ui)(
+            channel, std::ptr::null(), 0, empty, 0, std::ptr::null(), 0,
+        );
+        (api.publish_dev_inspector)(
+            channel, tab.as_ptr().cast(), tab.len(), status.as_ptr().cast(), status.len(),
+            empty, 0, 0, empty, 0,
+        );
+    }
 }
 
 /// Helper for plugins to resolve the shared `six_mods` root directory via `SixCoreApiV1::get_mods_root_utf8`.

@@ -32,6 +32,7 @@ use crate::title_v1021::{
     RVA_TICK_OVERTIME, read_clock_snapshot, read_clock_snapshot_fast,
 };
 
+mod character;
 mod clock;
 mod save_events;
 
@@ -73,6 +74,7 @@ pub struct CoreHost {
     active_slot: String,
     sidecar: SidecarSaveFile,
     kinematics: PlayerKinematics,
+    character: character::Tracker,
     kin_dt_accum: f32,
     command_bus: CommandBus,
 }
@@ -99,6 +101,7 @@ impl CoreHost {
             active_slot: "SARC0000".to_owned(),
             sidecar: SidecarSaveFile::new("SARC0000"),
             kinematics: PlayerKinematics::default(),
+            character: Default::default(),
             kin_dt_accum: 0.0,
             command_bus: CommandBus::default(),
         }
@@ -141,6 +144,9 @@ impl CoreHost {
     }
 
     pub fn claim_interior(&mut self, placement_id: u32, claim: OwnershipClaim) -> bool {
+        if self.validation_started {
+            self.log(2, &format!("deed slot={} placement={placement_id} claim={claim:?}", self.active_slot));
+        }
         self.claims.insert(placement_id, claim);
         self.sidecar.claims.insert(placement_id, claim);
         true
@@ -192,6 +198,9 @@ impl CoreHost {
 
     fn install_sidecar(&mut self, slot: &str, sidecar: SidecarSaveFile) {
         self.pause_scripts();
+        self.character.reset();
+        self.kinematics = PlayerKinematics::default();
+        self.kin_dt_accum = 0.0;
         slot.clone_into(&mut self.active_slot);
         self.sidecar = sidecar;
         self.relationship = self.sidecar.relationship;
@@ -410,6 +419,7 @@ impl CoreHost {
         if self.kinematics.valid {
             self.pause_scripts();
         }
+        self.character.reset();
         self.kinematics.valid = false;
         self.kinematics.inside_interior_collision = false;
     }
@@ -457,7 +467,10 @@ impl CoreHost {
     }
 
     pub fn set_active_actor(&mut self, actor: OwnerId) {
-        self.kinematics.active_actor = actor as u8;
+        // Retain the v7 callback for hosts without the live game bridge.
+        if self.title_base == 0 {
+            self.kinematics.active_actor = actor as u8;
+        }
     }
 
     pub fn set_relationship_mode(&mut self, mode: RelationshipMode) {
@@ -489,21 +502,25 @@ impl CoreHost {
         let w = self.sidecar.wallets.entry(actor).or_default();
         w.dirty_cash = w.dirty_cash.saturating_add(dirty_delta);
         w.clean_buckme = w.clean_buckme.saturating_add(buckme_delta);
+        self.trace_wallet("credit", actor);
         true
     }
 
     pub fn spend_wallet(&mut self, actor: OwnerId, use_buckme: bool, amount: i64) -> bool {
         let w = self.sidecar.wallets.entry(actor).or_default();
-        if use_buckme {
+        let paid = if use_buckme {
             w.spend_buckme(amount)
         } else {
             w.spend_dirty_cash(amount)
-        }
+        };
+        self.trace_wallet(if paid { "spent" } else { "declined" }, actor);
+        paid
     }
 
     pub fn launder_wallet(&mut self, actor: OwnerId, amount: i64, daily_cap: i64) -> (i64, bool) {
         let w = self.sidecar.wallets.entry(actor).or_default();
         let out = w.launder_daily(amount, daily_cap);
+        self.trace_wallet("laundered", actor);
         (out.washed, out.triggered_audit_risk)
     }
 
@@ -757,7 +774,7 @@ pub unsafe extern "system" fn api_get_player_kinematics(out: *mut PlayerKinemati
     if out.is_null() {
         return false;
     }
-    let kin = with_host(|h| h.kinematics);
+    let kin = with_host(|h| h.player_sample());
     unsafe { *out = kin };
     kin.valid
 }

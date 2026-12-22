@@ -17,7 +17,8 @@ use six_sdk::math::Vec3;
 
 use crate::natives::{
     CLEAR_PLAYER_WANTED_LEVEL, GET_ENTITY_COORDS, GET_INTERIOR_FROM_COLLISION,
-    GET_INTERIOR_FROM_ENTITY, GET_ROOM_KEY_FROM_ENTITY, GRAPHICS_DRAW_MARKER, Natives,
+    GET_INTERIOR_FROM_ENTITY, GET_PLAYER_CHARACTER_HASH, GET_ROOM_KEY_FROM_ENTITY,
+    GRAPHICS_DRAW_MARKER, Natives,
     PAD_DISABLE_CONTROL_ACTION, PAD_IS_DISABLED_CONTROL_JUST_PRESSED,
     PAD_IS_DISABLED_CONTROL_PRESSED, PLAYER_PED_ID, SET_ENTITY_COORDS, SET_ENTITY_HEADING,
     call_native, pe_sections,
@@ -112,6 +113,7 @@ pub struct CachedBridgeAddrs {
     pub hud_help_mgr_addr: Option<usize>,
     pub hud_display_help_addr: Option<usize>,
     pub hud_clear_help_addr: Option<usize>,
+    pub character_fn: Option<usize>,
     pub ped_fn: Option<usize>,
     pub get_coords_fn: Option<usize>,
     pub set_coords_fn: Option<usize>,
@@ -499,6 +501,9 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
         hud_help_mgr_addr: sites.hud_help_mgr.map(|r| title_base + r),
         hud_display_help_addr: sites.hud_display_help.map(|r| title_base + r),
         hud_clear_help_addr: sites.hud_clear_help.map(|r| title_base + r),
+        character_fn: natives
+            .find(GET_PLAYER_CHARACTER_HASH)
+            .map(|r| title_base + r as usize),
         ped_fn: ped_fn_rva.map(|r| title_base + r as usize),
         get_coords_fn: natives.find(GET_ENTITY_COORDS).map(|r| title_base + r as usize),
         set_coords_fn: natives.find(SET_ENTITY_COORDS).map(|r| title_base + r as usize),
@@ -811,6 +816,10 @@ fn run_deferred_body() {
                 heading_deg = (-fwd[0]).atan2(fwd[1]).to_degrees().rem_euclid(360.0);
             }
             let inside_collision = interior.is_some_and(InteriorSample::confirmed);
+            // Player index zero is the local player, not a ped handle or a model hash.
+            let character = addrs.character_fn.map(|handler| unsafe {
+                call_native(handler, &[0])[0] as u32
+            });
             crate::host::with_host(|h| {
                 crate::script_context::advance(cur_seq);
                 if let Some(publisher) = &mut h.map_areas
@@ -823,6 +832,7 @@ fn run_deferred_body() {
                 {
                     h.log(2, &line);
                 }
+                h.observe_character(character);
                 h.consume_accum_dt_and_update_kinematics_ext(
                     sampled_pos,
                     heading_deg,
@@ -1448,6 +1458,7 @@ mod tests {
         ))
         .unwrap();
         let natives = Natives::scan_pe_file(&exe);
+        assert_eq!(natives.find(GET_PLAYER_CHARACTER_HASH), Some(0x0450_0A90));
         assert_eq!(natives.find(GET_INTERIOR_FROM_COLLISION), Some(0x03E9_3280));
         assert_eq!(natives.find(GET_INTERIOR_FROM_ENTITY), Some(0x03E8_5E00));
         assert_eq!(natives.find(GET_ROOM_KEY_FROM_ENTITY), Some(0x03E8_76E0));

@@ -195,6 +195,7 @@ pub struct PropertyGameplay {
     next_spawn_tag: u64,
     pending_test_spawns: Vec<u64>,
     confirm_action: Option<(u32, u8, f32)>,
+    last_actor: Option<OwnerId>,
 }
 
 impl Default for PropertyGameplay {
@@ -207,11 +208,17 @@ impl Default for PropertyGameplay {
             next_spawn_tag: 1,
             pending_test_spawns: Vec::new(),
             confirm_action: None,
+            last_actor: None,
         }
     }
 }
 
 impl PropertyGameplay {
+    pub(crate) fn pause_interactions(&mut self) {
+        self.confirm_action = None;
+        self.last_actor = None;
+    }
+
     pub fn on_spawn_completed(&mut self, tag: u64, result: Result<u32, ()>) {
         if let Some(pos) = self.pending_test_spawns.iter().position(|&t| t == tag) {
             self.pending_test_spawns.remove(pos);
@@ -273,6 +280,9 @@ impl PropertyGameplay {
         let mut effects = Vec::new();
         let dt = dt.clamp(0.0, 0.25);
 
+        if self.last_actor.replace(actor) != Some(actor) {
+            self.confirm_action = None;
+        }
         if let Some((pid, kind, rem)) = self.confirm_action {
             let next_rem = rem - dt;
             if next_rem <= 0.0 {
@@ -361,7 +371,7 @@ impl PropertyGameplay {
                 native_prompt,
                 watched_actions,
                 markers,
-                inspector_status,
+                inspector_status: format!("{actor:?} | {inspector_status}"),
                 inspector_rows,
                 selected_row: self.inspector.selected_row,
                 radar_lines,
@@ -1284,11 +1294,10 @@ impl PropertyGameplay {
 
         let browse_line = if let Some(p) = selected {
             let d = p.pos.dist_sq_2d(player_pos).sqrt();
-            let owned_tag = if market.owned.contains_key(&p.property_id) {
-                "OWNED"
-            } else {
-                "FOR SALE"
-            };
+            let owned_tag = market.owned.get(&p.property_id).map_or_else(
+                || "FOR SALE".to_owned(),
+                |deed| format!("Buyer: {:?}", deed.original_buyer),
+            );
             format!(
                 "Browse [{}/{}]: < {} ({}B | ${} | {} | {:.0}m) > [Enter=TP]",
                 self.inspector.browser_idx + 1,
@@ -1325,7 +1334,9 @@ impl PropertyGameplay {
             let bay = &p.bays[idx];
             let occ = fleet
                 .find_bay_vehicle(p.property_id, bay.bay_id)
-                .map_or_else(|| "Empty".to_owned(), |v| v.presentation_name());
+                .map_or_else(|| "Empty".to_owned(), |v| {
+                    format!("{} ({:?})", v.presentation_name(), v.original_owner)
+                });
             format!(
                 "Garage Bay [{}/{}]: < #{}: {} > [Enter=Summon]",
                 idx + 1,
@@ -1390,6 +1401,50 @@ mod tests {
     fn sample_catalog() -> PropertyCatalog {
         let json = include_str!("../../../catalog/properties/leonida_properties.json");
         serde_json::from_str(json).expect("valid leonida_properties.json")
+    }
+
+    #[test]
+    fn new_purchase_tracks_jason_without_reassigning_lucias_existing_deed() {
+        let cat = sample_catalog();
+        let mut market = PropertyMarket::default();
+        let mut fleet = FleetManager::default();
+        let mut gp = PropertyGameplay::default();
+        let mut gate = StoryGateOverride::PostStoryEndgame;
+        let mut effects = Vec::new();
+        gp.try_buy_property(
+            &cat, &mut market, 1003, OwnerId::Lucia, PurchaseChannel::ViceCityRealEstateApp,
+            gate, 0, 0, 250_000, &mut effects,
+        ).unwrap();
+
+        gp.inspector.browser_idx = cat.properties.iter().position(|p| p.property_id == 1002).unwrap();
+        gp.inspector.selected_row = 3;
+        let (ui, effects) = gp.tick(
+            &cat, &mut market, &mut fleet, &mut gate, OwnerId::Jason,
+            Vec3::ZERO, 0.0, &PlayerVehicleSnapshot::default(), 50_000, 250_000, false,
+            0, 0.05, &PropUiInput {
+                inspector_open: true, is_active_tab: true, nav_confirm: true, ..Default::default()
+            },
+        );
+        assert!(ui.inspector_status.starts_with("Jason"));
+        assert!(ui.inspector_rows[2].contains("Buyer: Jason"));
+        assert!(effects.contains(&PropertyEffect::SpendWallet {
+            actor: OwnerId::Jason, use_buckme: true, amount: 85_000,
+        }));
+        assert!(effects.contains(&PropertyEffect::ClaimPersonalInterior {
+            placement_id: cat.find(1002).unwrap().placement_id, owner: OwnerId::Jason,
+        }));
+        assert_eq!(market.owned[&1003].original_buyer, OwnerId::Lucia);
+        assert_eq!(market.owned[&1002].original_buyer, OwnerId::Jason);
+        gp.confirm_action = Some((1002, 1, 0.8));
+        let (ui, _) = gp.tick(
+            &cat, &mut market, &mut fleet, &mut gate, OwnerId::Lucia,
+            Vec3::ZERO, 0.0, &PlayerVehicleSnapshot::default(), 50_000, 105_000, false,
+            0, 0.05, &PropUiInput::default(),
+        );
+        assert!(gp.confirm_action.is_none());
+        assert!(ui.inspector_status.starts_with("Lucia"));
+        assert!(ui.inspector_rows[2].contains("Buyer: Jason"));
+        assert_eq!(market.sell_property(&cat, 1002, OwnerId::Lucia), Err(MarketError::UnauthorizedOwner));
     }
 
     #[test]
@@ -1514,7 +1569,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(fleet.find_bay_vehicle(1002, 1).is_some());
+        assert_eq!(
+            fleet.find_bay_vehicle(1002, 1).unwrap().original_owner,
+            OwnerId::Lucia
+        );
         assert!(eff1.contains(&PropertyEffect::PersistSidecar));
 
         // Park Car 2 in Bay 2 via INPUT_VEH_HORN -> multi-car storage without touching Bay 1!

@@ -209,9 +209,7 @@ fn start(host: &Host<'_>) -> Result<(), &'static str> {
                     )));
                     break;
                 }
-                if session.active.is_some() {
-                    APPLIED.store(ticket, Release);
-                }
+                session.publish_ticks(ticket);
             }
         })
         .map_err(|_| "Six save validation paused: worker unavailable")?;
@@ -235,6 +233,7 @@ struct Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Unknown,
+    Loading,
     Load,
     Save,
     Delete,
@@ -277,11 +276,17 @@ unsafe extern "system" fn observe(_: *mut c_void, raw: *const GameEventV1) {
         return;
     }
     let ticket = ISSUED.fetch_add(1, AcqRel) + 1;
-    let event = unsafe { GameEventV1::from_raw(raw) }
+    let mut event = unsafe { GameEventV1::from_raw(raw) }
         .ok()
         .and_then(Event::parse);
-    if event.is_some_and(|e| matches!(e.kind, Kind::Load | Kind::Unknown)) {
-        WAITING_FOR_LOAD.store(false, Release);
+    if let Some(e) = &mut event
+        && matches!(e.kind, Kind::Load | Kind::Unknown)
+    {
+        // A real clock load takes precedence over a coincident storage deletion.
+        let loading = WAITING_FOR_LOAD.swap(false, AcqRel);
+        if loading && e.kind == Kind::Unknown {
+            e.kind = Kind::Loading;
+        }
     }
     if let (Some(event), Some(queue)) = (event, QUEUE.get())
         && queue.try_send(Job::Observe(ticket, event)).is_ok()
@@ -294,15 +299,43 @@ unsafe extern "system" fn observe(_: *mut c_void, raw: *const GameEventV1) {
     }
 }
 
+// The slot that supplied the live state can disappear while the world keeps
+// running. Keep its name only for checking the in-memory sidecar's provenance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum World {
+    #[default]
+    Unknown,
+    Loaded([u8; 8]),
+    PendingDeletion([u8; 8]),
+    Detached([u8; 8]),
+}
+
+impl World {
+    fn source(self) -> Option<[u8; 8]> {
+        match self {
+            Self::Loaded(name) | Self::Detached(name) => Some(name),
+            Self::Unknown | Self::PendingDeletion(_) => None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Session {
     sequence: u64,
     generation: u64,
     scope: Option<u64>,
-    active: Option<[u8; 8]>,
+    world: World,
 }
 
 impl Session {
+    // Publish only after process() completes (including any archive or snapshot).
+    // Newer queued tickets keep the tick gate closed until they too are handled.
+    fn publish_ticks(&self, ticket: u64) {
+        if self.world.source().is_some() {
+            APPLIED.store(ticket, Release);
+        }
+    }
+
     fn accept(&mut self, event: Event) -> Result<bool, ()> {
         if event.sequence < self.sequence
             || self
@@ -311,32 +344,45 @@ impl Session {
         {
             return Err(());
         }
+        // VODKA emits the invalidation and deletion together, in that order,
+        // in the same update. Nothing else can revive an invalidated world.
+        if let World::PendingDeletion(name) = self.world {
+            self.world = if event.kind == Kind::Delete
+                && event.name == name
+                && event.sequence == self.sequence
+                && event.generation == self.generation
+            {
+                World::Detached(name)
+            } else {
+                World::Unknown
+            };
+        }
         self.sequence = event.sequence;
         if event.scope != 0 {
             self.scope = Some(event.scope);
         }
         if event.kind == Kind::Delete {
-            // The producer invalidates a deleted source first. An unrelated
-            // deletion leaves the current world and load revision intact.
-            return (self.generation == event.generation && self.active != Some(event.name))
-                .then_some(true)
-                .ok_or(());
+            return (self.generation == event.generation
+                && self.world != World::Loaded(event.name))
+            .then_some(true)
+            .ok_or(());
         }
         if event.kind == Kind::Save {
-            // A write may arrive before the first usable load. Never invent
-            // a source from its destination or from slot zero.
             if self.generation != 0 && event.generation != self.generation {
                 return Err(());
             }
-            return Ok(self.active.is_some());
+            return Ok(self.world.source().is_some());
         }
-        if (self.generation != 0 && self.generation.checked_add(1) != Some(event.generation))
-            || (event.kind == Kind::Load && self.active.is_some())
-        {
+        if self.generation != 0 && self.generation.checked_add(1) != Some(event.generation) {
             return Err(());
         }
         self.generation = event.generation;
-        self.active = (event.kind == Kind::Load).then_some(event.name);
+        self.world = match (event.kind, self.world) {
+            (Kind::Load, World::Loaded(_)) => return Err(()),
+            (Kind::Load, _) => World::Loaded(event.name),
+            (Kind::Unknown, World::Loaded(name)) => World::PendingDeletion(name),
+            _ => World::Unknown,
+        };
         Ok(true)
     }
 }
@@ -495,7 +541,7 @@ impl Bundle {
 }
 
 fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
-    if !session.accept(event)? || event.kind == Kind::Unknown {
+    if !session.accept(event)? || matches!(event.kind, Kind::Unknown | Kind::Loading) {
         return Ok(());
     }
     let name = std::str::from_utf8(&event.name).map_err(|_| ())?;
@@ -505,8 +551,9 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
             h.log(
                 2,
                 &format!(
-                    "save validation deleted {name} generation={} archived={archived}",
-                    event.generation
+                    "save validation deleted {name} generation={} archived={archived} detached={}",
+                    event.generation,
+                    matches!(session.world, World::Detached(_))
                 ),
             )
         });
@@ -515,7 +562,7 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
     let mut bundle = Bundle::read(dir, name)?;
     if event.kind == Kind::Save {
         let (core, participants) = with_host(|h| (h.sidecar.clone(), h.participants.clone()));
-        if Some(core.slot_name.as_bytes()) != session.active.as_ref().map(|s| s.as_slice()) {
+        if core.slot_name.as_bytes() != session.world.source().ok_or(())? {
             return Err(());
         }
         bundle.core = core;
@@ -529,8 +576,9 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
             h.log(
                 2,
                 &format!(
-                    "save validation committed {name} generation={}",
-                    event.generation
+                    "save validation committed {name} generation={} detached={}",
+                    event.generation,
+                    matches!(session.world, World::Detached(_))
                 ),
             )
         });
@@ -605,7 +653,7 @@ mod tests {
         assert!(session.accept(LOAD).unwrap());
         for _ in 0..2 {
             assert!(session.accept(SAVE).unwrap());
-            assert_eq!(session.active, Some(LOAD.name));
+            assert_eq!(session.world, World::Loaded(LOAD.name));
         }
         session.accept(UNKNOWN).unwrap();
         assert!(
@@ -616,7 +664,7 @@ mod tests {
                 })
                 .unwrap()
         );
-        assert!(session.active.is_none());
+        assert!(session.world.source().is_none());
         assert!(
             session
                 .accept(Event {
@@ -624,6 +672,119 @@ mod tests {
                     ..LOAD
                 })
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn loaded_deletion_keeps_ticks_manual_save_and_autosave_in_the_same_world() {
+        let mut s = Session::default();
+        // No validation worker runs in the unit-test process. Exercise the
+        // actual gate used by record_frame_and_dispatch_tick on each event.
+        let original = APPLIED.load(Acquire);
+        let ticket = ISSUED.load(Acquire);
+        let loaded = Event {
+            name: *b"SARC0004",
+            ..LOAD
+        };
+        s.accept(loaded).unwrap();
+        s.accept(UNKNOWN).unwrap();
+        s.publish_ticks(ticket);
+        assert!(tick_permit().is_none());
+        s.accept(Event {
+            kind: Kind::Delete,
+            generation: 4,
+            ..loaded
+        })
+        .unwrap();
+        assert_eq!(s.world, World::Detached(loaded.name));
+        s.publish_ticks(ticket - 1);
+        assert!(tick_permit().is_none());
+        s.publish_ticks(ticket);
+        assert!(tick_permit().is_some());
+        for (sequence, name) in [(11, *b"SARC0003"), (12, *b"SARC0015")] {
+            assert!(
+                s.accept(Event {
+                    name,
+                    generation: 4,
+                    sequence,
+                    ..SAVE
+                })
+                .unwrap()
+            );
+            assert_eq!(s.world.source(), Some(loaded.name));
+        }
+        APPLIED.store(original, Release);
+    }
+
+    #[test]
+    fn ambiguous_invalidations_never_resume_ticks_or_snapshot_the_old_world() {
+        let deleted = Event {
+            kind: Kind::Delete,
+            generation: 4,
+            ..LOAD
+        };
+        let commit = Event {
+            generation: 4,
+            sequence: 12,
+            ..SAVE
+        };
+        for events in [
+            vec![
+                UNKNOWN,
+                Event {
+                    sequence: 11,
+                    ..deleted
+                },
+            ],
+            vec![
+                UNKNOWN,
+                Event {
+                    name: SAVE.name,
+                    ..deleted
+                },
+                deleted,
+            ],
+            vec![
+                UNKNOWN,
+                Event {
+                    generation: 4,
+                    ..SAVE
+                },
+                deleted,
+            ],
+            vec![
+                Event {
+                    kind: Kind::Loading,
+                    ..UNKNOWN
+                },
+                deleted,
+            ],
+            vec![UNKNOWN],
+        ] {
+            let mut s = Session::default();
+            s.accept(LOAD).unwrap();
+            for event in events {
+                s.accept(event).unwrap();
+                assert!(s.world.source().is_none());
+            }
+            assert!(!s.accept(commit).unwrap());
+        }
+        let mut s = Session::default();
+        s.accept(LOAD).unwrap();
+        s.accept(UNKNOWN).unwrap();
+        s.accept(deleted).unwrap();
+        s.accept(Event {
+            generation: 5,
+            ..UNKNOWN
+        })
+        .unwrap();
+        assert!(s.world.source().is_none());
+        assert!(
+            !s.accept(Event {
+                generation: 5,
+                ..commit
+            })
+            .unwrap()
         );
     }
 
@@ -709,7 +870,7 @@ mod tests {
             ..SAVE
         };
         assert!(s.accept(delete).unwrap());
-        assert_eq!(s.active, Some(LOAD.name));
+        assert_eq!(s.world, World::Loaded(LOAD.name));
         assert!(s.accept(Event { scope: 2, ..delete }).is_err());
         assert!(
             s.accept(Event {
@@ -735,7 +896,7 @@ mod tests {
             .unwrap()
         );
         assert!(
-            !s.accept(Event {
+            s.accept(Event {
                 generation: 4,
                 ..SAVE
             })

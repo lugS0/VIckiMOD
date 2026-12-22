@@ -22,6 +22,7 @@ use six_sdk::abi::{
     WatchedActionV1, connect_core_from_plugin, owner_from_u8, resolve_six_mods_dir,
     story_gate_from_u8,
 };
+#[cfg(test)]
 use six_sdk::state::OwnerId;
 
 use crate::catalog::PropertyCatalog;
@@ -132,7 +133,13 @@ unsafe extern "system" fn on_tick(
         return;
     };
     let mut kin = PlayerKinematics::default();
-    let _ = unsafe { (st.api.get_player_kinematics)(&mut kin) };
+    let tab_name = "MOD 02: PROPERTIES";
+    if !unsafe { (st.api.get_player_kinematics)(&mut kin) } || !kin.valid {
+        st.gameplay.pause_interactions();
+        st.watched_actions.clear();
+        unsafe { six_sdk::abi::awaiting_character(st.api, PLUGIN_CHANNEL_PROPERTIES, tab_name) };
+        return;
+    }
     let mut pveh = PlayerVehicleSnapshot::default();
     let _ = unsafe { (st.api.get_player_vehicle)(&mut pveh) };
     let active_actor = owner_from_u8(kin.active_actor);
@@ -221,7 +228,6 @@ unsafe extern "system" fn on_tick(
         )
     };
 
-    let tab_name = "MOD 02: PROPERTIES";
     let rows_nl = ui_out.inspector_rows.join("\n");
     let radar_nl = ui_out.radar_lines.join("\n");
     let _ = unsafe {
@@ -306,6 +312,13 @@ unsafe extern "system" fn on_tick(
             }
         }
     }
+    if persist_needed && st.validation {
+        let msg = format!(
+            "properties slot={} actor={active_actor:?} deeds={} vehicles={}",
+            st.active_slot, st.sidecar.market.owned.len(), st.sidecar.fleet.vehicles.len()
+        );
+        unsafe { (api.log_message)(2, msg.as_ptr().cast(), msg.len()) };
+    }
     if persist_needed && !st.validation {
         save_sidecar_atomic(&st.sidecar_dir, &st.active_slot, &st.sidecar);
         unsafe { (api.persist_sidecar_now)() };
@@ -317,16 +330,15 @@ unsafe extern "system" fn on_tick(
         empire.tick_accum_sec = 0.0;
         empire.dispatch_supply_chain(market, &st.catalog);
     }
-    let (wash_amount, audit_risk) = empire.tick_runners(clock.frame_dt, market, &st.catalog);
-    if wash_amount > 0 {
+    for (owner, (wash_amount, audit_risk)) in empire.tick_runners(clock.frame_dt, market, &st.catalog) {
         let mut washed = 0i64;
         let mut risk_flag = false;
-        let _ = unsafe {
-            (st.api.credit_wallet)(OwnerId::Lucia as u8, wash_amount, 0)
-        };
+        if wash_amount <= 0 || !unsafe { (st.api.credit_wallet)(owner as u8, wash_amount, 0) } {
+            continue;
+        }
         let _ = unsafe {
             (st.api.launder_wallet)(
-                OwnerId::Lucia as u8,
+                owner as u8,
                 wash_amount,
                 100_000,
                 &mut washed,
@@ -655,9 +667,17 @@ mod tests {
         let _ = empire.tick_runners(100.0, &mut market, &cat);
         assert!(market.owned[&2005].site_dirty_cash >= 40_000);
         empire.dispatch_supply_chain(&mut market, &cat);
-        let (washed, audit) = empire.tick_runners(100.0, &mut market, &cat);
-        assert_eq!(washed, 25_000);
-        assert!(!audit);
+        // The dispatching business determines the beneficiary, even if
+        // ownership changes before the runner arrives.
+        market.owned.get_mut(&2005).unwrap().original_buyer = OwnerId::Jason;
+        let payouts = empire.tick_runners(100.0, &mut market, &cat);
+        assert_eq!(payouts[&OwnerId::Lucia], (25_000, false));
+        assert_eq!(payouts.len(), 1);
+        market.owned.get_mut(&2005).unwrap().site_dirty_cash = 25_000;
+        empire.dispatch_supply_chain(&mut market, &cat);
+        let payouts = empire.tick_runners(100.0, &mut market, &cat);
+        assert_eq!(payouts[&OwnerId::Jason], (25_000, false));
+        assert_eq!(payouts.len(), 1);
 
         // Legal home warrant spares HiddenSafe cash while seizing unhidden stash.
         market

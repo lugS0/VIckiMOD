@@ -38,11 +38,51 @@ For the example above, the validation directory is `mods/six_mods/save-validatio
 4. Reload A, then B. Verify that only B has the new state. Save to B again and reload it. Repeat with an autosave when possible.
 5. Compare the Core log with the VODKA trace. Check that normal mod save files stayed unchanged.
 
+## One session for protagonist, property and save checks
+
+Install matching Core, Interiors and Properties binaries. Use F11 and PgUp/PgDn
+to switch tabs. Core reads the local campaign character on the game thread.
+It needs two matching samples after a change or load. While the character is
+unknown, the tabs show a waiting message and both plugins pause interactions.
+The Interiors character display is read-only. Validation records changes under
+`protagonist`, `wallet`, `deed` and `properties` in the Core log.
+
+1. Load a baseline save A. Compare the on-screen character with the name at
+   the top of Properties. Check the buyer of an existing property. Old deeds
+   and balances retain their recorded owner, even after switching characters.
+2. In free roam, switch to Jason. Wait for his name, then use the Properties
+   dev grant once. With 7th Avenue Garage available, select **Buy Selected**
+   for $85,000. A $250,000 BuckMe grant leaves a net increase of $165,000.
+   The browser should show Jason as the buyer. Optionally store a car in an
+   empty bay and check its owner. Use a different available garage if needed.
+3. Make a **new disposable** manual save B. Switch to Lucia and check her
+   separate wallet. Portfolio access can be shared while the buyer stays Jason.
+   Reload B and verify the deed and both balances by switching as needed.
+4. Load A again. The new purchase should be absent. Delete only B, then
+   make another disposable save from A. Check the deletion and reuse evidence
+   below. Slot numbering and whether an autosave occurs are up to the game.
+
+If the displayed character is wrong or stays unknown, skip financial actions.
+A short note of the character and action is enough to correlate the log.
+Save, load and deletion checks can still be collected in that session.
+
 ## Check deletion and reuse
 
 Only use the disposable installation. Create a save B with recognizable mod state, then load a different save A. Delete B through the game. Match the runtime's `delete` line with Core's `save validation deleted` entry. The active load should stay A. If you save A into the same slot number, verify the replacement contains A’s state. The game may allocate a new number instead.
 
-When you delete the loaded slot, Core pauses validation ticks and writes until it observes another load. This also applies if the game leaves the current world running. Load a different save before continuing. Cancelling deletion should produce no archive.
+To check deletion during play, load a **disposable** save B, then delete B
+while its world is still running. Open F11 and switch characters. Check that
+Properties still responds and shows the new character. Make a new manual save
+C, then reload C and verify the wallet and deeds. A subsequent autosave can
+also receive a snapshot. Cancelling deletion should produce no archive.
+
+Core keeps the running state in memory only when VODKA reports an invalidation
+immediately followed by deletion of the loaded slot in the same update,
+generation and provider. The log marks the deletion and subsequent commits
+with `detached=true`. The old name remains as the source label until a load.
+Only a confirmed game write creates a new snapshot, even when the game reuses
+the deleted number. A clock load, intervening event or ambiguous invalidation
+keeps updates suspended until an inferred load.
 
 Core moves only the matching validation snapshot and seed copies into `orphaned/SARCxxxx-1/` inside the chosen profile. Later deletions use a new number. No archive is created for a slot with no validation files. Core never restores from these directories. A reused slot starts from defaults unless it has received a fresh snapshot or new seeds.
 
@@ -52,7 +92,7 @@ A `SARCxxxx.deleting` directory indicates an interrupted archive. Core blocks th
 
 Core requests `LOAD_OBSERVED`, `SAVE_COMMITTED` and `SAVE_DELETED` at `READY`. A runtime lacking any of these capabilities cannot run this experiment. The callback copies each event into a bounded queue. A worker serializes restores and snapshots with plugin ticks. The clock hook, timestamp poller, explicit persistence requests and plugin maintenance or shutdown paths cannot write normal sidecars in this mode.
 
-An unknown load suspends ticks and leaves commits without a source to copy. An inferred load restores test state, including on a reload of the same slot. Only a successful write with the matching load generation can create or replace a snapshot. Core combines its state and participating plugin data in one file and replaces it by rename. A save to B never switches the loaded state to B.
+An unknown load suspends ticks and leaves commits without a source to copy unless the matching deletion above confirms that the same world is still running. An inferred load restores test state, including on a reload of the same slot. Only a successful write with the matching load generation can create or replace a snapshot. Core combines its state and participating plugin data in one file and replaces it by rename. A save to B never switches the loaded state to B.
 
 [The optional registration export](../crates/six-sdk/src/save_events.rs) keeps the v7 tables unchanged. Participating plugins register before the first inferred load and provide synchronous restore and snapshot callbacks. Each module copies borrowed JSON before returning. Ordinary v7 plugins still receive slot notifications after restore. Only the matching Core, Interiors and Properties implementations participate in snapshot isolation.
 

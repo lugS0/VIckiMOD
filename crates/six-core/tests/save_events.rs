@@ -122,6 +122,13 @@ fn run_child(root: &Path) {
     let dir = data.join("save-validation/profile-smoke");
     fs::create_dir_all(&dir).unwrap();
     fs::create_dir_all(&live).unwrap();
+    let catalog = data.join("catalog/properties");
+    fs::create_dir_all(&catalog).unwrap();
+    fs::write(
+        catalog.join("leonida_properties.json"),
+        include_bytes!("../../../catalog/properties/leonida_properties.json"),
+    )
+    .unwrap();
     let sentinel = live.join("SARC0002.six-mods.json");
     fs::write(&sentinel, b"untouched").unwrap();
     let mut a = SidecarSaveFile::new("SARC0002");
@@ -215,6 +222,8 @@ fn run_child(root: &Path) {
     assert!(!dir.join("SARC0000.validation.json").exists());
     assert!(!dir.join("SARC0002.validation.json").exists());
     assert!(unsafe { (api.credit_wallet)(OwnerId::Lucia as u8, 7, 0) });
+    assert!(unsafe { (api.credit_wallet)(OwnerId::Jason as u8, 50_000, 250_000) });
+    assert!(unsafe { (api.spend_wallet)(OwnerId::Jason as u8, 1, 85_000) });
     unsafe { (api.persist_sidecar_now)() };
     send(3, 1, SLOT_COMMITTED, *b"SARC0003");
     send(3, 1, SLOT_COMMITTED, *b"SARC0003");
@@ -230,6 +239,8 @@ fn run_child(root: &Path) {
                 .unwrap();
         assert_eq!(bundle["core"]["slot_name"], name);
         assert_eq!(bundle["core"]["wallets"]["lucia"]["dirty_cash"], 130);
+        assert_eq!(bundle["core"]["wallets"]["lucia"]["clean_buckme"], 0);
+        assert_eq!(bundle["core"]["wallets"]["jason"]["clean_buckme"], 165_000);
         assert_eq!(bundle["plugins"]["six_interiors"]["42"]["discovered"], true);
         assert!(bundle["plugins"]["six_properties"]["market"].is_object());
     }
@@ -237,6 +248,14 @@ fn run_child(root: &Path) {
     let saved = dir.join("SARC0005.validation.json");
     let mut b: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
     b["plugins"]["six_properties"]["market"]["flags"]["raided_compounds"] = serde_json::json!([42]);
+    for (id, buyer) in [(1002, "jason"), (1003, "lucia")] {
+        b["plugins"]["six_properties"]["market"]["owned"][id.to_string()] = serde_json::json!({
+            "property_id": id, "original_buyer": buyer, "guest_keys_mask": 0,
+            "renovation_tier": 0, "entity_set_override": null, "upgrades": [],
+            "site_dirty_cash": 0, "hidden_safe_cash": 0, "stock_units": 0,
+            "contraband_units": 0, "heat_level": 0
+        });
+    }
     fs::write(&saved, serde_json::to_vec(&b).unwrap()).unwrap();
     send(6, 0, SLOT_UNKNOWN, [0; 8]);
     send(7, 1, SLOT_INFERRED, *b"SARC0005");
@@ -246,6 +265,11 @@ fn run_child(root: &Path) {
     assert_eq!(
         restored["plugins"]["six_properties"]["market"]["flags"]["raided_compounds"],
         serde_json::json!([42])
+    );
+    assert_eq!(restored["core"]["claims"]["454"]["original_buyer"], "jason");
+    assert_eq!(
+        restored["core"]["claims"]["1764"]["original_buyer"],
+        "lucia"
     );
     // Deleting an inactive slot keeps the source. Reusing its number
     // must not resurrect the destination's old components or seed data.
@@ -261,16 +285,41 @@ fn run_child(root: &Path) {
         serde_json::json!([42])
     );
 
-    // Deleting the loaded save suspends persistence until another load.
+    // Deleting the loaded save leaves the world running. Change the live
+    // wallet afterwards so a restore from the archive cannot pass this test.
     fs::write(dir.join("SARC0005.six-mods.json"), b"stale seed").unwrap();
     send(8, 0, SLOT_UNKNOWN, [0; 8]);
     send(8, 1, SLOT_DELETED, *b"SARC0005");
+    wait("deleted SARC0005 generation=8 archived=true detached=true");
+    assert!(!saved.exists());
+    assert!(unsafe { (api.credit_wallet)(OwnerId::Jason as u8, 23, 0) });
     send(8, 1, SLOT_COMMITTED, *b"SARC0006");
+    wait("committed SARC0006 generation=8 detached=true");
+    assert!(unsafe { (api.credit_wallet)(OwnerId::Lucia as u8, 11, 0) });
+    send(8, 1, SLOT_COMMITTED, *b"SARC0015");
+    wait("committed SARC0015 generation=8 detached=true");
+    for (name, lucia_cash) in [("SARC0006", 130), ("SARC0015", 141)] {
+        let data = fs::read(dir.join(format!("{name}.validation.json"))).unwrap();
+        let carried: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(carried["core"]["slot_name"], name);
+        assert_eq!(carried["core"]["wallets"]["jason"]["dirty_cash"], 50_023);
+        assert_eq!(carried["core"]["wallets"]["lucia"]["dirty_cash"], lucia_cash);
+        assert_eq!(carried["core"]["claims"], restored["core"]["claims"]);
+        assert_eq!(carried["plugins"], restored["plugins"]);
+    }
+    assert!(!saved.exists());
+    // A later load of the deleted name must still start clean.
     send(9, 1, SLOT_INFERRED, *b"SARC0005");
     send(9, 1, SLOT_COMMITTED, *b"SARC0005");
     wait("committed SARC0005 generation=9");
     let clean: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
     assert_eq!(clean["core"]["wallets"]["lucia"]["dirty_cash"], 0);
+    assert_eq!(clean["core"]["wallets"]["jason"]["clean_buckme"], 0);
+    assert_eq!(clean["core"]["claims"], serde_json::json!({}));
+    assert_eq!(
+        clean["plugins"]["six_properties"]["market"]["owned"],
+        serde_json::json!({})
+    );
     assert_eq!(clean["plugins"]["six_interiors"], serde_json::json!({}));
     assert_eq!(
         clean["plugins"]["six_properties"]["market"]["flags"]["raided_compounds"],
@@ -289,7 +338,7 @@ fn run_child(root: &Path) {
     wait("save validation paused");
     assert!(saved.is_file());
     unsafe { cb(user as *mut _, SHUTDOWN) };
-    for name in ["SARC0002", "SARC0004", "SARC0006"] {
+    for name in ["SARC0002", "SARC0004"] {
         assert!(!dir.join(format!("{name}.validation.json")).exists());
     }
     assert_eq!(fs::read(path).unwrap(), seed);

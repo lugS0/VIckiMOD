@@ -222,7 +222,6 @@ pub enum GameplayEffect {
     TeleportPlayer(Vec3),
     SetPlayerPose(Vec3, f32),
     HealPlayer,
-    SetActiveActor(u8),
     SetWantedLevel(u8),
     SetTimeOfDay(i32, i32, i32),
     CreditDirtyCash(i64),
@@ -310,6 +309,8 @@ pub struct GameplayController {
     civilian_warned_in_zone: bool,
     passive_alert: bool,
     lockpick_target: Option<u32>,
+    bag_owner: Option<OwnerId>,
+    other_bags: std::collections::BTreeMap<OwnerId, (usize, i64)>,
 }
 
 impl Default for GameplayController {
@@ -337,11 +338,34 @@ impl Default for GameplayController {
             civilian_warned_in_zone: false,
             passive_alert: false,
             lockpick_target: None,
+            bag_owner: None,
+            other_bags: Default::default(),
         }
     }
 }
 
 impl GameplayController {
+    // Bags are session-only. Switching characters must not move a payout
+    // or leave an in-progress interaction attached to the next character.
+    pub(crate) fn select_character(&mut self, actor: OwnerId) {
+        let Some(previous) = self.bag_owner.replace(actor) else { return };
+        if previous == actor {
+            return;
+        }
+        self.other_bags.insert(previous, (self.carry_bag_items, self.carry_bag_value));
+        (self.carry_bag_items, self.carry_bag_value) =
+            self.other_bags.remove(&actor).unwrap_or_default();
+        self.active_interior = None;
+        self.active_policy = None;
+        self.seated_anchor = None;
+        self.legal_open_visit_pid = None;
+        self.lockpick_target = None;
+        self.lockpick_progress = 0.0;
+        self.safe_crack_progress = 0.0;
+        self.stealth = StealthMachine::default();
+        self.clear_passive_alert();
+    }
+
     pub fn reset_for_save(&mut self, save_records: HashMap<u32, InteriorSaveRecord>) {
         *self = Self {
             save_records,
@@ -562,7 +586,6 @@ impl GameplayController {
                 engine,
                 nearest.map(|(pid, _)| pid),
                 hour,
-                ctx.active_actor,
                 input,
                 &mut effects,
             );
@@ -1237,7 +1260,6 @@ impl GameplayController {
         engine: &InteriorsEngine,
         nearest_pid: Option<u32>,
         hour: u8,
-        active_actor: OwnerId,
         input: &UiInputSnapshot,
         effects: &mut Vec<GameplayEffect>,
     ) {
@@ -1374,14 +1396,6 @@ impl GameplayController {
                 };
                 self.radar_mode = RadarMode::ALL[next];
             }
-            7 if input.nav_left || input.nav_right || input.nav_confirm => {
-                let next = if active_actor == OwnerId::Lucia {
-                    OwnerId::Jason
-                } else {
-                    OwnerId::Lucia
-                };
-                effects.push(GameplayEffect::SetActiveActor(next as u8));
-            }
             MAP_ROW
                 if self.map_debug && (input.nav_left || input.nav_right || input.nav_confirm) =>
             {
@@ -1442,7 +1456,7 @@ impl GameplayController {
                 self.inspector.selected_row == 6,
             ),
             (
-                format!("Active Protagonist: < {actor_label} >"),
+                format!("Active Protagonist: {actor_label} (automatic)"),
                 self.inspector.selected_row == 7,
             ),
         ]
@@ -1574,6 +1588,27 @@ fn compass_bearing(from: Vec3, to: Vec3) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switches_keep_bags_separate_and_reload_clears_both() {
+        let mut g = GameplayController::default();
+        g.select_character(OwnerId::Jason);
+        g.carry_bag_items = 2;
+        g.carry_bag_value = 800;
+        g.lockpick_progress = 0.8;
+        g.select_character(OwnerId::Lucia);
+        assert_eq!((g.carry_bag_items, g.carry_bag_value), (0, 0));
+        assert_eq!(g.lockpick_progress, 0.0);
+        g.carry_bag_value = 20;
+        g.select_character(OwnerId::Jason);
+        assert_eq!((g.carry_bag_items, g.carry_bag_value), (2, 800));
+        g.reset_for_save(HashMap::new());
+        g.select_character(OwnerId::Lucia);
+        g.select_character(OwnerId::Jason);
+        assert_eq!(g.carry_bag_value, 0);
+        assert!(g.other_bags.values().all(|&bag| bag == (0, 0)));
+    }
+
     use six_sdk::catalog::{ElevatorFloorStop, ElevatorPriority, InteriorCatalog, LootSpawn};
     use six_sdk::math::{Aabb3, PlacementTransform};
 
