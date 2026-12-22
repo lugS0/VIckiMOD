@@ -21,6 +21,16 @@ Both choices work offline without Python. Keep the catalog private. The game fil
 
 Choose **Six Vehicles** for the plugin alone. On Windows x64 you can optionally add **Real Car Logos** and the vehicle names list. Verify the downloads or supply local copies. The asset import needs separate permission to run `six-logos.exe` offline. See the [launcher guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md) for details.
 
+## Manage a launcher installation
+
+Stop the game and open **Mods → Install mod**. If the launcher installed Six Mods and saved `six-mods-install.json` beside `vodka.exe`, it checks the recorded files and lists missing, modified and disabled files. Keep that record with the runtime when updating Six VODKA. Older or manual installations have no ownership record. Back them up before migrating to a fresh runtime.
+
+- **Update or repair** by selecting the approved ZIP and matching manifest. Keep the installed choices selected. Use the same build to restore missing files or choose a newer compatible build to update. Disabled plugins stay disabled. If a file has changed locally, back it up and move it aside before retrying.
+- **Reuse verified files** skips the generator and its downloads when the game build, data version, format, selected inputs and installed hashes still match. A missing vehicle file requires the Windows importer and verified dependencies. The launcher checks its cache before asking you for a download or local copy. A missing catalog can be regenerated offline or restored from a trusted local copy.
+- **Uninstall** works without the ZIP. By default, the launcher keeps generated data for reinstalls. To remove that data too, select it explicitly before confirming. The launcher leaves settings, saves, modified files, pre-existing files, caches and any shared core still needed by another Six plugin in place.
+
+If you kept a vehicle import, select **Real Car Logos** again when reinstalling Six Vehicles. Include the names option if you previously used it. A Linux launcher can verify and reuse an intact managed import made on Windows.
+
 ## Verify and extract
 
 Download `six-mods-win64.zip` and `SHA256SUMS.txt` from the same [Six Mods release](https://github.com/lugS0/six-mods/releases). In PowerShell, compare the hash below with the ZIP entry. Stop if they differ.
@@ -96,6 +106,8 @@ The importer reads the ZIP directly. It checks the pack and the matching game re
 4. To customize GPS, Districts, Story or Vehicles, copy `name.example.json` to `name.json` in `mods/six_mods/`, edit it and restart. Story changes can persist in saves. Test on a copy.
 
 ## Reuse a vehicle import on update
+
+For a launcher-managed installation, use [Update or repair](#manage-a-launcher-installation). The following steps cover manual installations.
 
 An ordinary Six Mods update can reuse a complete v1.7 import for the same game build and vehicle data format. The plugin reads the converted files directly. Keep a private backup of the original ZIP for repairs and fresh installations. Check the new release notes for compatibility before updating.
 

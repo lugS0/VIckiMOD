@@ -23,6 +23,11 @@ MOD_MANIFEST = "vodka-mod.json"
 LOGOS_TOOL = "tools/six-logos.exe"
 CATALOG_TOOL = "tools/six-catalog.exe"
 LINUX_TOOL = "tools/six-catalog"
+# These describe the generated files independently of the ZIP and tool builds.
+# Bump dataVersion for changed output semantics and dataFormat for a changed
+# reader contract. Coordinate changes with the launcher's reviewed recipes.
+CATALOG_DATA_VERSION, CATALOG_DATA_FORMAT = "1.0.0", 1
+LOGOS_DATA_VERSION, LOGOS_DATA_FORMAT = "1.7.0", 1
 LINUX = "x86_64-unknown-linux-musl"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:beta|rc)\.{NUMBER})?")
@@ -121,7 +126,8 @@ def interior_catalog(hashes):
     folder, filename = CATALOG.rsplit("/", 1)
     return {
         "id": "catalog", "name": "Interior catalog",
-        "dataVersion": "1.0.0", "dataFormat": 1, "estimatedOutputBytes": 10000000,
+        "dataVersion": CATALOG_DATA_VERSION, "dataFormat": CATALOG_DATA_FORMAT,
+        "estimatedOutputBytes": 10000000,
         "inputs": [],
         "prepare": [
             {"type": "interior-catalog", "path": CATALOG_TOOL, "sha256": hashes[CATALOG_TOOL],
@@ -136,7 +142,8 @@ def mod_manifest(version, archive_hash, hashes):
     # pins come from this exact build, never from a runtime or a reference ZIP.
     logos = {
         "id": "real-car-logos", "name": "Real Car Logos", "optional": True,
-        "dataVersion": "1.7.0", "dataFormat": 1, "estimatedOutputBytes": 3309232301,
+        "dataVersion": LOGOS_DATA_VERSION, "dataFormat": LOGOS_DATA_FORMAT,
+        "estimatedOutputBytes": 3309232301,
         "inputs": [
             {"id": "logos", "version": "1.7",
              "url": "https://github.com/robin00795/gta6-real-car-logos/releases/download/v1.7/Vrais-Logos-Voitures-1.7.zip",

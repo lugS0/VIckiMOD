@@ -89,6 +89,25 @@ class PublicTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             release.payload(self.build, "0.1.0", SHA)
 
+    def test_code_rebuilds_keep_data_keys_and_catalog_changes_are_independent(self):
+        def keys(version, pin):
+            tools = (release.LOGOS_TOOL, release.CATALOG_TOOL, release.LINUX_TOOL)
+            doc = release.mod_manifest(version, pin, dict.fromkeys(tools, pin))
+            return {
+                feature["id"]: (doc["gameBuild"], feature["dataVersion"], feature["dataFormat"],
+                                tuple(item["sha256"] for item in feature["inputs"]))
+                for component in doc["components"] for feature in component.get("features", [])
+            }
+
+        current = keys("0.1.0", "a" * 64)
+        self.assertEqual(current["real-car-logos"][:3], (setup.GAME, "1.7.0", 1))
+        self.assertEqual(current["catalog"], (setup.GAME, "1.0.0", 1, ()))
+        self.assertEqual(keys("0.2.0", "b" * 64), current)
+        with patch.object(release, "CATALOG_DATA_VERSION", "1.1.0"):
+            updated = keys("0.2.0", "b" * 64)
+        self.assertNotEqual(updated["catalog"], current["catalog"])
+        self.assertEqual(updated["real-car-logos"], current["real-car-logos"])
+
     def test_build_emits_unsigned_manifest_for_the_actual_package(self):
         version = "2.1.0-rc.2"
         files = release.payload(self.build, version, SHA)
