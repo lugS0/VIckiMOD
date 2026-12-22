@@ -33,6 +33,7 @@ use crate::title_v1021::{
 };
 
 mod clock;
+mod save_events;
 
 static ORIG_TICK_OVERTIME: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SAVE_CLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -65,6 +66,8 @@ pub struct CoreHost {
     detours: DetourManager,
     features: crate::features::InstallState,
     plugins: Vec<RegisteredPlugin>,
+    participants: Vec<save_events::Participant>,
+    validation_started: bool,
     claims: HashMap<u32, OwnershipClaim>,
     relationship: RelationshipMode,
     active_slot: String,
@@ -89,6 +92,8 @@ impl CoreHost {
             detours: DetourManager::new(),
             features: Default::default(),
             plugins: Vec::new(),
+            participants: Vec::new(),
+            validation_started: false,
             claims: HashMap::new(),
             relationship: RelationshipMode::SharedPortfolio,
             active_slot: "SARC0000".to_owned(),
@@ -157,6 +162,9 @@ impl CoreHost {
     }
 
     pub fn sync_save_slot(&mut self, data_dir: Option<&Path>) {
+        if save_events::requested() {
+            return;
+        }
         if let Some(dir) = data_dir
             && let Some((slot, _)) = discover_latest_sarc_slot(dir)
             && slot != self.active_slot
@@ -177,21 +185,23 @@ impl CoreHost {
     }
 
     pub fn switch_slot_state(&mut self, slot: &str) -> Vec<PluginVTableV1> {
-        self.pause_scripts();
-        self.active_slot = slot.to_owned();
         let path = self.sidecar_dir.join(format!("{slot}.six-mods.json"));
-        self.sidecar = SidecarSaveFile::load_or_default(&path, slot);
-        self.relationship = self.sidecar.relationship;
-        self.claims = self
-            .sidecar
-            .claims
-            .iter()
-            .map(|(&k, &v)| (k, v))
-            .collect();
+        self.install_sidecar(slot, SidecarSaveFile::load_or_default(&path, slot));
         self.plugins.iter().map(|p| p.vtable).collect()
     }
 
+    fn install_sidecar(&mut self, slot: &str, sidecar: SidecarSaveFile) {
+        self.pause_scripts();
+        slot.clone_into(&mut self.active_slot);
+        self.sidecar = sidecar;
+        self.relationship = self.sidecar.relationship;
+        self.claims = self.sidecar.claims.iter().map(|(&k, &v)| (k, v)).collect();
+    }
+
     pub fn persist_sidecar(&self) {
+        if save_events::requested() {
+            return;
+        }
         let path = self
             .sidecar_dir
             .join(format!("{}.six-mods.json", self.active_slot));
@@ -526,6 +536,14 @@ pub fn with_host<R>(f: impl FnOnce(&mut CoreHost) -> R) -> R {
 }
 
 pub fn record_frame_and_dispatch_tick(snap: &GameClockSnapshot) {
+    let _permit = if save_events::requested() {
+        let Some(permit) = save_events::tick_permit() else {
+            return;
+        };
+        Some(permit)
+    } else {
+        None
+    };
     let mut vtables: [Option<PluginVTableV1>; 8] = [None; 8];
     let mut count = 0usize;
     with_host(|h| {
@@ -545,6 +563,9 @@ pub fn record_frame_and_dispatch_tick(snap: &GameClockSnapshot) {
 }
 
 pub fn sync_save_slot_background(data_dir: Option<&Path>) {
+    if save_events::requested() {
+        return;
+    }
     let Some(dir) = data_dir else {
         return;
     };
@@ -603,6 +624,9 @@ pub fn start_watcher_thread() {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
+            if save_events::requested() {
+                return;
+            }
             let data_dir = resolve_data_dir();
             loop {
                 sync_save_slot_background(data_dir.as_deref());
@@ -647,6 +671,7 @@ fn post_save() {
 }
 
 fn pre_load() {
+    save_events::loading();
     with_host(CoreHost::pause_scripts);
 }
 
@@ -664,6 +689,9 @@ extern "system" fn hook_load_clock(save_buf: usize) -> u64 {
 }
 
 fn post_load() {
+    if save_events::requested() {
+        return;
+    }
     let data_dir = resolve_data_dir();
     sync_save_slot_background(data_dir.as_deref());
 }
@@ -675,8 +703,20 @@ pub unsafe extern "system" fn api_register_plugin(vtable: *const PluginVTableV1)
         return false;
     }
     let vt = unsafe { *vtable };
+    if save_events::requested()
+        && !vt.name_ptr.is_null()
+        && matches!(
+            unsafe { CStr::from_ptr(vt.name_ptr) }.to_bytes(),
+            b"six_interiors" | b"six_properties"
+        )
+    {
+        // These older plugins manage their own live files on slot changes.
+        save_events::reject_registration();
+        return false;
+    }
     let (ok, slot) = with_host(|h| (h.register_plugin(vt), h.active_slot.clone()));
     if ok
+        && !save_events::requested()
         && let Some(cb) = vt.on_save_slot_changed
         && let Ok(cslot) = CString::new(slot.as_str())
     {

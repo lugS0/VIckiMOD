@@ -7,6 +7,7 @@ pub mod features;
 pub mod hash;
 pub mod math;
 pub mod native_map;
+pub mod save_events;
 pub mod spatial;
 pub mod state;
 

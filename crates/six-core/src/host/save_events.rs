@@ -1,0 +1,610 @@
+//! Experimental save handoff. VODKA's inferred loads never select a live
+//! sidecar. Only an explicit validation profile can receive these writes.
+use super::{PluginVTableV1, SidecarSaveFile, with_host};
+use parking_lot::{Mutex, MutexGuard};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use six_sdk::save_events::{Restore, Snapshot, profile};
+use std::collections::BTreeMap;
+use std::ffi::{CString, c_void};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, AtomicU64, Ordering::*},
+    mpsc::{SyncSender, sync_channel},
+};
+use vodka_mod_api::{
+    GameEventV1, Host, HostV1, LOAD_OBSERVED, LOG_WARN, OK, READY, SAVE_COMMITTED, SHUTDOWN,
+    SLOT_COMMITTED, SLOT_INFERRED, SLOT_UNKNOWN,
+};
+
+const MASK: u32 = LOAD_OBSERVED | SAVE_COMMITTED;
+static QUEUE: OnceLock<SyncSender<Job>> = OnceLock::new();
+static FAILED: AtomicBool = AtomicBool::new(false);
+static WAITING_FOR_LOAD: AtomicBool = AtomicBool::new(false);
+static CLOSING: AtomicBool = AtomicBool::new(false);
+static ISSUED: AtomicU64 = AtomicU64::new(1);
+static APPLIED: AtomicU64 = AtomicU64::new(0);
+static HANDOFF: Mutex<()> = Mutex::new(());
+
+pub(super) fn requested() -> bool {
+    profile().is_some()
+}
+
+pub(super) fn tick_permit() -> Option<MutexGuard<'static, ()>> {
+    let guard = HANDOFF.try_lock()?;
+    (!FAILED.load(Acquire)
+        && !CLOSING.load(Acquire)
+        && !WAITING_FOR_LOAD.load(Acquire)
+        && ISSUED.load(Acquire) == APPLIED.load(Acquire))
+    .then_some(guard)
+}
+
+pub(super) fn loading() {
+    // Close admission immediately, even before VODKA resumes updates.
+    if requested() {
+        WAITING_FOR_LOAD.store(true, Release);
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Participant {
+    name: String,
+    restore: Restore,
+    snapshot: Snapshot,
+}
+
+/// # Safety
+/// The plugin supplies a valid v7 table and resident callbacks which
+/// synchronously copy data. The host never holds its state lock across them.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn six_core_save_plugin_v1(
+    table: *const PluginVTableV1,
+    restore: Restore,
+    snapshot: Snapshot,
+) -> bool {
+    if !requested() || table.is_null() {
+        return false;
+    }
+    let mut vt = unsafe { *table };
+    vt.on_save_slot_changed = None;
+    let registered = with_host(|h| {
+        if h.validation_started || !h.register_plugin(vt) {
+            return false;
+        }
+        let name = h.plugins.last().unwrap().name.clone();
+        h.participants.push(Participant {
+            name,
+            restore,
+            snapshot,
+        });
+        true
+    });
+    if !registered {
+        reject_registration();
+    }
+    registered
+}
+
+pub(super) fn reject_registration() {
+    FAILED.store(true, Release);
+    with_host(|h| {
+        h.log(
+            0,
+            "save validation paused: incompatible or late plugin registration",
+        )
+    });
+}
+
+/// # Safety
+/// The Windows loader supplies its immutable process-lifetime host table.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn vodka_plugin_init_v1(raw: *const HostV1) -> bool {
+    if !requested() {
+        return true;
+    }
+    let Ok(host) = (unsafe { Host::from_raw(raw) }) else {
+        return false;
+    };
+    let mut token = 0;
+    let subscribed = host.lifecycle().is_ok_and(|service| unsafe {
+        (service.subscribe)(
+            host.context(),
+            READY | SHUTDOWN,
+            Some(lifecycle),
+            raw.cast_mut().cast(),
+            &mut token,
+        ) == OK
+            && token != 0
+    });
+    if !subscribed {
+        FAILED.store(true, Release);
+        host.log(
+            LOG_WARN,
+            "Six save validation paused: lifecycle unavailable",
+        );
+    }
+    true
+}
+
+unsafe extern "system" fn lifecycle(raw: *mut c_void, kind: u32) {
+    if kind == SHUTDOWN {
+        CLOSING.store(true, Release);
+        if let Some(queue) = QUEUE.get() {
+            let _ = queue.try_send(Job::Stop);
+        }
+        return;
+    }
+    if CLOSING.load(Acquire) || kind != READY || QUEUE.get().is_some() {
+        return;
+    }
+    let Ok(host) = (unsafe { Host::from_raw(raw.cast()) }) else {
+        return;
+    };
+    if let Err(reason) = start(&host) {
+        FAILED.store(true, Release);
+        host.log(LOG_WARN, reason);
+    }
+}
+
+fn profile_dir(root: &Path, name: &str) -> Result<PathBuf, &'static str> {
+    if name.is_empty()
+        || name.len() > 48
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return Err("Six save validation paused: invalid profile name");
+    }
+    Ok(root.join("save-validation").join(format!("profile-{name}")))
+}
+
+fn start(host: &Host<'_>) -> Result<(), &'static str> {
+    let service = host
+        .game_events()
+        .map_err(|_| "Six save validation paused: no game events")?;
+    if service.capabilities & MASK != MASK {
+        return Err("Six save validation paused: missing event capabilities");
+    }
+    let root = with_host(|h| h.mods_root.join("six_mods"));
+    let dir = profile_dir(&root, profile().unwrap_or_default())?;
+    let (tx, rx) = sync_channel(64);
+    QUEUE
+        .set(tx)
+        .map_err(|_| "Duplicate Six save validation registration")?;
+    let mut token = 0;
+    if unsafe {
+        (service.subscribe)(
+            host.context(),
+            MASK,
+            Some(observe),
+            std::ptr::null_mut(),
+            &mut token,
+        )
+    } != OK
+        || token == 0
+    {
+        return Err("Six save validation paused: subscription failed");
+    }
+    std::thread::Builder::new()
+        .name("six-save-validation".into())
+        .spawn(move || {
+            let mut session = Session::default();
+            while let Ok(job) = rx.recv() {
+                let Job::Observe(ticket, event) = job else {
+                    if matches!(job, Job::Invalid) {
+                        with_host(|h| h.log(0, "save validation paused: invalid event"));
+                    }
+                    break;
+                };
+                let _exclusive = HANDOFF.lock();
+                if CLOSING.load(Acquire) {
+                    break;
+                }
+                if FAILED.load(Acquire) || process(&mut session, &dir, event).is_err() {
+                    FAILED.store(true, Release);
+                    with_host(|h| h.log(0, &format!(
+                        "save validation paused at {:?} generation={} update={} (check event continuity, profile and snapshots)",
+                        event.kind, event.generation, event.sequence
+                    )));
+                    break;
+                }
+                if session.active.is_some() {
+                    APPLIED.store(ticket, Release);
+                }
+            }
+        })
+        .map_err(|_| "Six save validation paused: worker unavailable")?;
+    Ok(())
+}
+
+enum Job {
+    Observe(u64, Event),
+    Stop,
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Event {
+    sequence: u64,
+    generation: u64,
+    scope: u64,
+    name: [u8; 8],
+    kind: Kind,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Unknown,
+    Load,
+    Save,
+}
+
+impl Event {
+    fn parse(e: &GameEventV1) -> Option<Self> {
+        if e.sequence == 0 || e.generation == 0 || e.reserved != 0 {
+            return None;
+        }
+        let kind = match (e.kind, e.slot_state) {
+            (LOAD_OBSERVED, SLOT_UNKNOWN) if e.scope == 0 && e.slot == [0; 8] => Kind::Unknown,
+            (LOAD_OBSERVED, SLOT_INFERRED) => Kind::Load,
+            (SAVE_COMMITTED, SLOT_COMMITTED) => Kind::Save,
+            _ => return None,
+        };
+        if kind != Kind::Unknown
+            && (e.scope == 0
+                || !e.slot.starts_with(b"SARC")
+                || !e.slot[4..].iter().all(u8::is_ascii_digit))
+        {
+            return None;
+        }
+        Some(Self {
+            sequence: e.sequence,
+            generation: e.generation,
+            scope: e.scope,
+            name: e.slot,
+            kind,
+        })
+    }
+}
+
+// No host locks, plugin callbacks, allocation or disk I/O on VODKA's update thread.
+unsafe extern "system" fn observe(_: *mut c_void, raw: *const GameEventV1) {
+    if FAILED.load(Acquire) || CLOSING.load(Acquire) {
+        return;
+    }
+    let ticket = ISSUED.fetch_add(1, AcqRel) + 1;
+    let event = unsafe { GameEventV1::from_raw(raw) }
+        .ok()
+        .and_then(Event::parse);
+    if event.is_some_and(|e| e.kind != Kind::Save) {
+        WAITING_FOR_LOAD.store(false, Release);
+    }
+    if let (Some(event), Some(queue)) = (event, QUEUE.get())
+        && queue.try_send(Job::Observe(ticket, event)).is_ok()
+    {
+        return;
+    }
+    FAILED.store(true, Release);
+    if let Some(queue) = QUEUE.get() {
+        let _ = queue.try_send(Job::Invalid);
+    }
+}
+
+#[derive(Default)]
+struct Session {
+    sequence: u64,
+    generation: u64,
+    scope: Option<u64>,
+    active: Option<[u8; 8]>,
+}
+
+impl Session {
+    fn accept(&mut self, event: Event) -> Result<bool, ()> {
+        if event.sequence < self.sequence
+            || self
+                .scope
+                .is_some_and(|s| event.scope != 0 && s != event.scope)
+        {
+            return Err(());
+        }
+        self.sequence = event.sequence;
+        if event.scope != 0 {
+            self.scope = Some(event.scope);
+        }
+        if event.kind == Kind::Save {
+            // A write may arrive before the first usable load. Never invent
+            // a source from its destination or from slot zero.
+            if self.generation != 0 && event.generation != self.generation {
+                return Err(());
+            }
+            return Ok(self.active.is_some());
+        }
+        if (self.generation != 0 && self.generation.checked_add(1) != Some(event.generation))
+            || (event.kind == Kind::Load && self.active.is_some())
+        {
+            return Err(());
+        }
+        self.generation = event.generation;
+        self.active = (event.kind == Kind::Load).then_some(event.name);
+        Ok(true)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Bundle {
+    core: SidecarSaveFile,
+    plugins: BTreeMap<String, Value>,
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, ()> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| ()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+impl Bundle {
+    fn read(dir: &Path, name: &str) -> Result<Self, ()> {
+        let loaded = read_json::<Self>(&dir.join(format!("{name}.validation.json")))?;
+        let bundle = if let Some(bundle) = loaded {
+            bundle
+        } else {
+            // Optional copies of old files seed a disposable test profile.
+            let core = read_json(&dir.join(format!("{name}.six-mods.json")))?
+                .unwrap_or_else(|| SidecarSaveFile::new(name));
+            let mut plugins = BTreeMap::new();
+            for key in ["interiors", "properties"] {
+                if let Some(value) = read_json(&dir.join(format!("{name}.{key}.json")))? {
+                    plugins.insert(format!("six_{key}"), value);
+                }
+            }
+            Self { core, plugins }
+        };
+        if bundle.core.slot_name != name || bundle.core.schema_version != 1 {
+            return Err(());
+        }
+        Ok(bundle)
+    }
+
+    fn write(&self, dir: &Path) -> Result<(), ()> {
+        six_sdk::state::write_json_atomic(
+            &dir.join(format!("{}.validation.json", self.core.slot_name)),
+            self,
+        )
+        .map_err(|_| ())
+    }
+
+    fn capture(&mut self, participants: &[Participant]) -> Result<(), ()> {
+        unsafe extern "system" fn receive(ctx: *mut c_void, data: *const u8, len: usize) -> bool {
+            if data.is_null() || len == 0 {
+                return false;
+            }
+            let result = unsafe { &mut *ctx.cast::<Option<Value>>() };
+            if result.is_some() {
+                return false;
+            }
+            *result = serde_json::from_slice(unsafe { std::slice::from_raw_parts(data, len) }).ok();
+            result.is_some()
+        }
+        for plugin in participants {
+            let mut value: Option<Value> = None;
+            if !unsafe { (plugin.snapshot)(receive, (&raw mut value).cast()) } {
+                return Err(());
+            }
+            self.plugins.insert(plugin.name.clone(), value.ok_or(())?);
+        }
+        Ok(())
+    }
+}
+
+fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
+    if !session.accept(event)? || event.kind == Kind::Unknown {
+        return Ok(());
+    }
+    let name = std::str::from_utf8(&event.name).map_err(|_| ())?;
+    let mut bundle = Bundle::read(dir, name)?;
+    if event.kind == Kind::Save {
+        let (core, participants) = with_host(|h| (h.sidecar.clone(), h.participants.clone()));
+        if Some(core.slot_name.as_bytes()) != session.active.as_ref().map(|s| s.as_slice()) {
+            return Err(());
+        }
+        bundle.core = core;
+        bundle.core.slot_name = name.to_owned();
+        bundle.capture(&participants)?;
+        if FAILED.load(Acquire) || CLOSING.load(Acquire) {
+            return Err(());
+        }
+        bundle.write(dir)?;
+        with_host(|h| {
+            h.log(
+                2,
+                &format!(
+                    "save validation committed {name} generation={}",
+                    event.generation
+                ),
+            )
+        });
+    } else {
+        let slot = CString::new(name).map_err(|_| ())?;
+        let (plugins, participants) = with_host(|h| {
+            h.validation_started = true;
+            h.install_sidecar(name, bundle.core);
+            (
+                h.plugins.iter().map(|p| p.vtable).collect::<Vec<_>>(),
+                h.participants.clone(),
+            )
+        });
+        for participant in participants {
+            let bytes = bundle
+                .plugins
+                .get(&participant.name)
+                .map(serde_json::to_vec)
+                .transpose()
+                .map_err(|_| ())?
+                .unwrap_or_default();
+            if !unsafe { (participant.restore)(slot.as_ptr(), bytes.as_ptr(), bytes.len()) } {
+                return Err(());
+            }
+        }
+        for vt in plugins {
+            if let Some(cb) = vt.on_save_slot_changed {
+                unsafe { cb(vt.user_data, slot.as_ptr()) };
+            }
+        }
+        with_host(|h| {
+            h.log(
+                2,
+                &format!(
+                    "save validation loaded {name} generation={}",
+                    event.generation
+                ),
+            )
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOAD: Event = Event {
+        sequence: 10,
+        generation: 3,
+        scope: 11,
+        name: *b"SARC0002",
+        kind: Kind::Load,
+    };
+    const SAVE: Event = Event {
+        name: *b"SARC0003",
+        kind: Kind::Save,
+        ..LOAD
+    };
+    const UNKNOWN: Event = Event {
+        scope: 0,
+        generation: 4,
+        name: [0; 8],
+        kind: Kind::Unknown,
+        ..LOAD
+    };
+
+    #[test]
+    fn late_snapshot_and_repeated_writes_do_not_retarget_the_load() {
+        let mut session = Session::default();
+        assert!(!session.accept(SAVE).unwrap());
+        assert!(session.accept(LOAD).unwrap());
+        for _ in 0..2 {
+            assert!(session.accept(SAVE).unwrap());
+            assert_eq!(session.active, Some(LOAD.name));
+        }
+        session.accept(UNKNOWN).unwrap();
+        assert!(
+            !session
+                .accept(Event {
+                    generation: 4,
+                    ..SAVE
+                })
+                .unwrap()
+        );
+        assert!(session.active.is_none());
+        assert!(
+            session
+                .accept(Event {
+                    generation: 5,
+                    ..LOAD
+                })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn reject_regressions_resync_gaps_and_cross_profile_writes() {
+        for invalid in [
+            Event { scope: 12, ..SAVE },
+            Event {
+                sequence: 9,
+                ..SAVE
+            },
+            Event {
+                generation: 2,
+                ..SAVE
+            },
+            Event {
+                generation: 5,
+                ..UNKNOWN
+            },
+            Event {
+                generation: 4,
+                ..LOAD
+            },
+            LOAD,
+        ] {
+            let mut session = Session::default();
+            session.accept(LOAD).unwrap();
+            assert!(session.accept(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn reject_malformed_kinds_and_unsafe_slot_names() {
+        let mut e = GameEventV1 {
+            size: size_of::<GameEventV1>() as u32,
+            kind: SAVE_COMMITTED,
+            sequence: 1,
+            generation: 1,
+            scope: 1,
+            slot_state: SLOT_COMMITTED,
+            reserved: 0,
+            slot: *b"SARC0015",
+        };
+        assert_eq!(Event::parse(&e).unwrap().kind, Kind::Save);
+        e.slot_state = SLOT_INFERRED;
+        assert!(Event::parse(&e).is_none());
+        e.kind = LOAD_OBSERVED;
+        for name in [*b"SARC../1", *b"sarc0001", *b"SARC001x", [0; 8]] {
+            e.slot = name;
+            assert!(Event::parse(&e).is_none());
+        }
+        e.slot_state = SLOT_UNKNOWN;
+        assert!(Event::parse(&e).is_none());
+        e.scope = 0;
+        assert_eq!(Event::parse(&e).unwrap().kind, Kind::Unknown);
+        e.reserved = 1;
+        assert!(Event::parse(&e).is_none());
+    }
+
+    #[test]
+    fn validation_profiles_are_single_components() {
+        for name in ["", "..", "a/b", "a.b", "C:", "a b", &"a".repeat(49)] {
+            assert!(profile_dir(Path::new("root"), name).is_err());
+        }
+        assert_eq!(
+            profile_dir(Path::new("root"), "test_1-A").unwrap(),
+            Path::new("root/save-validation/profile-test_1-A")
+        );
+    }
+
+    #[test]
+    fn malformed_or_mismatched_snapshots_do_not_fall_back_to_seed_files() {
+        let root = std::env::temp_dir().join(format!("six-bundle-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("SARC0002.validation.json");
+        let mut b = Bundle::read(&root, "SARC0002").unwrap();
+        b.core
+            .save_atomic(&root.join("SARC0002.six-mods.json"))
+            .unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        assert!(Bundle::read(&root, "SARC0002").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        b.core.slot_name = "SARC0004".into();
+        std::fs::write(&path, serde_json::to_vec(&b).unwrap()).unwrap();
+        assert!(Bundle::read(&root, "SARC0002").is_err());
+        b.core.slot_name = "SARC0002".into();
+        b.core.schema_version = 2;
+        b.write(&root).unwrap();
+        assert!(Bundle::read(&root, "SARC0002").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

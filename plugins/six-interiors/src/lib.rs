@@ -40,6 +40,7 @@ struct PluginState {
     gameplay: GameplayController,
     mods_dir: PathBuf,
     active_slot: String,
+    validation: bool,
     inspector_path: PathBuf,
     last_plan: FramePlan,
     last_pos: Vec3,
@@ -273,6 +274,7 @@ unsafe extern "system" fn on_tick(
             GameplayEffect::CreditDirtyCash(amt) => {
                 unsafe { (st.api.credit_wallet)(active_actor as u8, amt, 0) };
             }
+            GameplayEffect::PersistSaves if st.validation => {}
             GameplayEffect::PersistSaves => {
                 SAVE_DIRTY.store(true, Ordering::Release);
                 if let Some(t) = MAINT_THREAD.get() {
@@ -314,10 +316,39 @@ fn log_save_error(api: &SixCoreApiV1, reason: &str) {
     unsafe { (api.log_message)(1, msg.as_ptr().cast(), msg.len()) };
 }
 
-unsafe extern "system" fn on_save_slot_changed(
-    _user_data: *mut c_void,
-    slot_ptr: *const c_char,
-) {
+// Called only by the validation worker with gameplay ticks paused.
+unsafe extern "system" fn restore_validation(
+    slot: *const c_char,
+    data: *const u8,
+    len: usize,
+) -> bool {
+    let Some(value) = (unsafe { six_sdk::save_events::decode(data, len) }) else {
+        return false;
+    };
+    let mut guard = STATE.lock();
+    let Some(st) = guard.as_mut() else {
+        return false;
+    };
+    st.active_slot = unsafe { std::ffi::CStr::from_ptr(slot) }
+        .to_string_lossy()
+        .into_owned();
+    st.gameplay.reset_for_save(value);
+    st.watched_actions.clear();
+    true
+}
+
+unsafe extern "system" fn snapshot_validation(
+    emit: six_sdk::save_events::Emit,
+    ctx: *mut c_void,
+) -> bool {
+    let guard = STATE.lock();
+    let Some(st) = guard.as_ref() else {
+        return false;
+    };
+    unsafe { six_sdk::save_events::encode(&st.gameplay.save_records, emit, ctx) }
+}
+
+unsafe extern "system" fn on_save_slot_changed(_user_data: *mut c_void, slot_ptr: *const c_char) {
     if slot_ptr.is_null() {
         return;
     }
@@ -358,7 +389,9 @@ unsafe extern "system" fn on_shutdown(_user_data: *mut c_void) {
         if let Some(publish) = st.publish_map {
             unsafe { publish(std::ptr::null(), 0, 0, false) };
         }
-        if let Err(reason) = st.gameplay.save_sidecar(&save_path(st)) {
+        if !st.validation
+            && let Err(reason) = st.gameplay.save_sidecar(&save_path(st))
+        {
             log_save_error(st.api, &reason);
         }
     }
@@ -379,7 +412,7 @@ fn maintenance_thread_main() {
                 let guard = STATE.lock();
                 guard
                     .as_ref()
-                    .filter(|_| SAVE_DIRTY.swap(false, Ordering::AcqRel))
+                    .filter(|st| !st.validation && SAVE_DIRTY.swap(false, Ordering::AcqRel))
                     .map(|st| (st.api, save_path(st), st.gameplay.save_records.clone()))
             };
             if let Some((api, path, records)) = save_job {
@@ -470,6 +503,13 @@ fn init_plugin() {
         Err(_) => return,
     };
 
+    let register_validation = six_sdk::save_events::registration();
+    let validation = six_sdk::save_events::profile().is_some();
+    if validation && register_validation.is_none() {
+        let message = b"save validation requires a matching six_core.dll";
+        unsafe { (api.log_message)(0, message.as_ptr().cast(), message.len()) };
+        return;
+    }
     let mods_dir = unsafe { resolve_six_mods_dir(api) };
     let cat_path = mods_dir.join("catalog/generated/interiors_catalog.json");
     let ov_dir = mods_dir.join("catalog/overrides");
@@ -490,7 +530,9 @@ fn init_plugin() {
     let mut gameplay = GameplayController::default();
     gameplay.map_debug = publish_map.is_some();
     let save_path = mods_dir.join("saves/SARC0000.interiors.json");
-    gameplay.save_records = GameplayController::load_sidecar(&save_path);
+    if !validation {
+        gameplay.save_records = GameplayController::load_sidecar(&save_path);
+    }
 
     {
         let mut guard = STATE.lock();
@@ -500,7 +542,12 @@ fn init_plugin() {
             gameplay,
             trace_regions: map_debug,
             mods_dir,
-            active_slot: "SARC0000".to_owned(),
+            active_slot: if validation {
+                String::new()
+            } else {
+                "SARC0000".to_owned()
+            },
+            validation,
             inspector_path,
             last_plan: FramePlan::default(),
             last_pos: Vec3::ZERO,
@@ -524,7 +571,14 @@ fn init_plugin() {
         on_save_slot_changed: Some(on_save_slot_changed),
         on_shutdown: Some(on_shutdown),
     };
-    unsafe { (api.register_plugin)(&vtable) };
+    if let Some(register) = register_validation {
+        if !unsafe { register(&vtable, restore_validation, snapshot_validation) } {
+            let message = b"save validation registration failed";
+            unsafe { (api.log_message)(0, message.as_ptr().cast(), message.len()) };
+        }
+    } else {
+        unsafe { (api.register_plugin)(&vtable) };
+    }
 }
 
 #[cfg(not(test))]

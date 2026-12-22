@@ -17,9 +17,13 @@ The last command builds a fresh release target and writes Core and nine plugin Z
 
 For manual setup, verify the checksum, extract the archive and follow [installation](installation.md). An offline build needs the pinned toolchain and cached dependencies. Use `cargo fetch --locked` while connected, then set `$env:CARGO_NET_OFFLINE = 'true'` if needed.
 
-## Check the Six Vehicles host integration
+## Check the Windows host integration
 
-The Windows plugin uses the [VODKA Rust SDK](https://github.com/lugS0/six-vodka/tree/2962150f47a5554fd54ed92001febf4919317df5/crates/vodka-mod-api) at the exact Git revision in [its manifest](../plugins/six-vehicles/Cargo.toml). Cargo fetches the public repository on the first build. Cache it with `cargo fetch --locked` before working offline. The SDK is a build dependency of the Windows plugin. No extra DLL is needed. The native Linux importer has no host callbacks.
+Six Core and the Windows build of Six Vehicles use the [VODKA Rust SDK](https://github.com/lugS0/six-vodka/tree/3ec350dea502284d25043616a10c12eb47c181a6/crates/vodka-mod-api) at the exact Git revision in [the workspace manifest](../Cargo.toml). Cargo fetches the public repository on the first build. Cache it with `cargo fetch --locked` before working offline. No extra DLL is needed. The native Linux importer has no host callbacks.
+
+See [save validation](save-validation.md) to exercise Six Core, Interiors and Properties together with synthetic VODKA events.
+
+### Six Vehicles
 
 Run `cargo test --locked -p six-vehicles --lib host::tests::host_profiles` on Windows. The [test](../plugins/six-vehicles/src/host/tests.rs) uses a fresh process for each profile to cover a legacy loader, missing services, defaults, custom switches, invalid input and all providers off. It verifies provider selection, subscription and offer counts without game assets.
 

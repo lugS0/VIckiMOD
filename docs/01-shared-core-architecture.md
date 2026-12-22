@@ -41,7 +41,7 @@
 3. **Active-Mission & Cutscene Authority Detector**
    - Monitors active story mission / cutscene state and automatically yields door locks, `CMloEntitySet` overrides, and NPC spawns whenever Rockstar's scripts claim an interior.
 4. **`JSAV` v3 Save-Slot Tracker & Sidecar Persistence**
-   - Tracks the active save slot (`SARC0000`–`SARC0015`) and manages per-slot sidecar JSON state (discovered interiors, looted rooms, cracked safes, forced locks, cooldown timers, and interior heat—and later owned properties).
+   - By default Core estimates the active slot from the most recently modified SARC container. It keeps a sidecar per slot for wallets, ownership claims and interior state. Interiors and Properties also manage their own files. The [save validation mode](save-validation.md) tests event-based loading and saving in a separate directory.
 5. **Native RAGE UI Bridge + D3D12 Dev Inspector Overlay**
    - **Player-Facing UI:** Bridges RAGE's native context prompts (auto-matching PC keycaps and controller glyphs from `KEYMAP-ACTIONS.md`), native lockpick/safe minigames, and HUD location banners.
    - **Dev-Only UI:** Provides a lightweight D3D12 overlay reserved strictly for the **In-Game Dev Inspector** (and temporary fallbacks while a specific native UI hook is still being reversed).

@@ -48,6 +48,7 @@ struct PluginState {
     watched_actions: Vec<WatchedActionV1>,
     sidecar_dir: PathBuf,
     active_slot: String,
+    validation: bool,
 }
 
 static STATE: Mutex<Option<PluginState>> = Mutex::new(None);
@@ -305,7 +306,7 @@ unsafe extern "system" fn on_tick(
             }
         }
     }
-    if persist_needed {
+    if persist_needed && !st.validation {
         save_sidecar_atomic(&st.sidecar_dir, &st.active_slot, &st.sidecar);
         unsafe { (api.persist_sidecar_now)() };
     }
@@ -347,10 +348,44 @@ unsafe extern "system" fn on_tick(
     }
 }
 
-unsafe extern "system" fn on_save_slot_changed(
-    _user_data: *mut c_void,
-    slot_ptr: *const c_char,
-) {
+// Called only by the validation worker with gameplay ticks paused.
+unsafe extern "system" fn restore_validation(
+    slot: *const c_char,
+    data: *const u8,
+    len: usize,
+) -> bool {
+    let Some(value) = (unsafe { six_sdk::save_events::decode(data, len) }) else {
+        return false;
+    };
+    let mut guard = STATE.lock();
+    let Some(st) = guard.as_mut() else {
+        return false;
+    };
+    st.active_slot = unsafe { std::ffi::CStr::from_ptr(slot) }
+        .to_string_lossy()
+        .into_owned();
+    st.sidecar = value;
+    if !st.sidecar.market.flags.buckme_unlocked {
+        st.sidecar.market.flags.buckme_unlocked = ProgressionFlags::live_default().buckme_unlocked;
+    }
+    st.gameplay = PropertyGameplay::default();
+    st.watched_actions.clear();
+    sync_owned_claims_to_core(st.api, &st.catalog, &st.sidecar.market);
+    true
+}
+
+unsafe extern "system" fn snapshot_validation(
+    emit: six_sdk::save_events::Emit,
+    ctx: *mut c_void,
+) -> bool {
+    let guard = STATE.lock();
+    let Some(st) = guard.as_ref() else {
+        return false;
+    };
+    unsafe { six_sdk::save_events::encode(&st.sidecar, emit, ctx) }
+}
+
+unsafe extern "system" fn on_save_slot_changed(_user_data: *mut c_void, slot_ptr: *const c_char) {
     if slot_ptr.is_null() {
         return;
     }
@@ -372,7 +407,9 @@ unsafe extern "system" fn on_save_slot_changed(
 
 unsafe extern "system" fn on_shutdown(_user_data: *mut c_void) {
     let mut guard = STATE.lock();
-    if let Some(st) = guard.as_ref() {
+    if let Some(st) = guard.as_ref()
+        && !st.validation
+    {
         save_sidecar_atomic(&st.sidecar_dir, &st.active_slot, &st.sidecar);
     }
     *guard = None;
@@ -386,11 +423,23 @@ fn init_plugin() {
         Ok(api) => api,
         Err(_) => return,
     };
+    let register_validation = six_sdk::save_events::registration();
+    let validation = six_sdk::save_events::profile().is_some();
+    if validation && register_validation.is_none() {
+        let message = b"save validation requires a matching six_core.dll";
+        unsafe { (api.log_message)(0, message.as_ptr().cast(), message.len()) };
+        return;
+    }
     let mods_dir = unsafe { resolve_six_mods_dir(api) };
     let catalog = load_catalog(&mods_dir);
     let sidecar_dir = mods_dir.join("saves");
-    let sidecar = load_sidecar(&sidecar_dir, "SARC0000");
-    sync_owned_claims_to_core(api, &catalog, &sidecar.market);
+    let sidecar = if validation {
+        PropertiesSidecar::default()
+    } else {
+        let sidecar = load_sidecar(&sidecar_dir, "SARC0000");
+        sync_owned_claims_to_core(api, &catalog, &sidecar.market);
+        sidecar
+    };
 
     {
         let mut guard = STATE.lock();
@@ -401,7 +450,12 @@ fn init_plugin() {
             gameplay: PropertyGameplay::default(),
             watched_actions: Vec::new(),
             sidecar_dir,
-            active_slot: "SARC0000".to_owned(),
+            active_slot: if validation {
+                String::new()
+            } else {
+                "SARC0000".to_owned()
+            },
+            validation,
         });
     }
 
@@ -413,7 +467,14 @@ fn init_plugin() {
         on_save_slot_changed: Some(on_save_slot_changed),
         on_shutdown: Some(on_shutdown),
     };
-    unsafe { (api.register_plugin)(&vtable) };
+    if let Some(register) = register_validation {
+        if !unsafe { register(&vtable, restore_validation, snapshot_validation) } {
+            let message = b"save validation registration failed";
+            unsafe { (api.log_message)(0, message.as_ptr().cast(), message.len()) };
+        }
+    } else {
+        unsafe { (api.register_plugin)(&vtable) };
+    }
 }
 
 #[cfg(not(test))]
