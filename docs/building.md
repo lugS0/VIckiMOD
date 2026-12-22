@@ -107,3 +107,16 @@ python -I -B scripts/pack_six_mods.py --friends
 The first command recreates the staged local ZIP. The other two use the [complete v1.7 import](07-optional-plugins.md#full-v17-import-without-driving) with the matching vehicle list. They write private bundles to the parent workspace's `dist/friends/`. The importer profile defaults to the sibling `vodka-runtime/mods/six_mods/`. Use `--release` to override the local `target/Vrais-Logos-Voitures-1.7.zip` credits source. The combined bundle also requires a matching mod-free Lean VODKA share and checksum in the parent `dist/`. Keep these outputs private.
 
 [Release process](releasing.md) · [Back to Six Mods](../README.md)
+
+## Check clock ownership with Six VODKA
+
+Run `cargo test --locked -p six-core --lib -- host::clock::` for [ownership and callback tests](../crates/six-core/src/host/clock.rs). The private `six_core_clock_v1` handshake keeps the plugin ABI at v7. Core still samples the clock, dispatches plugin ticks, pauses scripts before loading and saves its sidecar. The handshake does not identify the active save.
+
+Use a disposable profile and restart between checks. Load one `six_core.dll` at startup. Check `mods/six_mods/logs/six_core.log` alongside the runtime log.
+
+- With the optional weather fix off, expect Core's ordinary clock detour count. Two sites cover save and load. A third supplies overtime ticks only if the primary bridge is unavailable.
+- With `LARP_WEATHER_FIX=1` and compatible builds, expect VODKA to report all eleven weather sites installed, then Core to report `VODKA owns clock detours` and either `CheatsUpdate` or `overtime fallback`. Check for a single tick stream, sidecar updates after saving and script pauses during reload.
+- If installation fails cleanly, Core uses the ordinary checks. When pairing this Core with an older runtime, keep the weather fix off to avoid competing for the same sites. A newer runtime skips the optional fix if an older Core needs the sites.
+- With `SIX_CORE_NO_HOOKS=1`, Core installs no hooks and receives no clock notifications. A successful weather install alone gives no evidence of Core callbacks.
+
+Run both weather settings separately on Windows and through Proton before claiming gameplay compatibility.

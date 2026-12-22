@@ -72,7 +72,7 @@ pub unsafe fn read_in_image<T: Copy>(base: usize, image_size: usize, rva: usize)
     Some(unsafe { std::ptr::read_unaligned((base + rva) as *const T) })
 }
 
-fn validate_title_pe(base: usize) -> Option<usize> {
+fn image_pe_size(base: usize) -> Option<usize> {
     let mz = peek_bytes(base, 0x40)?;
     if &mz[0..2] != b"MZ" {
         return None;
@@ -89,6 +89,11 @@ fn validate_title_pe(base: usize) -> Option<usize> {
     if size_of_image < MIN_TITLE_IMAGE_SIZE {
         return None;
     }
+    Some(size_of_image)
+}
+
+fn validate_title_pe(base: usize) -> Option<usize> {
+    let size_of_image = image_pe_size(base)?;
     if size_of_image > crate::title_v1021::RVA_SAVE_CLOCK + 16 {
         let sig = peek_bytes(
             base + crate::title_v1021::RVA_SAVE_CLOCK,
@@ -101,9 +106,7 @@ fn validate_title_pe(base: usize) -> Option<usize> {
     Some(size_of_image)
 }
 
-/// Scans virtual memory for the mapped `game_scarlett_master.exe` (`>= 64 MiB`),
-/// skipping `vodka.exe` and unrelated runtime DLLs. Returns `(base, size_of_image)`.
-pub fn find_mapped_title_image() -> Option<(usize, usize)> {
+fn prepared_title_base() -> usize {
     const TITLE_IMG_W: &[u16] = &[
         b'l' as u16, b'a' as u16, b'r' as u16, b'p' as u16, b'-' as u16, b'i' as u16,
         b'm' as u16, b'a' as u16, b'g' as u16, b'e' as u16, b'-' as u16, b'b' as u16,
@@ -112,7 +115,21 @@ pub fn find_mapped_title_image() -> Option<(usize, usize)> {
         b'7' as u16, b'7' as u16, b'f' as u16, b'.' as u16, b'd' as u16, b'l' as u16,
         b'l' as u16, 0,
     ];
-    let fast = unsafe { GetModuleHandleW(TITLE_IMG_W.as_ptr()) } as usize;
+    unsafe { GetModuleHandleW(TITLE_IMG_W.as_ptr()) as usize }
+}
+
+/// The clock-save entry is already detoured after VODKA's weather install.
+/// Only accept the exact prepared module for this build, never a scan hit.
+pub(crate) fn vodka_title_image() -> Option<(usize, usize)> {
+    let base = prepared_title_base();
+    let size = image_pe_size(base)?;
+    (size == 0x0B06_D000).then_some((base, size))
+}
+
+/// Scans virtual memory for the mapped `game_scarlett_master.exe` (`>= 64 MiB`),
+/// skipping `vodka.exe` and unrelated runtime DLLs. Returns `(base, size_of_image)`.
+pub fn find_mapped_title_image() -> Option<(usize, usize)> {
+    let fast = prepared_title_base();
     if fast != 0
         && let Some(size_of_image) = validate_title_pe(fast)
     {

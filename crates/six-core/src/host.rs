@@ -26,11 +26,13 @@ use crate::game_thread::{
     install_bridge_state, last_probe, live_player_vehicle, live_wanted_level,
     poll_vehicle_spawn_result, poll_watched_actions, request_vehicle_spawn, submit_world_ui,
 };
-use crate::memory::{DetourManager, DetourSpec, find_mapped_title_image};
+use crate::memory::{DetourManager, DetourSpec};
 use crate::title_v1021::{
     ENTRY_LOAD_CLOCK, ENTRY_SAVE_CLOCK, ENTRY_TICK_OVERTIME, RVA_LOAD_CLOCK, RVA_SAVE_CLOCK,
     RVA_TICK_OVERTIME, read_clock_snapshot, read_clock_snapshot_fast,
 };
+
+mod clock;
 
 static ORIG_TICK_OVERTIME: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SAVE_CLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -201,6 +203,12 @@ impl CoreHost {
     }
 
     pub fn attach_title_with_size(&mut self, base: usize, image_size: usize, install_hooks: bool) {
+        if let Some(owner) = clock::CLOCK.claim(base, image_size) {
+            self.attach(base, image_size, install_hooks, owner);
+        }
+    }
+
+    fn attach(&mut self, base: usize, image_size: usize, install_hooks: bool, owner: clock::Owner) {
         self.title_base = base;
         self.title_size = image_size;
         FAST_TITLE_BASE.store(base, Ordering::Release);
@@ -248,6 +256,37 @@ impl CoreHost {
             }
         }
 
+        if owner == clock::Owner::Core {
+            self.install_clock_detours(base, cheats_hooked);
+        } else {
+            let tick = if cheats_hooked {
+                "CheatsUpdate"
+            } else {
+                "overtime fallback"
+            };
+            self.log(2, &format!("VODKA owns clock detours, tick via {tick}"));
+            clock::CLOCK.activate(cheats_hooked);
+        }
+        let scripts = if cheats_hooked {
+            crate::script_context::install(&mut self.detours, base, image_size)
+        } else {
+            Err("game-thread bridge unavailable".to_owned())
+        };
+        if cheats_hooked && image_size == 0x0B06_D000 {
+            self.features.ready = true;
+            self.features.scripts = scripts.is_ok();
+            self.refresh_features();
+        }
+        match scripts.and_then(|()| crate::native_map::AreaPublisher::new(base, image_size)) {
+            Ok(publisher) => self.map_areas = Some(publisher),
+            Err(reason) => {
+                crate::native_map::disable();
+                self.log(1, &format!("native map areas unavailable: {reason}"));
+            }
+        }
+    }
+
+    fn install_clock_detours(&mut self, base: usize, cheats_hooked: bool) {
         let save_spec = DetourSpec {
             name: "weather_clock_save",
             target: base + RVA_SAVE_CLOCK,
@@ -284,23 +323,6 @@ impl CoreHost {
         match self.detours.install_all_atomic(&specs) {
             Ok(n) => self.log(2, &format!("installed {n}/{total} v1.0.2.1 clock detours atomically")),
             Err(e) => self.log(1, &format!("clock detours skipped (safe fallback): {e}")),
-        }
-        let scripts = if cheats_hooked {
-            crate::script_context::install(&mut self.detours, base, image_size)
-        } else {
-            Err("game-thread bridge unavailable".to_owned())
-        };
-        if cheats_hooked && image_size == 0x0B06_D000 {
-            self.features.ready = true;
-            self.features.scripts = scripts.is_ok();
-            self.refresh_features();
-        }
-        match scripts.and_then(|()| crate::native_map::AreaPublisher::new(base, image_size)) {
-            Ok(publisher) => self.map_areas = Some(publisher),
-            Err(reason) => {
-                crate::native_map::disable();
-                self.log(1, &format!("native map areas unavailable: {reason}"));
-            }
         }
     }
 
@@ -559,10 +581,11 @@ pub fn start_watcher_thread() {
                 crate::native_map::disable();
             }
             loop {
-                if let Some((base, size)) = find_mapped_title_image()
+                if let Some((base, size)) = clock::CLOCK.title_image()
                     && read_clock_snapshot_fast(base, size).is_some()
+                    && let Some(owner) = clock::CLOCK.claim(base, size)
                 {
-                    with_host(|h| h.attach_title_with_size(base, size, !no_hooks));
+                    with_host(|h| h.attach(base, size, !no_hooks, owner));
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
@@ -575,12 +598,18 @@ pub fn start_watcher_thread() {
         });
 }
 
-extern "system" fn hook_tick_overtime(type_idx: u32, dur_sec: f32, persist_after: u8) {
+extern "system" fn hook_tick_overtime(allow_complete: u8) -> u8 {
     let orig = ORIG_TICK_OVERTIME.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: extern "system" fn(u32, f32, u8) = unsafe { std::mem::transmute(orig) };
-        f(type_idx, dur_sec, persist_after);
+    if orig == 0 {
+        return 0;
     }
+    let f: extern "system" fn(u8) -> u8 = unsafe { std::mem::transmute(orig) };
+    let ret = f(allow_complete);
+    post_overtime();
+    ret
+}
+
+fn post_overtime() {
     let (base, size) = fast_title_image();
     let snap = read_clock_snapshot_fast(base, size);
     if let Some(snap) = snap {
@@ -596,12 +625,20 @@ extern "system" fn hook_save_clock(save_buf: usize) -> i64 {
     } else {
         0
     };
-    with_host(|h| h.persist_sidecar());
+    post_save();
     ret
 }
 
-extern "system" fn hook_load_clock(save_buf: usize) -> u64 {
+fn post_save() {
+    with_host(|h| h.persist_sidecar());
+}
+
+fn pre_load() {
     with_host(CoreHost::pause_scripts);
+}
+
+extern "system" fn hook_load_clock(save_buf: usize) -> u64 {
+    pre_load();
     let orig = ORIG_LOAD_CLOCK.load(Ordering::Acquire);
     let ret = if orig != 0 {
         let f: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(orig) };
@@ -609,9 +646,13 @@ extern "system" fn hook_load_clock(save_buf: usize) -> u64 {
     } else {
         0
     };
+    post_load();
+    ret
+}
+
+fn post_load() {
     let data_dir = resolve_data_dir();
     sync_save_slot_background(data_dir.as_deref());
-    ret
 }
 
 /// # Safety
