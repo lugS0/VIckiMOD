@@ -11,6 +11,7 @@
 
 ## Developer validation
 
+- [SDK compatibility, feature status and offline checks](sdk-readiness.md)
 - [Phase 7 roadmap and evidence rules](phase-7.md)
 - [Playground, MCP and isolated experiments](playground.md)
 - [Inventory and equipped containers](inventory-api.md)

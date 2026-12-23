@@ -23,12 +23,16 @@ impl Play {
         }
         match act {
             Action::Weedpreview | Action::Billspreview => self.tests.act(act, f),
-            Action::Placecase | Action::Placeloose => {
-                self.sites
-                    .place_test(self.api, f, matches!(act, Action::Placecase))
+            Action::Placecase | Action::Placeloose | Action::Placeapproach => {
+                self.sites.place_test(self.api, f, act)
             }
             Action::Approachsite => self.sites.approach(self.api, f),
             Action::Inspectsite => self.sites.inspect_test(self.api, f),
+            Action::Lookleft => look::request(1),
+            Action::Lookright => look::request(2),
+            Action::Lookup => look::request(3),
+            Action::Lookdown => look::request(4),
+            Action::Collectsite => self.sites.collect_test(f),
             Action::Addunit | Action::Removeunit => self
                 .collection
                 .automate(f, matches!(act, Action::Removeunit)),

@@ -1,7 +1,27 @@
 //! Shared SDK for `six_core.dll` and modular `six-mods` `.asi` plugins.
 
+// Compile the examples consumers actually see, without embedding the guides in plugins.
+#[cfg(doctest)]
+mod guides {
+    #[doc = include_str!("../../../docs/additive-assets.md")]
+    mod assets {}
+    #[doc = include_str!("../../../docs/inventory-api.md")]
+    mod inventory {}
+    #[doc = include_str!("../../../docs/native-economy.md")]
+    mod economy {}
+    #[doc = include_str!("../../../docs/native-map-areas.md")]
+    mod map {}
+    #[doc = include_str!("../../../docs/nearby.md")]
+    mod nearby {}
+    #[doc = include_str!("../../../docs/payment-api.md")]
+    mod payment {}
+    #[doc = include_str!("../../../docs/world-loot.md")]
+    mod loot {}
+}
+
 pub mod abi;
 pub mod accounts;
+pub mod assets;
 pub mod cash;
 pub mod catalog;
 pub mod coop;

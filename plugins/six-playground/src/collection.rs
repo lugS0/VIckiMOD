@@ -91,7 +91,7 @@ fn slot_name(slot: u32) -> &'static str {
         _ => "Auto",
     }
 }
-fn reason(code: u32) -> Option<&'static str> {
+pub(super) fn reason(code: u32) -> Option<&'static str> {
     Some(match code {
         NO_EQUIPMENT => "Equip a bag in free roam",
         INCOMPLETE => "Equipment slots or inventory identities incomplete",

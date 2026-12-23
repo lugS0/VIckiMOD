@@ -7,6 +7,7 @@ use six_sdk::{
     save_events,
 };
 use std::{ffi::c_char, sync::LazyLock};
+mod managed;
 const CHANNEL: u32 = 0xec00_0007;
 const INVENTORY: u32 = 0xec00_0008;
 const CASE: &str = "playground.case";
@@ -279,6 +280,9 @@ struct Temporary {
     plan: Site,
     actor: u8,
     created: Instant,
+    collection: Collection,
+    result: &'static str,
+    reason: &'static str,
 }
 
 fn approach_point(player: Vec3, point: Vec3) -> Option<Vec3> {
@@ -293,6 +297,8 @@ fn approach_point(player: Vec3, point: Vec3) -> Option<Vec3> {
 #[derive(Default)]
 pub(super) struct Lab {
     temporary: Option<Temporary>,
+    minute: Option<u64>,
+    position: Option<Vec3>,
     approached: bool,
     registry: Option<&'static ApiV1>,
     row: usize,
@@ -343,19 +349,50 @@ impl Lab {
             .or_else(|| SAVED.lock().site.clone())
     }
     pub(super) fn remove_test(&mut self, api: &SixCoreApiV1) -> &'static str {
+        if self
+            .temporary
+            .as_ref()
+            .is_some_and(|t| t.collection.state() == CollectionState::Submitted)
+        {
+            return "Waiting for inventory report";
+        }
         if self.temporary.take().is_some() {
             self.hide(api);
             self.message = "Test site cleared";
         }
         "Test site cleared"
     }
-    pub(super) fn place_test(&mut self, api: &SixCoreApiV1, f: Frame, case: bool) -> &'static str {
+    pub(super) fn place_test(
+        &mut self,
+        api: &SixCoreApiV1,
+        f: Frame,
+        action: Action,
+    ) -> &'static str {
+        let (case, distance) = match action {
+            Action::Placecase => (true, 2.),
+            Action::Placeapproach if !self.approached => (true, 3.5),
+            Action::Placeapproach => return "Approach already requested this session",
+            Action::Placeloose => (false, 2.),
+            _ => return "Unsupported placement",
+        };
         if !self.loaded || RESTORED.load(Acquire) {
             return "Waiting for a loaded validation save";
         }
-        let Ok(plan) = make(if case { 2 } else { 0 }, 0, 1, f.ahead(2.)) else {
+        let collectible = !case && collection_enabled();
+        let selected = if collectible {
+            managed::candidate(
+                f.actor,
+                six_sdk::loot_spawn::trial::bags().map(|b| (b.inspect)()),
+            )
+        } else {
+            0
+        };
+        let Ok(mut plan) = make(if case { 2 } else { 0 }, selected, 1, f.ahead(distance)) else {
             return "Invalid placement";
         };
+        if collectible {
+            plan.respawn = Some(60);
+        }
         if self.native_id(&plan).is_none() {
             return "Missing or incompatible definition";
         }
@@ -364,6 +401,9 @@ impl Lab {
             plan,
             actor: f.actor,
             created: Instant::now(),
+            collection: Collection::default(),
+            result: "idle",
+            reason: "",
         });
         self.message = "Test site placed";
         self.message
@@ -521,7 +561,9 @@ impl Lab {
         let minute = epoch_seconds
             .and_then(|s| u64::try_from(s).ok())
             .map(|s| s / 60);
-        let (stage, stage_changed, dormant) = {
+        self.minute = minute;
+        self.position = f.map(|player| player.position);
+        let (stage, stage_changed, mut dormant) = {
             let mut saved = SAVED.lock();
             let Saved { site, collection } = &mut *saved;
             let old = collection.state();
@@ -562,9 +604,43 @@ impl Lab {
                     }),
             )
         };
+        if let Some(t) = self.temporary.as_mut() {
+            let eligible = !switched
+                && !restored
+                && !RESTORED.load(Acquire)
+                && !input.inspector_open
+                && !input.f10_menu_open
+                && !another_station
+                && !world::active()
+                && native != world::UNCERTAIN
+                && t.created.elapsed() < Duration::from_secs(60)
+                && self.near
+                && f.is_some_and(|p| {
+                    p.actor == t.actor
+                        && experiments::safe(p)
+                        && (p.position - t.plan.position).length() <= 2.5
+                });
+            if t.advance(eligible, minute) {
+                self.message = t.reason;
+                changed = true;
+            }
+            dormant = matches!(
+                t.collection.state(),
+                CollectionState::Submitted | CollectionState::Locked
+            ) || t.plan.collected_at.is_some()
+                && minute.is_none_or(|m| !t.plan.available(m));
+        }
         // Loot Lab also sees the Core trial. Only our matching sequence
         // can keep the placement prompt active while that service is busy.
-        let busy = busy && !matches!(stage, CollectionState::Checking | CollectionState::Ready(_));
+        let current_stage = self
+            .temporary
+            .as_ref()
+            .map_or(stage, |t| t.collection.state());
+        let busy = busy
+            && !matches!(
+                current_stage,
+                CollectionState::Checking | CollectionState::Ready(_)
+            );
         if self.temporary.as_ref().is_some_and(|t| {
             switched
                 || restored
@@ -634,7 +710,7 @@ impl Lab {
         }
         self.active = active;
         let site = self.current_site();
-        if world::active() || dormant && self.temporary.is_none() {
+        if world::active() || dormant {
             self.hide(api);
         } else if !busy && let (Some(f), Some(s)) = (f, &site) {
             if (f.position - s.position).length() <= 60. {
@@ -739,13 +815,41 @@ impl Lab {
     }
     pub fn armed(&self) -> bool {
         self.armed.is_some()
+            || self.temporary.as_ref().is_some_and(|t| {
+                matches!(
+                    t.collection.state(),
+                    CollectionState::Checking
+                        | CollectionState::Ready(_)
+                        | CollectionState::Submitted
+                )
+            })
             || matches!(
                 SAVED.lock().collection.state(),
                 CollectionState::Checking | CollectionState::Ready(_) | CollectionState::Submitted
             )
     }
     pub fn evidence(&self) -> Option<Value> {
-        enabled().then(||json!({"site":self.current_site(),"collection":SAVED.lock().collection.state(),"collection_enabled":collection_enabled(),"temporary":self.temporary.is_some(),"approach_used":self.approached,"state":self.message,"native":world::text(self.native),"last_target":self.last_target,"watching":self.watching,"marker":self.station.is_some(),"in_range":self.near,"inspections":self.inspections,"last_inspection":self.last_inspection,"registry":self.registry.is_some(),"label":host::case_label(),"loaded":self.loaded}))
+        if !enabled() {
+            return None;
+        }
+        let site = self.current_site();
+        let temp = self.temporary.as_ref();
+        let stage = temp.map_or_else(|| SAVED.lock().collection.state(), |t| t.collection.state());
+        let distance = self
+            .position
+            .zip(site.as_ref())
+            .map(|(p, s)| (p - s.position).length());
+        Some(json!({
+            "site":site, "collection":stage, "collection_enabled":collection_enabled(),
+            "temporary":temp.is_some(), "approach_used":self.approached, "state":self.message,
+            "collection_result":temp.map(|t|t.result), "collection_reason":temp.map(|t|t.reason),
+            "distance_m":distance, "radius_m":2.5, "game_minute":self.minute,
+            "respawn_in_minutes":site.as_ref().and_then(|s| managed::respawn(s,self.minute)),
+            "native":world::text(self.native), "last_target":self.last_target,
+            "watching":self.watching, "marker":self.station.is_some(), "in_range":self.near,
+            "inspections":self.inspections, "last_inspection":self.last_inspection,
+            "registry":self.registry.is_some(), "label":host::case_label(), "loaded":self.loaded
+        }))
     }
 }
 

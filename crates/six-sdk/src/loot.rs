@@ -1,6 +1,7 @@
 //! Read-only observations. These values must never authorize gameplay rewards.
 pub mod discovery;
 pub mod inventory;
+pub mod nearby;
 pub const OTHER: u32 = 0;
 pub const JEWELRY: u32 = 1;
 pub const MARKED_BILLS: u32 = 2;

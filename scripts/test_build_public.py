@@ -63,7 +63,8 @@ class PublicTests(ReleaseFixture):
         return argparse.Namespace(**(defaults | changes))
 
     def test_public_archive_has_only_reviewed_inputs(self):
-        for name in ("personal.asi", "logos.pak", "settings.json", "six_core.pdb", "vodka.exe"):
+        for name in ("personal.asi", "logos.pak", "settings.json", "six_core.pdb", "vodka.exe",
+                     "six_playground.dll", "six_permit.dll", "dev_map.enabled"):
             (self.build / name).write_bytes(b"private")
         payload = release.payload(self.build, "0.1.0", SHA)
         expected = {

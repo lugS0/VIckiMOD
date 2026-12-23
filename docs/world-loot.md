@@ -85,12 +85,13 @@ In a **copied validation profile**, opt in with `SIX_SITE_COLLECTION_TEST=1`
 alongside the content and inventory test flags. This uses the game's loot
 control at a marker and the same limited inventory service as Loot Lab. The
 operation can change a save. It shares the single addition allowed in a process
-with Loot Lab and the automation runner. Keep this switch off when testing
-those other paths.
+with Loot Lab and the automation runner. Choose one addition path per launch.
 
 1. Equip a bag and stand outdoors in free roam with no wanted level. Place a
    **new loose stack of one unit**. Existing plans, mixed and empty cases,
-   custom items, larger stacks and temporary MCP sites remain inspection-only.
+   custom items and larger stacks remain inspection-only. Temporary MCP
+   placements accept inspection from the player and require a dedicated
+   command for collection.
 2. Close F11, approach within 2.5 metres and press the loot action to review
    the item. Wait for the prompt naming bag A or B. A declined route gives
    no item. Open a menu to abandon an unconfirmed quote.
@@ -113,6 +114,37 @@ result after confirmation keeps it locked. A snapshot taken during submission
 also restores locked. No native request, identifier or delayed retry travels
 across a load. Inspect the cloned profile before continuing with a different
 save. There is no compensating debit.
+
+### Managed station trial
+
+Use `SIX_SITE_COLLECTION_TEST=1` in a managed Playground launch on a cloned
+save. Leave the menus closed and stand still outdoors with an equipped bag
+that already contains at least one supported item.
+
+1. `placeloose` creates a temporary plan about two metres ahead, separate from
+   the saved placement. The trial prefers an item already in a verified bag.
+   If none is available, it places an inspection sample of Weed.
+2. Wait for `world_loot.in_range`. Compare `distance_m` with `radius_m`. A
+   missing distance means the current position or placement is unavailable.
+3. `collectsite` requests one addition. The same SDK station logic used by
+   the loot button checks the route, waits for a review tick, confirms the
+   quote and verifies the receipt. The managed test also requires an existing
+   stack in the actual destination. It refuses saved sites and containers.
+4. Read `world_loot.collection_result` and `collection_reason`. Only
+   `confirmed` with a new `site.collected_at` means the stack was credited.
+   `reviewing` and `submitted` are pending. On `refused` inspect the reason.
+   On `locked` stop the trial. Compare both bags with the prior snapshot.
+5. `respawn_in_minutes` counts down from the collection time using
+   `game_minute`. Zero means the delay has elapsed. The temporary plan expires
+   after 60 **real seconds** and can disappear before 60 **game minutes**
+   pass. Use a saved station for a longer respawn test.
+6. `clearsite` removes the temporary plan once the request settles and
+   reveals the original placement. This does not undo inventory changes.
+   A separate `removeunit` test can request removal of the verified addition
+   if the same actor, stack, route and quantities are still available.
+
+No physical bag is spawned by this sequence. A physical preview alone
+provides no collection evidence.
 
 ## One-session validation
 
@@ -146,7 +178,7 @@ The bridge's inventory view includes `inventory_tree`, `world_loot` and
 the separate `pickup` trial. Use `native_world_preview` in Core's log
 to compare requested items, resolved definitions, object detection and
 cleanup. The bridge can request a temporary bag model through a dedicated
-action. Managed inventory tests are separate from the station.
+action. Inventory-only trials and the managed station share Core's limits.
 
 The preview checks for one exact definition using the title resolver and
 the returned key. For named candidates it checks both lowercase and original

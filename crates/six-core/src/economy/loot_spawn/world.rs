@@ -57,6 +57,8 @@ struct Live {
 }
 #[derive(Default)]
 struct State {
+    observed: Option<(Instant, catalog::Recipe)>,
+    recipe: Option<catalog::Recipe>,
     stage: u32,
     serial: usize,
     request: Option<Request>,
@@ -78,6 +80,8 @@ impl State {
         ));
         self.stage = stage;
         if !matches!(stage, WAITING | VISIBLE | PLACED | REMOVING) {
+            self.observed = None;
+            self.recipe = None;
             self.request = None;
             self.live = None;
             self.next = None;
@@ -290,6 +294,7 @@ fn service(ctx: &Context, key: usize) {
             removal: None,
         };
         s.live = Some(live);
+        s.recipe = Some(recipe);
         s.change(PLACED, &detail);
         monitor(ctx, &mut s, live, q, now);
     });
@@ -317,6 +322,7 @@ fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) 
         return;
     }
     let object = unsafe { call_native(ctx.base + OBJECT, &l.handle)[0] == 1 };
+    s.observed = s.recipe.filter(|_| object).map(|r| (now, r));
     if object {
         // 0x59AC28D resolves the associated object only once it streams in.
         unsafe {
@@ -351,6 +357,30 @@ fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) 
     }
 }
 
+// Presence is sampled by the existing owner-only monitor. The position and
+// optional model are creation arguments. Never publish its pickup handle.
+pub(in crate::economy) fn observed(
+    epoch: u64,
+    revision: u64,
+    now: Instant,
+) -> Option<six_sdk::loot::nearby::Entry> {
+    let s = STATE.try_lock()?;
+    let q = s.request?;
+    let (at, recipe) = s.observed?;
+    let age = now.checked_duration_since(at)?;
+    (s.stage == VISIBLE
+        && q.epoch == epoch
+        && q.revision == revision
+        && age < Duration::from_millis(750))
+    .then_some(six_sdk::loot::nearby::Entry {
+        kind: six_sdk::loot::nearby::PREVIEW,
+        definition: recipe.key,
+        model: recipe.model,
+        position: q.point,
+        age_ms: age.as_millis() as u32,
+        has_inventory: 0,
+    })
+}
 extern "system" fn request(item: u32, at: Vec3) -> bool {
     host::economy_current()
         && STATE

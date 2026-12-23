@@ -40,8 +40,14 @@ class Packaging(unittest.TestCase):
         for name in pack.PUBLIC:
             self.put(name, b"public")
         self.put(pack.SUMS, pack.manifest({p: pack.digest(b"public") for p in pack.PUBLIC}))
+        # A staged validation profile can have developer plugins in either directory.
+        for folder in ("mods", "optional"):
+            for plugin in ("six_playground", "six_permit"):
+                name = f"{folder}/{plugin}.asi"
+                self.assertNotIn(name, pack.PUBLIC)
+                self.put(name, b"developer only")
         for name in ("vehicle-textures.six", "vehicle-assets/catalog.json", "saves/local.json",
-                     "logs/test.txt", "vehicles.json", "logos.pak"):
+                     "logs/test.txt", "vehicles.json", "logos.pak", "dev_map.enabled"):
             self.put(pack.DATA + name, b"private")
         self.assertEqual(set(pack.public_files(self.root)), pack.PUBLIC)
         self.put("mods/six_vehicles.asi", b"changed")

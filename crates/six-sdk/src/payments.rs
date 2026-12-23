@@ -145,10 +145,30 @@ pub struct Checkout {
 impl Checkout {
     #[cfg(windows)]
     pub fn resolve() -> Option<Self> {
+        Self::from_services(accounts::resolve()?, buckme::requests(), cash::resolve())
+    }
+
+    /// Use resident service tables or inject deterministic test doubles.
+    /// Registration and authorization still belong to the service provider.
+    pub fn from_services(
+        accounts: &'static accounts::AccountsApiV1,
+        checking: Option<&'static buckme::RequestsV1>,
+        cash: Option<&'static cash::CashApiV1>,
+    ) -> Option<Self> {
+        if accounts.version != 1
+            || (accounts.size as usize) < size_of::<accounts::AccountsApiV1>()
+            || checking.is_some_and(|v| {
+                v.version != 1 || (v.size as usize) < size_of::<buckme::RequestsV1>()
+            })
+            || cash
+                .is_some_and(|v| v.version != 1 || (v.size as usize) < size_of::<cash::CashApiV1>())
+        {
+            return None;
+        }
         Some(Self {
-            accounts: accounts::resolve()?,
-            checking: buckme::requests(),
-            cash: cash::resolve(),
+            accounts,
+            checking,
+            cash,
             orders: BTreeMap::new(),
         })
     }

@@ -51,9 +51,9 @@ macro_rules! bind {
     };
 }
 
-pub(super) mod bank;
 #[path = "loot_spawn/award.rs"]
 pub(super) mod award;
+pub(super) mod bank;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Change(i64);
 pub(super) const MAX_CHANGE: i64 = 100;
@@ -261,9 +261,10 @@ pub(super) unsafe fn read(
     ped: [u64; 2],
     queries: Queries,
     out: &mut Snapshot,
-    enabled: bool,
-    trace: bool,
+    probe: super::Probe,
+    carried: &mut Vec<six_sdk::loot::nearby::Entry>,
 ) {
+    let (enabled, trace) = (probe.writes, probe.trace);
     unsafe {
         // The ready check uses this same storage selector on 1.0.2.1.
         let select = bind!(
@@ -339,17 +340,32 @@ pub(super) unsafe fn read(
             }
             out.contents.push(c);
         };
-        if let Carried::Object {
-            model,
-            inventory: Some(id),
-        } = out.carried
+        let mut first = None;
+        if let Carried::Object { model, inventory } = out.carried
+            && (inventory.is_some() || probe.nearby)
         {
             let [a, b, ..] = call_native(base + queries.first_carried, &ped);
             let handle = [a, b];
-            let same = a != 0
-                && call_native(base + queries.is_object, &handle)[0] == 1
-                && call_native(base + queries.object_inventory, &handle)[0] as u32 == id;
-            inspect(model, id, same.then_some(handle));
+            let same = a != 0 && call_native(base + queries.is_object, &handle)[0] == 1;
+            let verified = same
+                && inventory.is_some_and(|id| {
+                    call_native(base + queries.object_inventory, &handle)[0] as u32 == id
+                });
+            if let Some(id) = inventory {
+                inspect(model, id, verified.then_some(handle));
+            }
+            if probe.nearby && same && call_native(base + queries.model, &handle)[0] == model {
+                first = Some(handle);
+                carried.push(super::nearby::object(base, handle, model, verified));
+            }
+        } else if probe.nearby
+            && let Carried::Other { model } = out.carried
+        {
+            carried.push(six_sdk::loot::nearby::Entry {
+                kind: six_sdk::loot::nearby::CARRIED_OTHER,
+                model,
+                ..Default::default()
+            });
         }
         if out.filled_slots < 2 {
             return;
@@ -384,14 +400,17 @@ pub(super) unsafe fn read(
                 continue;
             }
             let id = call_native(base + queries.object_inventory, &handle)[0] as u32;
-            if !matches!(id, 0 | u32::MAX)
-                && call_native(base + queries.valid, &[id.into()])[0] == 1
-            {
-                inspect(
-                    call_native(base + queries.model, &handle)[0],
-                    id,
-                    Some(handle),
-                );
+            let valid = !matches!(id, 0 | u32::MAX)
+                && call_native(base + queries.valid, &[id.into()])[0] == 1;
+            let observe = probe.nearby && Some(handle) != first && carried.len() < 6;
+            if valid || observe {
+                let model = call_native(base + queries.model, &handle)[0];
+                if valid {
+                    inspect(model, id, Some(handle));
+                }
+                if observe {
+                    carried.push(super::nearby::object(base, handle, model, valid));
+                }
             }
         }
     }

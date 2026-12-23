@@ -306,6 +306,7 @@ struct Note {
     scalar: Option<u32>,
     entity_tag: Option<u64>,
     model: Option<u64>,
+    position: Option<six_sdk::math::Vec3>,
     fields: Option<[u32; 5]>,
     result: Option<i32>,
 }
@@ -329,6 +330,14 @@ fn fields(kind: Kind, args: usize) -> Option<[u32; 5]> {
     Some(values)
 }
 
+fn position(kind: Kind, count: i32, args: usize) -> Option<six_sdk::math::Vec3> {
+    if count >= 3 && matches!(kind, CreateObject | Pickup) {
+        read::<six_sdk::math::Vec3>(args, 8).filter(|p| six_sdk::loot::nearby::valid(*p))
+    } else {
+        None
+    }
+}
+
 impl Note {
     fn start(ctx: usize, site: &'static Site) -> Option<Self> {
         // Negative counts select the title's alternate dispatch path.
@@ -345,6 +354,13 @@ impl Note {
         };
         Some(Self {
             epoch: super::super::accounts::epoch(),
+            // The 1.0.2.1 object and pickup handlers copy the packed
+            // vector at args + 8. Never retain or query a returned handle.
+            position: if super::super::nearby::enabled() {
+                position(site.kind, count, args)
+            } else {
+                None
+            },
             at: Instant::now(),
             revision: crate::host::economy_revision(),
             site,
@@ -498,6 +514,9 @@ pub(super) fn drain(now: Instant, logs: &mut Vec<String>, links: &mut Vec<super:
                 }
             }
             if let Some(request) = request {
+                if let Some(pos) = n.position {
+                    super::super::nearby::record(n.at, n.epoch, n.revision, pos, n.model, n.scalar);
+                }
                 let _ = super::tracker::world_request(now, n.at, n.epoch, n.revision, request);
             }
         }
@@ -520,6 +539,22 @@ pub(super) fn drain(now: Instant, logs: &mut Vec<String>, links: &mut Vec<super:
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_spawn_positions_require_the_whole_vector() {
+        let mut args = [17u32, 0, 1f32.to_bits(), 2f32.to_bits(), 3f32.to_bits(), 0];
+        let p = args.as_ptr() as usize;
+        std::hint::black_box(&args);
+        for site in [&SITES[0], &SITES[15], &SITES[16]] {
+            assert_eq!(
+                position(site.kind, 3, p),
+                Some(six_sdk::math::Vec3::new(1., 2., 3.))
+            );
+            assert!(position(site.kind, 2, p).is_none());
+        }
+        args[2] = f32::NAN.to_bits();
+        std::hint::black_box(&args);
+        assert!(position(Pickup, 3, p).is_none());
+    }
     #[test]
     fn loot_spawn_tag_compares_both_handle_cells() {
         let key = std::hash::RandomState::new();

@@ -74,3 +74,47 @@ an arbitrary plugin effect atomic.
 Use `ledger.proof(order)` for diagnostics. It can return a historical receipt
 after invalidation. The phone can still display Unknown. For supported test
 amounts and native confirmation details see [native economy](native-economy.md).
+
+## Playable developer example
+
+The [parking permit example](../examples/payment-permit/src/lib.rs) sells a
+personal marker for **$1 from shared checking**. Each protagonist can hold
+one permit. It has no access to property records and never stores a vehicle
+or changes ownership. The example has its own Cargo workspace and is excluded
+from standard plugin builds and packages.
+
+From the Six Mods repository, run the following commands on Windows.
+
+```powershell
+cargo test --locked --manifest-path examples/payment-permit/Cargo.toml
+cargo build --locked --manifest-path examples/payment-permit/Cargo.toml
+```
+
+The [offline tests](../examples/payment-permit/src/tests.rs) inject synthetic
+Core tables into the real SDK checkout and pass saved components through
+the SDK's synchronous encoder and decoder. No live session is needed.
+
+For a separate manual validation run, close the game and use only the copied
+7d Playground profile. Put the built `examples/payment-permit/target/debug/six_permit.dll`
+in its validation mods folder as `six_permit.asi`. Set
+`SIX_PAYMENT_PERMIT_TEST=1` for that launch alone. The
+[host adapter](../examples/payment-permit/src/host.rs) checks the dedicated
+executable, session, data and mod directories as well as synchronized saves.
+The regular installation cannot activate the example. Keep the BuckMe
+validation switch enabled and start with an unused debit allowance.
+
+1. In outdoor free roam on foot, face a clear spot two metres ahead.
+   Open **F11 → Mods → Parking** and press Enter to request a permit.
+2. Open **Money → BuckMe** within 30 seconds. Check the signed amount and
+   merchant. Leave the preview to cancel or press Enter to spend $1.
+3. After confirmation, close F11. Approach the marker and use **Check permit**
+   to receive a native notification. The marker appears within 60 metres for
+   its owner. The Parking tab shows distance.
+4. A normal game save captures the permit. Restoring an earlier slot restores
+   that slot's state. A snapshot taken while a request is pending records
+   `Unresolved` for that character. Loading it cannot issue a debit, grant a
+   permit or submit a replacement order. Keep that slot for diagnostics and
+   use an earlier clean test save to continue.
+
+The in-game procedure is a validation plan. Offline tests cannot prove that
+the native marker renders or the checking app displays the merchant name.

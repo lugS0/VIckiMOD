@@ -5,6 +5,7 @@ mod collection;
 mod experiments;
 mod host;
 mod lab;
+mod look;
 mod observations;
 mod payment;
 mod sites;
@@ -155,9 +156,15 @@ impl Play {
             Action::Weedpreview
             | Action::Billspreview
             | Action::Previewclear
+            | Action::Placeapproach
             | Action::Placecase
             | Action::Placeloose
             | Action::Inspectsite
+            | Action::Lookleft
+            | Action::Lookright
+            | Action::Lookup
+            | Action::Lookdown
+            | Action::Collectsite
             | Action::Clearsite
             | Action::Approachsite
             | Action::Addunit
@@ -435,7 +442,18 @@ impl Play {
             self.tests
                 .evidence(self.busy(), self.payments.merchants(), self.automation);
         diagnostics["input_blocked"] = json!(self.menus_open);
-        if current.is_some() {
+        if let Some(f) = current {
+            if self.automation {
+                diagnostics["nearby"] = json!(six_sdk::loot::nearby::observe(
+                    f.position,
+                    u32::from(f.actor)
+                ));
+                diagnostics["camera"] = json!({
+                    "ticket":look::pulse(0),
+                    "space":"director_local",
+                    "position":six_sdk::loot::nearby::camera(),
+                });
+            }
             diagnostics["interactions"] = observations::interactions();
         }
         let sample = Sample {

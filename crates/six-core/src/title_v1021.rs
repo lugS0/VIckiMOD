@@ -126,7 +126,7 @@ pub fn read_clock_snapshot_fast(title_base: usize, image_size: usize) -> Option<
     })
 }
 
-/// Reads the live gameplay camera/director world position from `v1.0.2.1` memory,
+/// Reads the gameplay director translation in its local coordinate space from `v1.0.2.1` memory,
 /// validating the gameplay director vtable and Leonida world coordinate bounds.
 pub fn read_gameplay_camera_pos(title_base: usize) -> Option<Vec3> {
     if title_base == 0 {

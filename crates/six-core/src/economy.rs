@@ -15,6 +15,7 @@ pub(crate) fn managed_playground() -> bool {
 }
 pub(crate) mod loot_spawn;
 mod native;
+mod nearby;
 mod storage;
 use crate::{
     host::with_host,
@@ -305,6 +306,7 @@ impl Trace {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Probe {
+    nearby: bool,
     queries: Option<Queries>,
     trace: bool,
     writes: bool,
@@ -337,6 +339,10 @@ impl Probe {
                     .all(|&at| manager_load(at, &image[at..at + 7]))
         });
         (trace || queries.is_some()).then(|| Self {
+            nearby: trace
+                && queries.is_some()
+                && managed_playground()
+                && nearby::configure(natives, image),
             queries,
             trace,
             writes: trace && inspector::validation().is_some(),
@@ -376,6 +382,7 @@ impl Probe {
             h.economy_subject()
                 .map(|(actor, slot)| (actor, slot.to_owned()))
         });
+        let mut carried = Vec::new();
         let mut obs = subject.map(|(actor, slot)| {
             let result = self.queries.ok_or("unsupported_build").and_then(|q| {
                 let manager = peek_val::<usize>(base + MANAGER)
@@ -393,7 +400,7 @@ impl Probe {
                     call_native(base + rva, args)
                 })?;
                 unsafe {
-                    native::read(base, manager, ped, q, &mut snap, self.writes, self.trace);
+                    native::read(base, manager, ped, q, &mut snap, self, &mut carried);
                 }
                 Ok(snap)
             });
@@ -415,6 +422,9 @@ impl Probe {
         }
         storage::discovery::publish(now, revision, epoch, obs.as_ref());
         let (records, preview, summary) = events::drain(now, revision, epoch, obs.as_ref());
+        if self.nearby {
+            nearby::publish(now, epoch, revision, obs.as_ref(), carried);
+        }
         let evidence = evidence::observe(now, obs.as_ref(), revision, preview, summary);
         if self.writes {
             loot_spawn::sample(now, obs.as_ref(), revision, epoch, base);
