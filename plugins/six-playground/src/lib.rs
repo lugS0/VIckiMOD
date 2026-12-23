@@ -145,6 +145,9 @@ impl Play {
         }
     }
     fn action(&mut self, act: Action, f: Frame) -> &'static str {
+        if self.sites.physical_active() && matches!(act, Action::Mark | Action::Bagpreview) {
+            return "Finish physical loot first";
+        }
         match act {
             Action::Ping => "pong",
             Action::Survey | Action::Bagpreview => {
@@ -164,6 +167,11 @@ impl Play {
             | Action::Lookright
             | Action::Lookup
             | Action::Lookdown
+            | Action::Spawnprop
+            | Action::Spawnbag
+            | Action::Inspectprop
+            | Action::Collectprop
+            | Action::Clearprop
             | Action::Collectsite
             | Action::Clearsite
             | Action::Approachsite
@@ -220,7 +228,7 @@ impl Play {
             || self.payments.in_progress()
             || self.demo.busy()
             || self.sites.armed()
-            || six_sdk::loot_spawn::world::active()
+            || self.sites.physical_busy()
             || self.station.is_some()
             || self
                 .economy
@@ -441,6 +449,7 @@ impl Play {
         let mut diagnostics =
             self.tests
                 .evidence(self.busy(), self.payments.merchants(), self.automation);
+        diagnostics["physical"] = self.sites.physical_evidence(self.automation);
         diagnostics["input_blocked"] = json!(self.menus_open);
         if let Some(f) = current {
             if self.automation {

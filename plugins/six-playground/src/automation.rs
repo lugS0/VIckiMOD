@@ -7,6 +7,22 @@ impl Play {
         if !self.automation {
             return "Playground automation disabled";
         }
+        if matches!(act, Action::Clearprop) {
+            return self.sites.clear_physical(self.api);
+        }
+        if self.sites.physical_active()
+            && !matches!(
+                act,
+                Action::Inspectprop
+                    | Action::Collectprop
+                    | Action::Lookleft
+                    | Action::Lookright
+                    | Action::Lookup
+                    | Action::Lookdown
+            )
+        {
+            return "Finish physical loot first";
+        }
         // Removal must also work while the corresponding preview is busy.
         if matches!(act, Action::Previewclear) {
             self.tests.clear();
@@ -22,6 +38,14 @@ impl Play {
             return "Wait for idle outdoor free roam";
         }
         match act {
+            Action::Spawnprop | Action::Spawnbag => {
+                self.sites
+                    .spawn_physical(self.api, f, matches!(act, Action::Spawnbag))
+            }
+            Action::Inspectprop | Action::Collectprop => {
+                self.sites
+                    .use_physical(self.api, f, matches!(act, Action::Collectprop))
+            }
             Action::Weedpreview | Action::Billspreview => self.tests.act(act, f),
             Action::Placecase | Action::Placeloose | Action::Placeapproach => {
                 self.sites.place_test(self.api, f, act)

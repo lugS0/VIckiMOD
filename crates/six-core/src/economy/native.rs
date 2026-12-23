@@ -53,6 +53,8 @@ macro_rules! bind {
 
 #[path = "loot_spawn/award.rs"]
 pub(super) mod award;
+#[path = "loot_spawn/preflight.rs"]
+pub(in crate::economy) mod preflight;
 pub(super) mod bank;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Change(i64);

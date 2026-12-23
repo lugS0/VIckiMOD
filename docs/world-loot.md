@@ -9,7 +9,8 @@ as the implementation of a site or as proof that a native pickup worked.
 |---|---|---|
 | [Inventory discovery](../crates/six-sdk/src/loot/discovery.rs) | Observe equipment, children, item and slot IDs, parent relationships and counts. | Which empty entries can accept contents, capacity rules and routing for additional container types. |
 | [Content registry and sites](../crates/six-sdk/src/loot_spawn/content.rs) | Share Six item and container definitions, validate contents, restore placements, track collection and game-time respawn. | Native item registration and binding to the title's inventory, icons and models. |
-| [Native visual probe](../crates/six-sdk/src/loot_spawn/world.rs) | Show a temporary bag model and verify removal. The loose Weed and Marked Bills tests found no unique pickup definition. | Binding a spawned object to its inventory, filling it and confirming physical collection. |
+| [Native visual probe](../crates/six-sdk/src/loot_spawn/world.rs) | Show a temporary bag model and verify removal. The loose Weed and Marked Bills tests found no unique pickup definition. | Visual probes alone do not establish contents or an award. |
+| [Physical pickup](../crates/six-sdk/src/loot_spawn/world/physical.rs) | In managed validation, inspect a filled bag through verified native storage or collect a loose unit into a compatible stack after object removal. | Carrying a spawned bag, sale, persistence and manual loose interaction. |
 | [Inventory trial](../crates/six-sdk/src/loot_spawn/trial.rs) | Target equipped inventory by verified slot and owner, independent of a two-ID bag list. | Whether a given item fits an observed bag and has one verified route. |
 | [Loose item station](../crates/six-sdk/src/loot_spawn/content/collection.rs) | Review an inventory route at a saved marker and consume the site on a verified receipt. | End-to-end validation of the new interaction in the game. |
 
@@ -196,6 +197,52 @@ even when the primary table is populated. Neither sample authorizes spawning.
 The Playground trace includes the last preview target and whether a result
 is pending. The separate Loot Lab counter records isolated Enter presses
 on that tab. Only a matching inventory report confirms a grant.
+
+## Physical objects in managed Playground
+
+Use the validation profile with automation, site collection and model
+previews enabled. Ordinary previews stay separate. The experimental
+[physical API](../crates/six-sdk/src/loot_spawn/world/physical.rs)
+accepts a checked manifest derived from `Plan::prop` or `Plan::filled`.
+The current bag test uses three Weed and two Marked Bills. The test
+container accepts up to 12 units. This limit belongs to the test and
+does not describe an in-game carry limit.
+
+Stand still outdoors and leave clear ground ahead. The object appears
+2.25 m ahead. Stay within the 1–2.5 m interaction band. The game owns
+the zero-quantity pickup. Six owns the intended contents and keeps the
+native handle private. The serial distinguishes successive spawns of
+the same model. Opening a menu, a save transition, walking too close or
+a 24-second timeout can withdraw the object.
+
+- `spawnbag`, `inspectprop`, `clearprop` exercise bag placement,
+  inspection and verified removal. Read `physical.bound` before
+  interpreting the item list. A false value means the listed contents
+  exist only in Six. The optional `SIX_PHYSICAL_BAG_PROBE=1` checks the
+  exact streamed object, requests a component once if needed and asks
+  for allocation routes only on verified, non-player storage.
+- The extra validation flag `SIX_PHYSICAL_BAG_FILL=1` permits one directed
+  transaction only after this spawn created an inventory. Core requires
+  the same owner and pickup, an empty object inventory distinct from the
+  player, and a verified root. It targets the contents slot under that
+  root. A transaction ID alone proves nothing. A later sample must match
+  every requested stack and its parent before the prompt changes to
+  **Inspect filled bag**. Losing the binding disables further attempts.
+  The test never transfers the whole bag to the player.
+- `spawnprop` chooses Weed or Marked Bills. Without equipment it can
+  still place the model. Inspection never modifies inventory. The
+  loot control reviews the loose item and a fresh press within five
+  seconds requests a single unit. `collectprop` uses the same request
+  without simulating a button press.
+- `prop_pair` needs an existing stack and unused trials in both
+  directions. The game must propose a compatible destination. Core
+  checks a recent observation of that exact object and removes it
+  through its script owner. Only verified removal allows the reviewed
+  award to proceed. The suite checks the receipt and reverses the
+  single unit in the same equipped slot. A missing object or ambiguous
+  result must never trigger another award.
+
+These trial objects are temporary and are never written to the saved site.
 
 ## Display and pickup diagnostics
 

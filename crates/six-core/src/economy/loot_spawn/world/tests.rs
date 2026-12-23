@@ -154,3 +154,42 @@ fn verify_local_pickup_sites() {
         assert_eq!(bytes, signature.to_le_bytes(), "site {at:X}")
     }
 }
+
+#[test]
+fn physical_pickup_requires_fresh_same_serial_object_and_explicit_removal() {
+    let at = Instant::now();
+    let mut s = placed(at);
+    let q = s.request.unwrap();
+    let recipe = catalog::Recipe {
+        key: 0x2c014ca6,
+        model: 1,
+    };
+    s.physical.serial = 1;
+    s.physical.manifest = physical::Manifest {
+        model_item: WEED,
+        counts: [1, 0, 0, 0, 0, 0],
+    };
+    s.change(VISIBLE, "");
+    assert!(!s.remove_physical(1, true, at, q.epoch, q.revision));
+    s.observed = Some((at, recipe));
+    assert!(!s.remove_physical(1, true, at + Duration::from_secs(1), q.epoch, q.revision));
+    assert!(!s.remove_physical(1, true, at, q.epoch, q.revision + 1));
+    assert!(!s.remove_physical(2, true, at, q.epoch, q.revision));
+    s.physical.manifest.model_item = six_sdk::loot::FILLABLE_BAG;
+    assert!(!s.remove_physical(1, true, at, q.epoch, q.revision));
+    s.physical.bound = true;
+    s.initialized_inventory = Some(0xa3000001);
+    assert!(s.physical_read(at, q.epoch, q.revision).bound);
+    assert!(!s.physical_read(at, q.epoch + 1, q.revision).bound);
+    s.invalidate_bag();
+    assert!(!s.physical_read(at, q.epoch, q.revision).bound);
+    assert!(s.initialized_inventory.is_none());
+    s.physical.manifest.model_item = WEED;
+    assert!(s.remove_physical(1, true, at, q.epoch, q.revision));
+    assert!(!s.physical_read(at, q.epoch, q.revision).consumed);
+    assert!(!s.remove_physical(1, true, at, q.epoch, q.revision));
+    s.change(REMOVED, "");
+    assert!(s.physical_read(at, q.epoch, q.revision).consumed);
+    assert!(s.begin(WEED, point(), at));
+    assert_eq!(s.physical.serial, 0);
+}

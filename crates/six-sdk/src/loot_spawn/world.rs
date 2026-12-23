@@ -2,6 +2,7 @@
 //! pickup on the script lane. Pickup archetypes must resolve in the game.
 //! A successful request is neither proof of creation nor a collection receipt.
 use crate::math::Vec3;
+pub mod physical;
 #[repr(C)]
 pub struct ApiV1 {
     pub size: u32,

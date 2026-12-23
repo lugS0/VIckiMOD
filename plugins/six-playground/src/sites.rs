@@ -8,6 +8,7 @@ use six_sdk::{
 };
 use std::{ffi::c_char, sync::LazyLock};
 mod managed;
+mod physical;
 const CHANNEL: u32 = 0xec00_0007;
 const INVENTORY: u32 = 0xec00_0008;
 const CASE: &str = "playground.case";
@@ -296,6 +297,7 @@ fn approach_point(player: Vec3, point: Vec3) -> Option<Vec3> {
 
 #[derive(Default)]
 pub(super) struct Lab {
+    physical: Option<physical::Object>,
     temporary: Option<Temporary>,
     minute: Option<u64>,
     position: Option<Vec3>,
@@ -604,6 +606,18 @@ impl Lab {
                     }),
             )
         };
+        if self.physical_active() {
+            let eligible = !switched
+                && !restored
+                && !another_station
+                && !input.inspector_open
+                && !input.f10_menu_open
+                && stage == CollectionState::Idle;
+            self.tick_physical(api, f, eligible);
+            self.native = world::state();
+            self.active = false;
+            return changed;
+        }
         if let Some(t) = self.temporary.as_mut() {
             let eligible = !switched
                 && !restored

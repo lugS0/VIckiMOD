@@ -1,7 +1,10 @@
 //! Temporary native pickup experiment on the owning game script.
-//! No nearest-object search, entity deletion, inventory credit or model pin.
+//! No nearest-object search, entity deletion or model pin. Only a newly
+//! initialized bag may receive contents under the validation fill flag.
 //! Handles are private to the script and discarded on world invalidation.
+mod binding;
 mod catalog;
+mod physical_api;
 mod sites;
 mod survey;
 use crate::{
@@ -58,6 +61,11 @@ struct Live {
 #[derive(Default)]
 struct State {
     resolution: Resolution,
+    physical: physical::Snapshot,
+    ensured: bool,
+    probed: bool,
+    initialized_inventory: Option<u32>,
+    fill: crate::economy::native::preflight::Fill,
     observed: Option<(Instant, catalog::Recipe)>,
     recipe: Option<catalog::Recipe>,
     stage: u32,
@@ -98,6 +106,11 @@ impl State {
             return false;
         }
         self.serial = self.serial.wrapping_add(1).max(1);
+        self.physical = physical::Snapshot::default();
+        self.ensured = false;
+        self.probed = false;
+        self.initialized_inventory = None;
+        self.fill = Default::default();
         self.resolution = Resolution {
             serial: self.serial as u64,
             item,
@@ -143,7 +156,15 @@ impl State {
             let age = now.saturating_duration_since(l.at);
             if age > Duration::from_secs(30) {
                 self.change(UNCERTAIN, "owner unavailable")
-            } else if self.stage != REMOVING && (age >= DISPLAY || q.revision != revision) {
+            } else if self.stage != REMOVING
+                && (age
+                    >= if self.physical.serial == 0 {
+                        DISPLAY
+                    } else {
+                        Duration::from_secs(24)
+                    }
+                    || q.revision != revision)
+            {
                 self.change(REMOVING, "timeout or save")
             }
         } else if now.saturating_duration_since(q.at) >= QUEUE_LIMIT || q.revision != revision {
@@ -162,6 +183,7 @@ pub(crate) fn configure(natives: &Natives, image: &[u8]) {
             .iter()
             .all(|&(at, v)| image.get(at..at + 16) == Some(&v.to_le_bytes()[..]))
     {
+        binding::configure(natives, image);
         let mut s = STATE.lock();
         if s.stage == OFF {
             s.resolution.model_previews =
@@ -284,6 +306,13 @@ fn service(ctx: &Context, key: usize) {
             s.change(UNSUPPORTED, &note);
             return;
         };
+        if s.physical.serial != 0 && (recipe.key != 0x2C014CA6 || recipe.model == 0) {
+            s.change(
+                UNSUPPORTED,
+                "physical objects require a verified zero-quantity model",
+            );
+            return;
+        }
         let detail = format!(
             "definition={:08X} model={:016X}{note}",
             recipe.key, recipe.model
@@ -346,7 +375,84 @@ fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) 
             }
         }
     }
-    if s.stage == REMOVING || !player(ctx).is_some_and(|p| nearby(p, q.point)) {
+    if !object && s.stage == VISIBLE && s.initialized_inventory.is_some() {
+        s.invalidate_bag();
+    }
+    if s.physical.serial != 0
+        && object
+        && q.item == six_sdk::loot::FILLABLE_BAG
+        && s.stage == VISIBLE
+        && let Some(r) = s.recipe
+    {
+        let mut ev = binding::observe(ctx, l.handle, r.model);
+        if s.initialized_inventory
+            .is_some_and(|id| ev.status != binding::VERIFIED || id != ev.inventory)
+        {
+            s.invalidate_bag();
+        }
+        if std::env::var("SIX_PHYSICAL_BAG_PROBE").as_deref() == Ok("1")
+            && player(ctx).is_some_and(|p| nearby(p, q.point))
+            && crate::title_v1021::read_clock_snapshot(ctx.base)
+                .is_some_and(|c| c.valid && !c.clock_paused && !c.on_mission)
+        {
+            if ev.status == binding::NO_INVENTORY && !s.ensured {
+                s.ensured = true;
+                ev = binding::ensure_once(ctx, l.handle, r.model);
+                if ev.initialized && ev.status == binding::VERIFIED && ev.inventory >> 24 == 0xa3 {
+                    s.initialized_inventory = Some(ev.inventory);
+                }
+                s.logs
+                    .push_back(format!("physical_bag component probe status={}", ev.status));
+            } else if ev.status == binding::VERIFIED && ev.inventory >> 24 == 0xa3 && !s.probed {
+                s.probed = true;
+                let diagnostic = crate::economy::native::preflight::probe(
+                    ctx,
+                    ev.inventory,
+                    s.physical.manifest,
+                );
+                s.logs.push_back(diagnostic);
+            } else if s.probed
+                && s.initialized_inventory == Some(ev.inventory)
+                && s.physical.serial == s.serial as u64
+                && ev.status == binding::VERIFIED
+            {
+                if let Some(note) =
+                    s.fill
+                        .sample(ctx, ev.inventory, s.physical.manifest, s.physical.serial)
+                {
+                    if s.logs.len() >= 12 {
+                        s.logs.pop_front();
+                    }
+                    s.logs.push_back(note);
+                }
+                s.physical.bound = s.fill.verified();
+            }
+        } else if s.initialized_inventory.is_some() {
+            s.invalidate_bag();
+        }
+        if s.physical.binding != ev.status {
+            s.physical.binding = ev.status;
+            if s.logs.len() < 12 {
+                s.logs.push_back(format!(
+                    "physical_bag binding={} model={:016X}",
+                    ev.status, ev.model
+                ));
+            }
+        }
+    }
+    let in_range = player(ctx).is_some_and(|p| {
+        if s.physical.serial != 0 {
+            valid(p)
+                && (1.0..=64.).contains(&p.dist_sq_2d(q.point))
+                && (p.z - q.point.z).abs() <= 2.
+        } else {
+            nearby(p, q.point)
+        }
+    });
+    if s.physical.consumed && (!object || !in_range || q.revision != host::economy_revision()) {
+        s.physical.consumed = false;
+    }
+    if s.stage == REMOVING || !in_range {
         unsafe {
             call_native(ctx.base + REMOVE, &l.handle);
         }
@@ -388,7 +494,7 @@ pub(in crate::economy) fn observed(
         model: recipe.model,
         position: q.point,
         age_ms: age.as_millis() as u32,
-        has_inventory: 0,
+        has_inventory: u32::from(s.physical.binding == binding::VERIFIED),
     })
 }
 /// Show the requested anchor only while the script still sees the object.
@@ -396,7 +502,8 @@ pub(crate) fn display_anchor() -> Option<(Vec3, &'static str)> {
     let s = STATE.try_lock()?;
     let q = s.request?;
     let (at, _) = s.observed?;
-    if s.stage != VISIBLE
+    if s.physical.serial != 0
+        || s.stage != VISIBLE
         || at.elapsed() >= Duration::from_millis(750)
         || q.epoch != accounts::epoch()
         || q.revision != host::economy_revision()

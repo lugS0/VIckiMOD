@@ -24,7 +24,7 @@ keeps checkout testing separate from existing properties. See the
    transfers until a reliable native route is available.
 3. **7M, loot.** [Single-unit stations](world-loot.md) require a verified
    receipt. Check collection, refusal, save and respawn in the game.
-   Physical filled containers need an object-to-inventory binding first.
+   Check the physical bag inventory separately from loose collection.
 4. **7N, economy.** Exercise [checkout](payment-api.md) in a gameplay plugin
    across cancellation, save, delivery and reload. Keep legacy wallet users
    intact until settlement and migration are verified. Phone history labels,
@@ -46,6 +46,18 @@ keeps checkout testing separate from existing properties. See the
   types had no exact pickup definition in a 768-entry registry sample.
   The models use a verified custom pickup with zero quantity. They do
   not prove that a physical pickup can deliver inventory.
+- Managed loose collection verified removal of the spawned Weed object.
+  Jason's equipped stack changed from 10 to 11 and back to 10. Both
+  operations had distinct matching receipts. This exercises the direct
+  request, leaving the manual two-press interaction to test separately.
+- Three separate physical bags reported three Weed and two Marked Bills
+  each in their own native inventories. The generic planner found no
+  route. The directed contents transaction succeeded and inspection and
+  owner removal passed twice. The third bag expired after 24 seconds
+  and the owner confirmed removal. The game reused a transaction number
+  across these inventories. Verify the current serial, inventory and
+  contents instead of treating a number as a global receipt. Neither
+  equipment slot was occupied. Whole-bag pickup remains unverified.
 - A temporary case was placed 3.5 m ahead. The approach moved the character
   into interaction range. Standalone prompt registration and release worked,
   but captures showed no native label. The default station uses native

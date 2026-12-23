@@ -6,7 +6,7 @@ use six_sdk::{
     loot_spawn::trial::{self, BagView},
 };
 
-fn view() -> Option<BagView> {
+pub(super) fn view() -> Option<BagView> {
     trial::bags().map(|api| (api.inspect)())
 }
 
@@ -32,7 +32,7 @@ fn refusal(d: Option<BagView>) -> &'static str {
     "No verified inventory route"
 }
 
-fn existing(d: BagView, actor: u8, item: u32) -> bool {
+pub(super) fn existing(d: BagView, actor: u8, item: u32) -> bool {
     d.trial.actor == u32::from(actor)
         && Slot::ALL
             .into_iter()
@@ -89,7 +89,7 @@ impl Temporary {
         why
     }
 
-    fn start(
+    pub(super) fn start(
         &mut self,
         db: &ApiV1,
         minute: u64,
@@ -174,7 +174,7 @@ impl Temporary {
     }
 }
 
-fn reversible(d: BagView, route: u32) -> bool {
+pub(super) fn reversible(d: BagView, route: u32) -> bool {
     let Some(slot) = Slot::ALL.into_iter().find(|s| s.id() == route) else {
         return false;
     };
