@@ -197,7 +197,9 @@ impl Event {
             && six_sdk::loot_spawn::trial::PRESETS.contains(&delta)
             && (self.kind, self.code)
                 == if delta > 0 {
-                    (0x97039A97, 0xC53CD33B)
+                    // The generic item credit used by award::run. Ordinary
+                    // world collection has a different kind (0x97039A97).
+                    (0x34D4637E, 0xC53CD33B)
                 } else {
                     (0x46EC9CB9, 0x518E5C1C)
                 }
@@ -489,7 +491,7 @@ pub(super) fn removal_report(at: Instant, container: u32, item: u32, count: i64)
 #[cfg(test)]
 pub(super) fn bag_report(at: Instant, container: u32, item: u32, count: i64) -> Event {
     let mut e = unit_report(at);
-    e.kind = 0x97039A97;
+    e.kind = 0x34D4637E;
     e.code = 0xC53CD33B;
     e.tags = [0, 0, item];
     e.lines[0] = Line {
@@ -527,6 +529,33 @@ pub(in crate::economy) fn unit_report(at: Instant) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn equipped_weed_credit_matches_generic_item_report_only() {
+        use six_sdk::loot::WEED;
+        let at = Instant::now();
+        let trial = six_sdk::loot_spawn::trial::Trial {
+            actor: 1,
+            transaction: 0x0015_0000,
+            item: WEED,
+            before: 9,
+            ..Default::default()
+        };
+        let mut report = bag_report(at, 0x970D49AE, WEED, 10);
+        report.id = 0x0015_0100;
+        report.origin = 0x072B3FF4;
+        report.kind = 0x34D4637E;
+        report.code = 0xC53CD33B;
+        report.lines[0].slot = 0xE2F17C38;
+        let check = |e: &Event| e.loot_match(trial, 1, 0x970D49AE, at, report.balances);
+        assert_eq!(check(&report), Some(Ok(report.id)));
+        let mut other = report.clone();
+        other.kind = 0x97039A97;
+        assert_eq!(check(&other), Some(Err(())));
+        other = report.clone();
+        other.code = 0xBC9403C8;
+        assert_eq!(check(&other), Some(Err(())));
+    }
+
     #[test]
     fn loot_match_requires_exact_delta_kind_quantity_and_owner() {
         use six_sdk::loot::{FILLABLE_BAG, WEED};

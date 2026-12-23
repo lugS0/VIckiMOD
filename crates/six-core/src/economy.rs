@@ -322,6 +322,7 @@ impl Probe {
         {
             loot_spawn::configure(natives, image);
             loot_spawn::world::configure(natives, image);
+            crate::game_thread::prompts::configure(natives,image);
         }
         Self::from_setting(
             std::env::var("SIX_ECONOMY_TRACE").ok().as_deref(),

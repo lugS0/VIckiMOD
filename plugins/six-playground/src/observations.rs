@@ -81,6 +81,48 @@ pub fn interactions() -> Value {
     json!({"partial":view.partial,"channels":channels})
 }
 
+#[cfg(windows)]
+pub(super) fn rendering() -> serde_json::Value {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
+    // SAFETY: Core remains loaded throughout the Playground callback. The
+    // versioned status function takes no arguments and returns a packed u32.
+    let raw = unsafe {
+        let module = GetModuleHandleW(name.as_ptr());
+        if module.is_null() {
+            return serde_json::Value::Null;
+        }
+        let Some(sym) = GetProcAddress(module, c"six_core_station_status_v1".as_ptr().cast())
+        else {
+            return serde_json::Value::Null;
+        };
+        std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            unsafe extern "system" fn() -> u32,
+        >(sym)()
+    };
+    let prompt = [
+        "off",
+        "idle",
+        "waiting",
+        "granted",
+        "completed",
+        "removing",
+        "refused",
+        "owner_missing",
+    ]
+    .get((raw & 255) as usize)
+    .copied()
+    .unwrap_or("unknown");
+    let count = (raw >> 8) & 255;
+    serde_json::json!({"native_prompt":prompt,"dx12_service":raw&65536!=0,"submitted":(count<=3).then_some(count),"rejected":count==255})
+}
+
+#[cfg(not(windows))]
+pub(super) fn rendering() -> serde_json::Value {
+    serde_json::Value::Null
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

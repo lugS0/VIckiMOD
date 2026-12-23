@@ -57,6 +57,7 @@ struct Live {
 }
 #[derive(Default)]
 struct State {
+    resolution: Resolution,
     observed: Option<(Instant, catalog::Recipe)>,
     recipe: Option<catalog::Recipe>,
     stage: u32,
@@ -68,6 +69,7 @@ struct State {
 }
 impl State {
     fn change(&mut self, stage: u32, note: &str) {
+        self.resolution.status = stage;
         if self.logs.len() >= 12 {
             self.logs.pop_front();
         }
@@ -96,6 +98,12 @@ impl State {
             return false;
         }
         self.serial = self.serial.wrapping_add(1).max(1);
+        self.resolution = Resolution {
+            serial: self.serial as u64,
+            item,
+            model_previews: self.resolution.model_previews,
+            ..Default::default()
+        };
         self.request = Some(Request {
             item,
             point,
@@ -156,6 +164,8 @@ pub(crate) fn configure(natives: &Natives, image: &[u8]) {
     {
         let mut s = STATE.lock();
         if s.stage == OFF {
+            s.resolution.model_previews =
+                std::env::var("SIX_LOOT_MODEL_PREVIEWS").as_deref() == Ok("1");
             s.change(READY, "1.0.2.1")
         }
     }
@@ -270,7 +280,7 @@ fn service(ctx: &Context, key: usize) {
             return;
         }
         let mut note = String::new();
-        let Some(recipe) = catalog::lookup(ctx, q.item, &mut note) else {
+        let Some(recipe) = catalog::lookup(ctx, &mut s.resolution, &mut note) else {
             s.change(UNSUPPORTED, &note);
             return;
         };
@@ -381,6 +391,27 @@ pub(in crate::economy) fn observed(
         has_inventory: 0,
     })
 }
+/// Show the requested anchor only while the script still sees the object.
+pub(crate) fn display_anchor() -> Option<(Vec3, &'static str)> {
+    let s = STATE.try_lock()?;
+    let q = s.request?;
+    let (at, _) = s.observed?;
+    if s.stage != VISIBLE
+        || at.elapsed() >= Duration::from_millis(750)
+        || q.epoch != accounts::epoch()
+        || q.revision != host::economy_revision()
+    {
+        return None;
+    }
+    let label = match q.item {
+        six_sdk::loot::FILLABLE_BAG => "Bag preview",
+        six_sdk::loot::WEED => "Weed preview",
+        0x0e75d177 => "Marked bills preview",
+        _ => return None,
+    };
+    Some((q.point, label))
+}
+
 extern "system" fn request(item: u32, at: Vec3) -> bool {
     host::economy_current()
         && STATE
@@ -392,6 +423,10 @@ extern "system" fn cancel() {
 }
 extern "system" fn state() -> u32 {
     STATE.lock().stage
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn six_core_loot_world_resolution_v1() -> Resolution {
+    STATE.lock().resolution
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn six_core_loot_world_v1() -> *const ApiV1 {

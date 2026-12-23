@@ -31,7 +31,7 @@ keeps checkout testing separate from existing properties. See the
    savings and transfer requests remain separate work.
 5. **7O, native UI.** Use the [station interface](../crates/six-sdk/src/world.rs)
    for prompts. Confirm native input and rendering separately. Additional
-   graphics need a D3D12 integration. Keep F11 for development.
+   graphics use VODKA's D3D12 pass. Keep F11 for development.
 6. **7P, additive assets.** Prove a new namespaced texture and static prop
    can coexist with stock resources before connecting custom inventory items,
    icons and localization. Test provider conflicts and missing assets.
@@ -41,18 +41,27 @@ keeps checkout testing separate from existing properties. See the
 
 ## Current Windows validation results
 
-- The managed camera responded in all four directions. Captures confirmed
-  that the game rendered a temporary bag and removed it. The bag preview
-  has no verified inventory binding. The loose Weed and Marked Bills
-  previews could not resolve a unique definition in the loaded registry.
+- The managed camera responded in all four directions. The game created
+  and removed temporary bag, Weed and marked-bills models. The two loose
+  types had no exact pickup definition in a 768-entry registry sample.
+  The models use a verified custom pickup with zero quantity. They do
+  not prove that a physical pickup can deliver inventory.
 - A temporary case was placed 3.5 m ahead. The approach moved the character
-  into interaction range. Inspecting displayed the registered contents on
-  the HUD. The marker and loot prompt were submitted but absent from the
-  captured frames. Verify native drawing and player input independently.
+  into interaction range. Standalone prompt registration and release worked,
+  but captures showed no native label. The default station uses native
+  loot input with a Direct3D 12 caption. Captures show the cyan action
+  marker, the HUD result from MCP inspection and gold preview warnings.
+  Direct MCP inspection does not exercise the player's loot button.
 - An empty equipment loadout refused collection and kept the site available.
   A simulated two-bag run verified the exact addition and removal in bag B,
-  unchanged bag A and a 60-minute respawn timer. An equipped bag is still
-  needed for an in-game receipt.
+  unchanged bag A and a 60-minute respawn timer. In the first live test
+  the Weed count rose from 9 to 10. The older matcher rejected the direct
+  item-credit kind and the suite stopped before removal. With the corrected
+  matcher, the live MCP collection added one Weed to Jason's bag A
+  (10 to 11) and removal returned it to 10. Both native reports matched.
+  Bag B was empty. The site recorded a 60-minute respawn timer and was
+  cleared before expiry. A later game save left both receipts available.
+  Two occupied bags, actual respawn and reload still need live coverage.
 - A managed one-dollar checking credit and debit both matched the expected
   balances and transaction reports across a game save. This does not verify
   the in-game merchant name, permit delivery or reload of a purchased permit.

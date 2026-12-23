@@ -26,6 +26,51 @@ pub const UNCERTAIN: u32 = 12;
 pub const RANGE: u32 = 13;
 pub const NO_MODEL: u32 = 14;
 
+/// Latest validation attempt, including a failed lookup or completed cleanup.
+/// A proxy pairs a generic pickup with a candidate visual model only.
+/// `model` is the requested override. It cannot confirm the rendered asset.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[repr(C)]
+pub struct Resolution {
+    pub serial: u64,
+    pub model: u64,
+    pub item: u32,
+    pub status: u32,
+    /// Matching item keys before the optional generic fallback.
+    pub direct_matches: u32,
+    /// Unreadable or inconsistent payloads and ambiguous resolver matches.
+    pub conflicts: u32,
+    /// Zero until a unique pickup definition has been selected.
+    pub definition: u32,
+    pub proxy: bool,
+    pub model_previews: bool,
+}
+
+/// No attempt is available before the first accepted request or on older Core builds.
+#[cfg(windows)]
+pub fn resolution() -> Option<Resolution> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
+    // SAFETY: the resident Core export returns this versioned record by value.
+    let record = unsafe {
+        let module = GetModuleHandleW(name.as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        let sym = GetProcAddress(module, c"six_core_loot_world_resolution_v1".as_ptr().cast())?;
+        let read = std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            unsafe extern "system" fn() -> Resolution,
+        >(sym);
+        read()
+    };
+    (record.serial != 0).then_some(record)
+}
+#[cfg(not(windows))]
+pub fn resolution() -> Option<Resolution> {
+    None
+}
+
 #[cfg(windows)]
 fn resolve() -> Option<&'static ApiV1> {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};

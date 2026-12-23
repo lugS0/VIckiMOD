@@ -86,6 +86,33 @@ fn no_replay_or_creation_after_cancellation_or_timeout() {
     assert!(s.request.is_none());
 }
 #[test]
+fn model_evidence_outlives_verified_removal_but_never_a_new_attempt() {
+    let now = Instant::now();
+    let mut s = placed(now);
+    s.resolution.proxy = true;
+    s.resolution.model_previews = true;
+    s.resolution.definition = 0x2C014CA6;
+    s.resolution.model = 12;
+    s.cancel();
+    assert_eq!(s.resolution.status, REMOVING);
+    assert_eq!(s.live.unwrap().handle, [1, 2]);
+    s.change(REMOVED, "removal verified");
+    assert!(s.live.is_none());
+    assert!(s.resolution.proxy);
+    assert_eq!(s.resolution.status, REMOVED);
+    assert!(s.begin(0x0E75D177, point(), now));
+    assert_eq!(
+        s.resolution,
+        Resolution {
+            model_previews: true,
+            serial: 2,
+            status: WAITING,
+            item: 0x0E75D177,
+            ..Default::default()
+        }
+    );
+}
+#[test]
 fn exact_owner_cleanup_only_until_world_invalidates() {
     let now = Instant::now();
     for action in 0..3 {

@@ -455,6 +455,7 @@ impl Play {
                 });
             }
             diagnostics["interactions"] = observations::interactions();
+            diagnostics["rendering"] = observations::rendering();
         }
         let sample = Sample {
             diagnostics,

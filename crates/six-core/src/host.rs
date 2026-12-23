@@ -432,6 +432,7 @@ impl CoreHost {
 
     fn pause_scripts(&mut self) {
         crate::features::reset();
+        crate::game_thread::prompts::pause();
         crate::script_context::pause();
         if let Some(map) = &mut self.map_areas {
             map.pause();

@@ -55,7 +55,7 @@ Playground participates in synchronized game saves for one placement.
   clear until removal. The MCP monitor only checks connectivity, samples
   state and surveys definitions. It never spawns an object automatically.
 - In **Testing → World Loot**, place a case on clear ground. Close F11,
-  approach the native marker and use the game's loot control to inspect
+  approach the cyan marker and use the game's loot control to inspect
   the planned contents in the HUD. This leaves inventory and collection
   state unchanged. See [pickup diagnostics](world-loot.md#display-and-pickup-diagnostics).
 - On **Playground**, choose a weed prop, empty bag, mixed bag or copy of the

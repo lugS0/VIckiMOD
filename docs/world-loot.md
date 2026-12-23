@@ -182,7 +182,14 @@ action. Inventory-only trials and the managed station share Core's limits.
 
 The preview checks for one exact definition using the title resolver and
 the returned key. For named candidates it checks both lowercase and original
-case hashes. Zero or multiple matches stop before creation. The log shows the
+case hashes. An ambiguous or unreadable match blocks creation.
+If there are zero matches, the copied Playground profile can opt into
+`SIX_LOOT_MODEL_PREVIEWS=1`. It must still resolve the exact generic custom
+pickup uniquely. Weed and marked bills can then use fixed model overrides
+with zero quantity. A preview grants no inventory by design. The
+`preview.resolution` field in `playground_world` records the request serial,
+match and conflict counts, selected definition, model and proxy flag.
+Check actual presence and removal separately. The log shows the
 probe results and a diagnostic sample of up to 128 keys per table. Primary
 records may exist with inactive payloads. The fallback table can be empty
 even when the primary table is populated. Neither sample authorizes spawning.
@@ -193,12 +200,22 @@ on that tab. Only a matching inventory report confirms a grant.
 ## Display and pickup diagnostics
 
 A [Station](../crates/six-sdk/src/world.rs) belongs to a plugin channel.
-Use a distinct channel for each concurrent interaction. Core submits its
-marker through the game's native draw call and uses the native HUD help
-prompt. Clear the station on removal, world changes and shutdown.
-If the title has no supported marker handler, no substitute is drawn.
-Keep debug panels separate from gameplay visuals. A custom visual needs
-a native resource or a renderer integrated with the game's D3D12 output.
+Use a distinct channel for each concurrent interaction. Clear the station
+on removal, world changes and shutdown. By default Core watches the game's loot control. Another watcher of the
+same control blocks collection. The optional 1.0.2.1 probe
+`SIX_STANDALONE_PROMPT_TEST=1` asks the game to own the in-range Playground
+interaction. Core registers and withdraws it through the same script
+owner. A change of wording requires a fresh press. Registration succeeded
+in the live test, but the game did not show the requested label. Leave
+the probe off for normal validation.
+
+With `VODKA_WORLD_INDICATORS=1` in the 7d profile and a compatible host,
+the game projects the Playground station positions. VODKA draws the
+chevrons directly in its Direct3D 12 pass. They have no depth test, so
+an obstruction can hide the target without hiding its marker. An in-range site has a short action label. A separate preview cue
+marks the requested spawn point while the native monitor sees an object.
+This point may differ from the final resting position of the model. F11 stays separate. Neither the indicator service nor
+a screenshot of a prompt proves a collection.
 
 For a placed case, check the distance and direction in World Loot. The
 direction is relative to the character's heading. Close F11 and approach
@@ -216,3 +233,13 @@ definition key. Creating arbitrary loose objects remains disabled because
 their creation token has no verified conversion to a cleanup handle.
 A filled site remains a manifest until a native container has a verified
 inventory and its contents can be confirmed.
+
+## Matching a collected unit
+
+The planner and the receipt must agree on actor, item, owner, slot,
+delta and final count. Core matches the generic item-credit operation
+to kind `34D4637E` with code `C53CD33B`. Ordinary world looting uses
+`97039A97` with the same code. The two events can look identical in the
+bag. A BuckMe credit uses a different code and cannot confirm a loot
+credit either. An ambiguous receipt locks the trial. Do not compensate
+or repeat it automatically.

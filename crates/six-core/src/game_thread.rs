@@ -3,6 +3,8 @@
 //! `WantedSet`, `CLEAR_PLAYER_WANTED_LEVEL`, `ClockSet`, and ad-hoc native probes
 //! on the title's own update thread.
 
+pub(crate) mod indicators;
+pub(crate) mod prompts;
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -18,9 +20,9 @@ use six_sdk::math::Vec3;
 use crate::natives::{
     CLEAR_PLAYER_WANTED_LEVEL, GET_ENTITY_COORDS, GET_INTERIOR_FROM_COLLISION,
     GET_INTERIOR_FROM_ENTITY, GET_PLAYER_CHARACTER_HASH, GET_ROOM_KEY_FROM_ENTITY,
-    GRAPHICS_DRAW_MARKER, Natives, PAD_DISABLE_CONTROL_ACTION,
-    PAD_IS_DISABLED_CONTROL_JUST_PRESSED, PAD_IS_DISABLED_CONTROL_PRESSED, PLAYER_PED_ID,
-    SET_ENTITY_COORDS, SET_ENTITY_HEADING, call_native, pe_sections,
+    GRAPHICS_PROJECT, Natives, PAD_DISABLE_CONTROL_ACTION, PAD_IS_DISABLED_CONTROL_JUST_PRESSED,
+    PAD_IS_DISABLED_CONTROL_PRESSED, PLAYER_PED_ID, SET_ENTITY_COORDS, SET_ENTITY_HEADING,
+    call_native, pe_sections,
 };
 
 const CHEAT_QUEUE: u32 = 4;
@@ -81,9 +83,6 @@ pub struct ResolvedSites {
     pub hud_text_prep: Option<usize>,
     pub hud_feed_mgr: Option<usize>,
     pub hud_feed_post: Option<usize>,
-    pub hud_help_mgr: Option<usize>,
-    pub hud_display_help: Option<usize>,
-    pub hud_clear_help: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -110,9 +109,6 @@ pub struct CachedBridgeAddrs {
     pub hud_text_prep_addr: Option<usize>,
     pub hud_feed_mgr_addr: Option<usize>,
     pub hud_feed_post_addr: Option<usize>,
-    pub hud_help_mgr_addr: Option<usize>,
-    pub hud_display_help_addr: Option<usize>,
-    pub hud_clear_help_addr: Option<usize>,
     pub character_fn: Option<usize>,
     pub ped_fn: Option<usize>,
     pub get_coords_fn: Option<usize>,
@@ -125,7 +121,7 @@ pub struct CachedBridgeAddrs {
     pub pad_disable_fn: Option<usize>,
     pub pad_pressed_fn: Option<usize>,
     pub pad_just_pressed_fn: Option<usize>,
-    pub draw_marker_fn: Option<usize>,
+    pub project_fn: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,7 +178,6 @@ struct PluginUiChannel {
 #[derive(Default)]
 struct UiBridgeState {
     channels: BTreeMap<u32, PluginUiChannel>,
-    last_rendered_prompt: String,
 }
 
 #[derive(Debug, Clone)]
@@ -215,7 +210,6 @@ static BRIDGE: Mutex<Option<GameBridge>> = Mutex::new(None);
 static REQUESTS: Mutex<VecDeque<GameThreadRequest>> = Mutex::new(VecDeque::new());
 static UI_STATE: Mutex<UiBridgeState> = Mutex::new(UiBridgeState {
     channels: BTreeMap::new(),
-    last_rendered_prompt: String::new(),
 });
 /// Report submissions independently from polling so an observer cannot
 /// swallow the input intended for another plugin.
@@ -224,7 +218,8 @@ pub extern "system" fn six_core_interactions_v1() -> six_sdk::interactions::Snap
     let mut out = six_sdk::interactions::Snapshot::default();
     let ui = UI_STATE.lock();
     for (&id, channel) in &ui.channels {
-        if channel.prompt.is_empty() && channel.watched.is_empty() && channel.indicators.is_empty() {
+        if channel.prompt.is_empty() && channel.watched.is_empty() && channel.indicators.is_empty()
+        {
             continue;
         }
         let Some(dst) = out.rows.get_mut(out.len as usize) else {
@@ -354,11 +349,6 @@ pub fn resolve_sites_from_pe(bytes: &[u8], image_size: usize, use_raw: bool) -> 
     const PAT_HUD_FEED_MGR: &str = "48 8B 05 31 86 78 07 C3 CC CC CC CC CC CC CC CC 48 63";
     const PAT_HUD_FEED_POST: &str =
         "56 57 48 83 EC 28 48 89 CF 48 89 D1 48 89 D6 E8 2C 00 00 00 89 C0 48 89";
-    const PAT_HUD_HELP_MGR: &str = "48 8B 05 41 5F 03 07 C3 CC CC CC CC CC CC CC CC";
-    const PAT_HUD_DISPLAY_HELP: &str =
-        "41 57 41 56 41 54 56 57 55 53 48 83 EC 20 48 89 CE B9 20 00 00 00 44 89";
-    const PAT_HUD_CLEAR_HELP: &str = "56 48 83 EC 20 48 89 CE B9 08 00 00 00 E8 EE 8B D3 02 48 89 C1 48 85 C0 74 0A 48 8D 05 9F 98 F3 03";
-
     ResolvedSites {
         cheats_update: resolve_place(&code, image_size, PAT_CHEATS, Take::At(16)),
         defer_fn: resolve_place(&code, image_size, PAT_DEFER, Take::Rel { at: 48, next: 52 }),
@@ -388,9 +378,6 @@ pub fn resolve_sites_from_pe(bytes: &[u8], image_size: usize, use_raw: bool) -> 
         hud_text_prep: resolve_place(&code, image_size, PAT_HUD_PREP, Take::At(0)),
         hud_feed_mgr: resolve_place(&code, image_size, PAT_HUD_FEED_MGR, Take::At(0)),
         hud_feed_post: resolve_place(&code, image_size, PAT_HUD_FEED_POST, Take::At(0)),
-        hud_help_mgr: resolve_place(&code, image_size, PAT_HUD_HELP_MGR, Take::At(0)),
-        hud_display_help: resolve_place(&code, image_size, PAT_HUD_DISPLAY_HELP, Take::At(0)),
-        hud_clear_help: resolve_place(&code, image_size, PAT_HUD_CLEAR_HELP, Take::At(0)),
     }
 }
 
@@ -550,9 +537,6 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
         hud_text_prep_addr: sites.hud_text_prep.map(|r| title_base + r),
         hud_feed_mgr_addr: sites.hud_feed_mgr.map(|r| title_base + r),
         hud_feed_post_addr: sites.hud_feed_post.map(|r| title_base + r),
-        hud_help_mgr_addr: sites.hud_help_mgr.map(|r| title_base + r),
-        hud_display_help_addr: sites.hud_display_help.map(|r| title_base + r),
-        hud_clear_help_addr: sites.hud_clear_help.map(|r| title_base + r),
         character_fn: natives
             .find(GET_PLAYER_CHARACTER_HASH)
             .map(|r| title_base + r as usize),
@@ -587,8 +571,9 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
         pad_just_pressed_fn: natives
             .find(PAD_IS_DISABLED_CONTROL_JUST_PRESSED)
             .map(|r| title_base + r as usize),
-        draw_marker_fn: natives
-            .find(GRAPHICS_DRAW_MARKER)
+        project_fn: natives
+            .find(GRAPHICS_PROJECT)
+            .filter(|&r| r == 0x03C0C570 && image_size == 0xb06d000)
             .map(|r| title_base + r as usize),
     };
     FAST_DEFER_ADDR.store(
@@ -652,24 +637,25 @@ pub fn poll_vehicle_spawn_result(tag: u64) -> Option<Result<u32, ()>> {
 
 use six_sdk::loot_spawn::trial::LOOT_TRIAL_CHANNEL;
 
-fn pickup_conflict(ui: &UiBridgeState) -> bool {
-    ui.channels.get(&LOOT_TRIAL_CHANNEL).is_some_and(|pickup| {
-        pickup.watched.iter().any(|action| {
-            ui.channels.iter().any(|(&id, channel)| {
-                id != LOOT_TRIAL_CHANNEL
-                    && channel
-                        .watched
-                        .iter()
-                        .any(|w| w.action_hash == action.action_hash)
+fn pickup_conflict(ui: &UiBridgeState, channel: u32) -> bool {
+    matches!(channel, LOOT_TRIAL_CHANNEL | 0xec00_0007)
+        && ui.channels.get(&channel).is_some_and(|pickup| {
+            pickup.watched.iter().any(|action| {
+                ui.channels.iter().any(|(&id, other)| {
+                    id != channel
+                        && other
+                            .watched
+                            .iter()
+                            .any(|w| w.action_hash == action.action_hash)
+                })
             })
         })
-    })
 }
 
 pub fn poll_watched_actions(channel_id: u32, out: &mut [WatchedActionV1]) -> usize {
     let mut ui = UI_STATE.lock();
     let mut matched = 0usize;
-    let blocked = channel_id == LOOT_TRIAL_CHANNEL && pickup_conflict(&ui);
+    let blocked = pickup_conflict(&ui, channel_id);
     let Some(ch) = ui.channels.get_mut(&channel_id) else {
         for dst in out.iter_mut() {
             dst.pressed = false;
@@ -760,7 +746,6 @@ pub fn submit_world_ui(
         .channels
         .values()
         .any(|c| !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty())
-        || !ui.last_rendered_prompt.is_empty()
         || crate::dev_overlay::is_inspector_blocking_game_pad();
     PER_FRAME_UI_ACTIVE.store(active, Ordering::Release);
     true
@@ -1002,6 +987,9 @@ fn run_deferred_body() {
         crate::economy::loot_spawn::world::set_base(addrs.base);
         crate::economy::loot_spawn::world::tick();
         if let Some(line) = crate::economy::loot_spawn::world::take_log() {
+            crate::host::with_host(|h| h.log(2, &line));
+        }
+        if let Some(line) = prompts::sample(cur_seq) {
             crate::host::with_host(|h| h.log(2, &line));
         }
         run_per_frame_ui_and_input(&addrs);
@@ -1342,11 +1330,14 @@ fn place_vehicle_pose(addrs: &CachedBridgeAddrs, entity_id: u32, pos: Vec3, head
 }
 
 fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
-    let (watched_union, indicators_snap, active_prompt, last_prompt) = {
+    let (watched_union, indicators_snap) = {
         let ui = UI_STATE.lock();
         let mut merged: Vec<(u32, bool, bool)> = Vec::new();
-        for ch in ui.channels.values() {
+        for (&id, ch) in &ui.channels {
             for w in &ch.watched {
+                if prompts::owns(id, w.action_hash) {
+                    continue;
+                }
                 if let Some(existing) = merged.iter_mut().find(|e| e.0 == w.action_hash) {
                     existing.1 |= w.suppress_vanilla;
                     existing.2 |= w.pressed;
@@ -1365,28 +1356,7 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             }
         }
 
-        let mut indicators = Vec::with_capacity(MAX_DOOR_INDICATORS);
-        for ch in ui.channels.values() {
-            for &ind in &ch.indicators {
-                if indicators.len() >= MAX_DOOR_INDICATORS {
-                    break;
-                }
-                indicators.push(ind);
-            }
-        }
-
-        let prompts: Vec<&str> = ui
-            .channels
-            .values()
-            .map(|c| c.prompt.trim())
-            .filter(|p| !p.is_empty())
-            .collect();
-        (
-            merged,
-            indicators,
-            prompts.join("\n"),
-            ui.last_rendered_prompt.clone(),
-        )
+        (merged, indicators::frame(&ui))
     };
 
     // 1. Poll watched PAD::* actions (and suppress vanilla actions when prompted).
@@ -1408,109 +1378,25 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
         }
         let mut ui = UI_STATE.lock();
         // A property or interior interaction must never also grant trial loot.
-        let conflict = pickup_conflict(&ui);
+        let trial = pickup_conflict(&ui, LOOT_TRIAL_CHANNEL);
+        let site = pickup_conflict(&ui, 0xec00_0007);
         for (&id, ch) in &mut ui.channels {
             for &(hash, now_pressed, jp, jr) in &updates {
+                if prompts::owns(id, hash) {
+                    continue;
+                }
                 if let Some(entry) = ch.watched.iter_mut().find(|w| w.action_hash == hash) {
                     entry.pressed = now_pressed;
-                    entry.just_pressed =
-                        (id != LOOT_TRIAL_CHANNEL || !conflict) && (entry.just_pressed || jp);
+                    entry.just_pressed = !(id == LOOT_TRIAL_CHANNEL && trial
+                        || id == 0xec00_0007 && site)
+                        && (entry.just_pressed || jp);
                     entry.just_released |= jr;
                 }
             }
         }
     }
 
-    // All world indicators go through the title renderer.
-    if let Some(dm_fn) = addrs.draw_marker_fn {
-        for ind in indicators_snap {
-            if ind.alpha == 0 {
-                continue;
-            }
-            let z = ind.pos.z + 0.35;
-            let xy = u64::from(ind.pos.x.to_bits()) | (u64::from(ind.pos.y.to_bits()) << 32);
-            let (r, g, b) = match ind.state {
-                0 => (0.30_f32, 0.92_f32, 0.55_f32), // OpenUnlocked (Green)
-                1 => (0.96_f32, 0.65_f32, 0.18_f32), // LockedBreachable (Amber)
-                2 => (0.24_f32, 0.78_f32, 0.98_f32), // PropertyForSaleLegal (Sky Cyan)
-                3 => (0.98_f32, 0.80_f32, 0.22_f32), // PropertyForSaleDirty (Gold)
-                4 => (0.32_f32, 0.60_f32, 0.96_f32), // GarageBayEmpty (Cool Blue)
-                _ => (0.20_f32, 0.90_f32, 0.75_f32), // GarageBayOccupied (Emerald Cyan)
-            };
-            let a = (f32::from(ind.alpha) / 255.0).clamp(0.0, 1.0);
-            let scale = u64::from(0.22_f32.to_bits());
-            let zero_f = u64::from(0.0_f32.to_bits());
-            unsafe {
-                call_native(
-                    dm_fn,
-                    &[
-                        0, // UpsideDownCone
-                        xy,
-                        u64::from(z.to_bits()),
-                        0,
-                        0,
-                        0,
-                        0,
-                        scale,
-                        scale,
-                        scale,
-                        u64::from(r.to_bits()),
-                        u64::from(g.to_bits()),
-                        u64::from(b.to_bits()),
-                        u64::from(a.to_bits()),
-                        zero_f,
-                        1, // bobUpAndDown
-                        1, // faceCamera
-                        0,
-                        0,
-                    ],
-                );
-            }
-        }
-    }
-
-    // 3. Update or clear native HUD help prompt only on string change.
-    if active_prompt != last_prompt
-        && let (Some(prep_addr), Some(mgr_addr)) =
-            (addrs.hud_text_prep_addr, addrs.hud_help_mgr_addr)
-    {
-        let prep: unsafe extern "C" fn() = unsafe { std::mem::transmute(prep_addr) };
-        let get_mgr: unsafe extern "C" fn() -> *mut c_void =
-            unsafe { std::mem::transmute(mgr_addr) };
-        if !active_prompt.is_empty()
-            && let Some(disp_addr) = addrs.hud_display_help_addr
-            && let Some(cstr) = sanitize_cstr(&active_prompt)
-        {
-            let disp: unsafe extern "C" fn(*mut c_void, *const c_char, u8, u8, u8, i32) =
-                unsafe { std::mem::transmute(disp_addr) };
-            unsafe {
-                prep();
-                let mgr = get_mgr();
-                if !mgr.is_null() {
-                    disp(mgr, cstr.as_ptr(), 1, 0, 1, -1);
-                }
-            }
-            UI_STATE.lock().last_rendered_prompt = active_prompt;
-        } else if active_prompt.is_empty()
-            && let Some(clr_addr) = addrs.hud_clear_help_addr
-        {
-            let clr: unsafe extern "C" fn(*mut c_void) = unsafe { std::mem::transmute(clr_addr) };
-            unsafe {
-                prep();
-                let mgr = get_mgr();
-                if !mgr.is_null() {
-                    clr(mgr);
-                }
-            }
-            let mut ui = UI_STATE.lock();
-            ui.last_rendered_prompt.clear();
-            let still_active =
-                ui.channels.values().any(|c| {
-                    !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty()
-                }) || crate::dev_overlay::is_inspector_blocking_game_pad();
-            PER_FRAME_UI_ACTIVE.store(still_active, Ordering::Release);
-        }
-    }
+    indicators::draw(addrs.project_fn, &indicators_snap);
 }
 
 #[cfg(test)]

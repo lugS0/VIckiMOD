@@ -146,6 +146,7 @@ unsafe extern "system" fn lifecycle(raw: *mut c_void, kind: u32) {
     let Ok(host) = (unsafe { Host::from_raw(raw.cast()) }) else {
         return;
     };
+    crate::game_thread::indicators::connect(unsafe { &*raw.cast::<HostV1>() });
     if let Err(reason) = start(&host, unsafe { &*raw.cast::<HostV1>() }) {
         FAILED.store(true, Release);
         host.log(LOG_WARN, reason);

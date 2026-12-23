@@ -63,6 +63,68 @@ pub(super) fn select(item: u32, mut registered: impl FnMut(u32) -> bool) -> Opti
     })
 }
 
+// One model repeatedly observed in hand immediately before each corresponding
+// single-stack credit, with the bag returning immediately afterward. Both
+// appear in the local 1.0.2.1 model table. These are visual candidates only,
+// never evidence of the model's inventory or of a grantable pickup type.
+const WEED_MODEL: u64 = 0x6617D8869E9FB710;
+const MARKED_MODEL: u64 = 0xCD618C56171950A2;
+const CUSTOM_PICKUP: u32 = 0x2C014CA6;
+
+fn preview(
+    result: &mut Resolution,
+    mut probe: impl FnMut(u32) -> Result<bool, ()>,
+) -> Option<Recipe> {
+    let mut unique = |item, hits: &mut u32, conflicts: &mut u32| {
+        let recipe = select(item, |key| match probe(key) {
+            Ok(true) => {
+                *hits += 1;
+                true
+            }
+            Ok(false) => false,
+            Err(()) => {
+                *conflicts += 1;
+                false
+            }
+        });
+        *conflicts += hits.saturating_sub(1);
+        recipe.filter(|_| *conflicts == 0)
+    };
+    let direct = unique(
+        result.item,
+        &mut result.direct_matches,
+        &mut result.conflicts,
+    );
+    let recipe = if let Some(recipe) = direct {
+        recipe
+    } else {
+        // Never fall back when any item key was recognized, ambiguous or
+        // unreadable. Reuse only the exact generic key verified for the bag.
+        if !result.model_previews || result.direct_matches != 0 || result.conflicts != 0 {
+            return None;
+        }
+        let model = match result.item {
+            WEED => WEED_MODEL,
+            0x0E75D177 => MARKED_MODEL,
+            _ => return None,
+        };
+        let mut generic_hits = 0;
+        let generic = unique(FILLABLE_BAG, &mut generic_hits, &mut result.conflicts)?;
+        if generic.key != CUSTOM_PICKUP {
+            result.conflicts += 1;
+            return None;
+        }
+        Recipe {
+            key: generic.key,
+            model,
+        }
+    };
+    result.definition = recipe.key;
+    result.model = recipe.model;
+    result.proxy = recipe.model != 0;
+    Some(recipe)
+}
+
 // Sampling is diagnostic only. It must never select a substitute definition.
 const SAMPLE: usize = 128;
 
@@ -152,33 +214,39 @@ fn sample_fallback(count: u16, table: usize, log: &mut String) {
     }
 }
 
-pub(super) fn lookup(ctx: &Context, item: u32, log: &mut String) -> Option<Recipe> {
+pub(super) fn lookup(ctx: &Context, result: &mut Resolution, log: &mut String) -> Option<Recipe> {
     let base = ctx.base;
     // SAFETY: pinned 1.0.2.1 lookup, called synchronously by 0x4C205A7
     // and 0x3341D9D with a single u32 key. Return consumed immediately.
     let resolve: unsafe extern "system" fn(u32) -> usize =
         unsafe { std::mem::transmute(base + 0x17896e0) };
-    let mut hits = 0;
-    let recipe = select(item, |k| {
+    let recipe = preview(result, |k| {
         let p = unsafe { resolve(k) };
         let _ = write!(log, " probe={k:08X}/");
         match payload_key(p) {
             Some(id) if id == k => {
-                hits += 1;
                 log.push_str("match");
-                true
+                Ok(true)
             }
             Some(id) => {
                 let _ = write!(log, "mismatch-{id:08X}");
-                false
+                Err(())
+            }
+            None if p == 0 => {
+                log.push_str("absent");
+                Ok(false)
             }
             None => {
-                log.push_str(if p == 0 { "absent" } else { "unreadable" });
-                false
+                log.push_str("unreadable");
+                Err(())
             }
         }
     });
-    let _ = write!(log, " matches={hits}");
+    let _ = write!(
+        log,
+        " matches={} conflicts={} model_only={} model_previews={}",
+        result.direct_matches, result.conflicts, result.proxy, result.model_previews
+    );
     if let (Some(root), Some(arena)) = (peek_val(base + 0x856e320), peek_val(base + 0xab83ec0)) {
         sample_primary(root, arena, log);
     } else {
@@ -194,6 +262,103 @@ pub(super) fn lookup(ctx: &Context, item: u32, log: &mut String) -> Option<Recip
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn attempt(item: u32, enabled: bool) -> Resolution {
+        Resolution {
+            item,
+            model_previews: enabled,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_two_single_item_models_allow_an_explicit_visual_fallback() {
+        assert_eq!(joaat_ci("PICKUP_CUSTOM_SCRIPT"), CUSTOM_PICKUP);
+        for (item, model) in [(WEED, WEED_MODEL), (0x0E75D177, MARKED_MODEL)] {
+            let mut record = attempt(item, false);
+            assert!(
+                preview(&mut record, |k| {
+                    assert_ne!(k, CUSTOM_PICKUP);
+                    Ok(false)
+                })
+                .is_none()
+            );
+            let mut record = attempt(item, true);
+            let recipe = preview(&mut record, |k| Ok(k == CUSTOM_PICKUP)).unwrap();
+            assert_eq!((record.direct_matches, record.conflicts), (0, 0));
+            assert!(record.proxy);
+            assert_eq!((record.definition, record.model), (CUSTOM_PICKUP, model));
+            let cells = args(recipe, Vec3::new(15., 2., 4.));
+            assert_eq!(cells[0], u64::from(CUSTOM_PICKUP));
+            assert_eq!(&cells[3..], &[0, 0, 0, model, 0, 0, 0, 0, 0]);
+        }
+        for item in [
+            0x961EDE90, 0xC7E59BAC, 0xF0C21B48, 0x8F9D8CFA, 0, 0x7C407083,
+        ] {
+            assert!(preview(&mut attempt(item, true), |k| Ok(k == CUSTOM_PICKUP)).is_none());
+        }
+    }
+
+    #[test]
+    fn ambiguous_missing_or_mismatched_payloads_cannot_authorize_a_proxy() {
+        let alternate = joaat_cs(b"PICKUP_CUSTOM_SCRIPT");
+        for (keys, errors) in [
+            (&[][..], false),
+            (&[alternate], false),
+            (&[alternate, CUSTOM_PICKUP], false),
+            (&[WEED, joaat_ci("PICKUP_WEED"), CUSTOM_PICKUP], false),
+            (&[CUSTOM_PICKUP], true),
+        ] {
+            let mut result = attempt(WEED, true);
+            let found = preview(&mut result, |k| {
+                if k == WEED && errors {
+                    Err(())
+                } else {
+                    Ok(keys.contains(&k))
+                }
+            });
+            assert_eq!(found, None);
+            assert_eq!(result.conflicts > 0, !keys.is_empty());
+            assert_eq!(
+                (result.definition, result.model, result.proxy),
+                (0, 0, false)
+            );
+        }
+        let mut result = attempt(WEED, true);
+        let direct = preview(&mut result, |k| {
+            assert_ne!(k, CUSTOM_PICKUP);
+            Ok(k == WEED)
+        });
+        assert_eq!(
+            direct,
+            Some(Recipe {
+                key: WEED,
+                model: 0
+            })
+        );
+        assert_eq!((result.direct_matches, result.proxy), (1, false));
+    }
+
+    #[test]
+    #[ignore = "requires local 1.0.2.1 data.rpf"]
+    fn verify_local_candidate_models() {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../GTA6.Xbox.v1.0.2.1/data.rpf"
+        ))
+        .unwrap();
+        f.seek(SeekFrom::Start(455655424)).unwrap();
+        let mut b = Vec::new();
+        flate2::read::ZlibDecoder::new(f.take(131072))
+            .take(28833)
+            .read_to_end(&mut b)
+            .unwrap();
+        assert_eq!(b.len(), 28832);
+        assert_eq!(b.get(..4), Some(&b"PSIN"[..]));
+        for (i, model) in [(4152, WEED_MODEL), (4512, MARKED_MODEL)] {
+            assert_eq!(&b[i..i + 8], &model.to_le_bytes());
+        }
+    }
     #[test]
     fn sample_distinguishes_loaded_inactive_and_mismatched_records() {
         let payload = [0_u32, 0, 0xabcdef01];

@@ -109,7 +109,7 @@ impl Tests {
         }
         self.active = active;
         let lines = format!(
-            "Scan pickup registry\nBag\nWeed\nMarked bills\nRemove preview\nStatus    {}",
+            "Scan pickup registry\nBag\nWeed (visual only)\nMarked bills (visual only)\nRemove preview\nStatus    {}",
             world::status()
         );
         publish_tab(
@@ -125,6 +125,6 @@ impl Tests {
     }
     pub fn evidence(&self, busy: bool, merchants: Value, automation: bool) -> Value {
         json!({"busy":busy||self.arm.is_some(),"survey":self.survey,"automation":automation,
-            "merchants":merchants,"visual":{"status":world::status(),"armed":self.arm.is_some(),"active":world::active()}})
+            "merchants":merchants,"visual":{"resolution":world::resolution().map(|r| {let mut v=json!(r);v["model"]=json!(format!("{:016X}",r.model));v}),"status":world::status(),"armed":self.arm.is_some(),"active":world::active()}})
     }
 }
