@@ -421,6 +421,23 @@ fn carried_items() -> Option<Vec<(u32, i64)>> {
   authorize a purchase, retry a payment or infer a history entry from it.
   No BuckMe mutation, merchant selection or transfer request is exposed.
 
+### Sale reconciliation
+
+Core tracks staged awards, native transfers and checking balances separately.
+Bag subtotals, transfer counts and phone entries can all differ. In a
+three-bag sale the bags contributed 2,700, 3,900 and 3,000. The first
+payment crossed a checking stack boundary. Two transfers of 838 and 962
+reported the same resulting balance in one poll. The next transfer added
+7,800. The phone showed two Yasmani entries of 1,800 and 7,800.
+
+The tracker accepts a shared balance only when the next transfer in the
+same poll completes it on the second known stack. It checks transaction
+IDs, staging deductions, stack continuity, wallet and savings, and the
+checking balance after each poll. A partial payment stays pending until
+staging empties. A missing or inconsistent report cannot authorize delivery.
+The SDK returns one settlement for the batch. Use the phone to verify
+merchant names and individual history entries.
+
 ### Jewelry validation on 1.0.2.1
 
 | ID | English label | Table | Observed Yasmani unit payout | Bag 1 | Bag 2 |
@@ -531,7 +548,7 @@ observed results. A half-second sample interval can miss short transitions.
 | `bag_move`, `bag_detached`, `bag_link_reset` | Container movement, lost visibility or invalidated event state. |
 | `bag_snapshot`, `loot_change` | Observed linked contents or individual item changes. |
 | `shop_debit`, `bank_match` | Store deductions and matched net chequing movements. |
-| `sale_item`, `sale_settled`, `sale_unresolved` | Staged per-item awards, matching bank transfer or an inconclusive sale. |
+| `sale_item`, `sale_transfer`, `sale_settled`, `sale_unresolved` | Staged awards, internal transfers, a matched batch or an inconclusive sale. |
 | `entity_loot` | Object ID, raw loot cash field and looted flag. No computed dealer price. |
 | `native_comparison` | Adjacent changes and before/after marks. Partial indexes cannot establish removals. Small player stacks newly observed around a carry appear as candidates, with raw tags. Their connection to a bag is unconfirmed. |
 

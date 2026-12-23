@@ -89,7 +89,7 @@ fn one_container_three_credits_across_ticks() {
     let rows = t.step(now, &balance(468899, 0), &posts[2..], false, &mut logs);
     assert!(
         rows.iter()
-            .any(|r| r.contains("3 credits [5400, 1500, 2490]"))
+            .any(|r| r.contains("3 transfers [5400, 1500, 2490]"))
     );
     assert_eq!(
         t.receipt,
@@ -186,5 +186,164 @@ fn partial_sale_lost_after_inconsistent_sample_drop_or_expiry() {
         t.step(later, &s, &[], case == 3, &mut logs);
         t.step(later, &balance(468899, 0), &posts[1..], false, &mut logs);
         assert_eq!(t.receipt, Settlement::default(), "case {case}");
+    }
+}
+
+// Three bags, two phone entries, three internal transfers. The first pair
+// shares a single post-transfer checking balance in the same poll.
+fn three_bags() -> Vec<Event> {
+    let mut items = vec![];
+    let mut total = 0;
+    for (item, count, amount) in [
+        (0x0E75D177, 2, 1800),
+        (six_sdk::loot::WEED, 3, 900),
+        (six_sdk::loot::WEED, 13, 3900),
+        (six_sdk::loot::WEED, 10, 3000),
+    ] {
+        total += amount;
+        items.push(event(
+            items.len() as u32 + 1,
+            (0x76529583, 0x644AFCBE),
+            item,
+            &[staged(amount, total), child(item, -count)],
+        ));
+        if item == six_sdk::loot::WEED {
+            items.push(event(
+                items.len() as u32 + 1,
+                (0x46EC9CB9, 0x518E5C1C),
+                BAG,
+                &[line(BAG, -1)],
+            ));
+        }
+    }
+    for e in &mut items {
+        e.origin = 0x072B_3FF4;
+        e.tags[0] = 0x0907BA2D;
+    }
+    items
+}
+
+fn split_posts() -> [Event; 3] {
+    [
+        (8, 838, 8762, 15000, 470221),
+        (9, 962, 7800, 962, 470221),
+        (10, 7800, 0, 8762, 478021),
+    ]
+    .map(|(id, value, remaining, quantity, checking)| {
+        let mut e = post();
+        e.id = id;
+        e.origin = 0x072B_3FF4;
+        e.balances = [10611, checking, 0];
+        e.lines[0] = staged(-value, remaining);
+        if id != 8 {
+            e.lines[1].parent = 0x33894998;
+            e.lines[1].slot = 0x81CC2559;
+        }
+        e.lines[1].quantity = quantity;
+        e.lines[1].delta = value;
+        e
+    })
+}
+
+#[test]
+fn yasmani_three_bags_split_across_checking_stacks() {
+    let now = Instant::now();
+    let mut t = tracker(now);
+    t.context.actor = 1;
+    let mut logs = vec![];
+    t.step(now, &balance(468421, 0), &[], false, &mut logs);
+    t.step(now, &balance(468421, 9600), &three_bags(), false, &mut logs);
+    let posts = split_posts();
+    let partial = t.step(now, &balance(470221, 7800), &posts[..2], false, &mut logs);
+    assert_eq!(t.receipt, Settlement::default());
+    assert!(
+        partial.iter().any(|r| r.contains("1800 / 9600")),
+        "{logs:?}"
+    );
+    let rows = t.step(now, &balance(478021, 0), &posts[2..], false, &mut logs);
+    assert_eq!(
+        t.receipt,
+        Settlement {
+            kind: six_sdk::loot::SALE,
+            actor: 1,
+            transaction: 10,
+            reports: 4,
+            before: 468421,
+            after: 478021,
+        }
+    );
+    assert!(rows.iter().any(|r| r.contains("[2700, 3900, 3000]")));
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("3 transfers [838, 962, 7800]"))
+    );
+    assert_eq!(
+        logs.iter()
+            .filter(|l| l.starts_with("sale_settled "))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn one_award_can_cross_a_stack_boundary_with_shared_or_running_balances() {
+    for running in [false, true] {
+        let now = Instant::now();
+        let mut t = tracker(now);
+        t.context.actor = 1;
+        let mut logs = vec![];
+        t.step(
+            now,
+            &balance(468421, 1800),
+            &three_bags()[..1],
+            false,
+            &mut logs,
+        );
+        let mut posts = split_posts();
+        posts[0].lines[0].quantity = 962;
+        posts[1].lines[0].quantity = 0;
+        if running {
+            posts[0].balances[1] = 469259;
+        }
+        t.step(now, &balance(470221, 0), &posts[..2], false, &mut logs);
+        assert_eq!(t.receipt.transaction, 9);
+        assert_eq!(t.receipt.reports, 1);
+        assert_eq!(t.receipt.after - t.receipt.before, 1800);
+    }
+}
+
+#[test]
+fn inconsistent_split_never_becomes_a_receipt() {
+    for case in 0..9 {
+        let now = Instant::now();
+        let mut t = tracker(now);
+        t.context.actor = 1;
+        let mut logs = vec![];
+        t.step(now, &balance(468421, 9600), &three_bags(), false, &mut logs);
+        let mut p = split_posts();
+        match case {
+            0 => p[0].balances[1] -= 1,
+            1 => p[1].balances[1] += 1,
+            2 => p[1].lines[1].slot = p[0].lines[1].slot,
+            3 => p[2].lines[1].quantity += 1,
+            4 => p[2].id = p[1].id,
+            5 => p[1].lines[0].quantity -= 1,
+            6 => {
+                p[1].lines[1].parent = p[0].lines[1].parent;
+                p[1].lines[1].slot = p[0].lines[1].slot;
+                p[1].lines[1].quantity += 15000;
+            }
+            7 => {
+                // A shared balance cannot predict a report from another poll.
+                t.step(now, &balance(469259, 8762), &p[..1], false, &mut logs);
+            }
+            8 => p[2].lines[1].item = six_sdk::loot::WEED,
+            _ => unreachable!(),
+        }
+        let first = usize::from(case == 7);
+        t.step(now, &balance(470221, 7800), &p[first..2], false, &mut logs);
+        t.step(now, &balance(478021, 0), &p[2..], false, &mut logs);
+        assert_eq!(t.receipt, Settlement::default(), "case {case}");
+        assert!(logs.iter().any(|l| l.starts_with("sale_unresolved ")));
     }
 }

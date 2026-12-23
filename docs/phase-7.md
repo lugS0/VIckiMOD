@@ -57,7 +57,23 @@ keeps checkout testing separate from existing properties. See the
   and the owner confirmed removal. The game reused a transaction number
   across these inventories. Verify the current serial, inventory and
   contents instead of treating a number as a global receipt. Neither
-  equipment slot was occupied. Whole-bag pickup remains unverified.
+  equipment slot was occupied during those tests.
+- A saved placement survived a reload. A separate managed pickup put
+  the whole bag in slot A with three Weed and two Marked Bills, left
+  slot B empty and emptied the original storage. The title reported
+  the same object, inventory and carrier across repeated samples.
+  The equipped item differed from the ground model selector. The first
+  confirmation timed out and the save retained its lock. With the updated
+  check, a new pickup passed both confirmation samples. Early respawn was
+  blocked. The cooldown survived two game saves and a separate bag appeared
+  at the saved position exactly 60 game minutes after collection. It had
+  its own three Weed and two Marked Bills while the first bag stayed equipped.
+  The second bag expired and the game confirmed removal.
+- Yasmani accepted the equipped contents along with two other bags. The
+  phone showed 1,800 for marked bills and 7,800 for narcotics. The generated
+  bag contributed 2,700 of the 9,600 total. The original tracker missed
+  the split transfer. The [updated matcher](native-economy.md#sale-reconciliation)
+  reproduces this settlement offline. A live run with the fix is still open.
 - A temporary case was placed 3.5 m ahead. The approach moved the character
   into interaction range. Standalone prompt registration and release worked,
   but captures showed no native label. The default station uses native
@@ -73,10 +89,12 @@ keeps checkout testing separate from existing properties. See the
   (10 to 11) and removal returned it to 10. Both native reports matched.
   Bag B was empty. The site recorded a 60-minute respawn timer and was
   cleared before expiry. A later game save left both receipts available.
-  Two occupied bags, actual respawn and reload still need live coverage.
+  The loose station still needs live coverage with two occupied bags,
+  respawn and reload. The whole-bag result above is a separate path.
 - A managed one-dollar checking credit and debit both matched the expected
-  balances and transaction reports across a game save. This does not verify
-  the in-game merchant name, permit delivery or reload of a purchased permit.
+  balances and transaction reports across a game save. The phone showed
+  Unknown for the custom entries. Permit delivery, cancellation and reload
+  still need a live check.
 - The local archive rehearsal passed with developer tools excluded. The
   additive asset example resolves plugin data offline. Native rendering of
   new models and textures is still open.

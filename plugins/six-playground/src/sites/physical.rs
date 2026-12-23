@@ -1,4 +1,4 @@
-//! Short-lived world pickup and manifest. A preview cannot turn into an
+//! One native object per spawn, optionally backed by a saved placement. A preview cannot turn into an
 //! award. Only a fresh physical serial can enter the inventory planner.
 use super::*;
 use six_sdk::{
@@ -15,6 +15,8 @@ enum Stage {
     Spawning,
     Present,
     Removing,
+    Handoff,
+    Equipped,
     Collecting,
     Confirmed,
     Cleared,
@@ -24,6 +26,8 @@ enum Stage {
 
 pub(super) struct Object {
     serial: u64,
+    persistent: bool,
+    handoff: u32,
     manifest: Manifest,
     temp: Temporary,
     stage: Stage,
@@ -38,7 +42,7 @@ impl Object {
     fn active(&self) -> bool {
         matches!(
             self.stage,
-            Stage::Spawning | Stage::Present | Stage::Removing | Stage::Collecting
+            Stage::Spawning | Stage::Present | Stage::Removing | Stage::Collecting | Stage::Handoff
         )
     }
     fn near(&self, f: Frame) -> bool {
@@ -80,13 +84,92 @@ impl Object {
         {
             return "Collection unavailable";
         }
+        if self.persistent && !persistent::reserve(&self.temp.plan, minute) {
+            return "Persistent site unavailable";
+        }
         let result = self.temp.start(db, minute, f, managed::view());
         if self.temp.collection.state() != CollectionState::Checking {
+            if self.persistent {
+                persistent::settle(&self.temp.plan, None, false);
+            }
             return result;
         }
         self.stage = Stage::Collecting;
         self.reason = "Checking destination";
         "Physical collection queued"
+    }
+    fn offer_bag(
+        &mut self,
+        api: &SixCoreApiV1,
+        f: Frame,
+        minute: u64,
+        s: Snapshot,
+    ) -> &'static str {
+        if !handoff_enabled()
+            || !self.bag()
+            || self.stage != Stage::Present
+            || !self.near(f)
+            || !self.matches(s)
+            || !s.present
+            || !s.bound
+            || RESTORED.load(Acquire)
+            || !SAVED.lock().collection.idle()
+            || !managed::view().is_some_and(|v| {
+                v.trial.actor == u32::from(f.actor)
+                    && v.containers == [0; 2]
+                    && v.counts == [[0; 6]; 2]
+                    && v.trial.status == six_sdk::loot_spawn::trial::NEED_BAG
+                    && v.reason == six_sdk::loot_spawn::trial::NO_EQUIPMENT
+            })
+        {
+            return "Need a verified filled bag and both equipment slots empty";
+        }
+        if self.persistent && !persistent::reserve(&self.temp.plan, minute) {
+            return "Persistent site unavailable";
+        }
+        if !world::physical::handoff(self.serial) {
+            if self.persistent {
+                persistent::settle(&self.temp.plan, None, false)
+            }
+            return "Bag handoff unavailable";
+        }
+        self.station.clear(api);
+        self.handoff = world::physical::OFFERED;
+        self.bound = true;
+        self.binding = s.binding;
+        self.stage = Stage::Handoff;
+        self.reason = "Whole bag pickup queued";
+        self.reason
+    }
+    fn poll_bag(&mut self, minute: Option<u64>) {
+        use world::physical as h;
+        self.handoff = h::handoff_status(self.serial);
+        match self.handoff {
+            h::EQUIPPED => {
+                self.stage = Stage::Equipped;
+                self.reason = "Bag equipped with verified contents";
+                if self.persistent {
+                    persistent::settle(&self.temp.plan, minute, true);
+                }
+            }
+            h::DECLINED => {
+                if self.persistent {
+                    persistent::settle(&self.temp.plan, None, false)
+                }
+                self.stage = Stage::Failed;
+                self.reason = "Game declined the bag before transfer";
+                if let Some(a) = resolve() {
+                    (a.remove)(self.serial, false);
+                }
+            }
+            h::OFFERED => {}
+            h::RELEASED => self.reason = "Use the game's pickup control",
+            h::TASK_SENT => self.reason = "Waiting for native pickup",
+            _ => {
+                self.stage = Stage::Locked;
+                self.reason = "Bag transfer uncertain. Do not retry";
+            }
+        }
     }
     fn fail(&mut self, why: &'static str) {
         self.stage = if matches!(
@@ -174,7 +257,27 @@ fn plan(point: Vec3, bag: bool, actor: u8) -> Option<(Site, Manifest)> {
     Some((site, m))
 }
 
+fn handoff_enabled() -> bool {
+    collection_enabled() && std::env::var("SIX_PHYSICAL_BAG_HANDOFF").as_deref() == Ok("1")
+}
 impl Lab {
+    pub(super) fn detach_physical(&mut self, api: &SixCoreApiV1) {
+        if let Some(o) = self.physical.take() {
+            o.station.clear(api);
+            if matches!(o.stage, Stage::Present | Stage::Spawning)
+                && let Some(a) = resolve()
+            {
+                (a.remove)(o.serial, false);
+            }
+        }
+    }
+    pub(crate) fn take_bag(&mut self, api: &SixCoreApiV1, f: Frame) -> &'static str {
+        let (Some(o), Some(native), Some(minute)) = (&mut self.physical, resolve(), self.minute)
+        else {
+            return "No active bag";
+        };
+        o.offer_bag(api, f, minute, (native.read)())
+    }
     pub(crate) fn physical_active(&self) -> bool {
         self.physical.as_ref().is_some_and(Object::active)
     }
@@ -189,7 +292,7 @@ impl Lab {
         &mut self,
         api: &SixCoreApiV1,
         f: Frame,
-        bag: bool,
+        action: Action,
     ) -> &'static str {
         let (Some(native), Some(db)) = (resolve(), self.registry) else {
             return "Physical loot unavailable";
@@ -203,10 +306,41 @@ impl Lab {
         {
             return "Waiting for a free station";
         }
-        let point = f.ahead(2.25);
-        let Some((site, manifest)) = plan(point, bag, f.actor) else {
-            return "Invalid manifest";
+        let keep = matches!(action, Action::Keepbag | Action::Keepprop);
+        let show = matches!(action, Action::Showprop);
+        let persistent = keep || show;
+        let (mut site, manifest) = if show {
+            let saved = SAVED.lock();
+            let Some(s) = saved
+                .physical
+                .as_ref()
+                .filter(|v| self.minute.is_some_and(|m| v.available(m)))
+            else {
+                return "No available persistent site";
+            };
+            let Some(m) = s.manifest() else {
+                return "Invalid saved manifest";
+            };
+            (s.plan.clone(), m)
+        } else {
+            if keep && (SAVED.lock().physical.is_some() || self.minute.is_none()) {
+                return "Persistent placement occupied or clock unavailable";
+            }
+            let bag = matches!(action, Action::Spawnbag | Action::Keepbag);
+            let Some((mut site, m)) = plan(f.ahead(2.25), bag, f.actor) else {
+                return "Invalid manifest";
+            };
+            if keep {
+                site.respawn = Some(60)
+            }
+            (site, m)
         };
+        let point = site.position;
+        if !(4.0..=64.).contains(&point.dist_sq_2d(f.position))
+            || (point.z - f.position.z).abs() > 2.
+        {
+            return "Stand 2 to 8 m from the placement";
+        }
         if site.resolve(|id| db.lookup(id)).is_err() {
             return "Unregistered item";
         }
@@ -217,9 +351,27 @@ impl Lab {
         if serial == 0 {
             return "Physical request refused";
         }
+        if persistent {
+            let mut saved = SAVED.lock();
+            if RESTORED.load(Acquire)
+                || (keep && saved.physical.is_some())
+                || (show && saved.physical.as_ref().is_none_or(|s| s.plan != site))
+            {
+                drop(saved);
+                (native.remove)(serial, false);
+                return "Save changed";
+            }
+            if keep {
+                saved.physical = Some(persistent::Placement::new(site.clone()));
+            }
+            self.materialize = false;
+        }
+        site.collected_at = None;
         self.hide(api);
         self.physical = Some(Object {
             serial,
+            persistent,
+            handoff: 0,
             manifest,
             station,
             stage: Stage::Spawning,
@@ -237,7 +389,11 @@ impl Lab {
                 reason: "",
             },
         });
-        "Physical spawn queued"
+        if persistent {
+            "Persistent spawn queued"
+        } else {
+            "Physical spawn queued"
+        }
     }
     pub(crate) fn clear_physical(&mut self, api: &SixCoreApiV1) -> &'static str {
         let Some(o) = self.physical.as_mut() else {
@@ -280,7 +436,15 @@ impl Lab {
             return;
         };
         let s = (native.read)();
-        let valid = eligible && f.is_some_and(|p| p.actor == o.temp.actor && p.wanted == 0);
+        if o.stage == Stage::Handoff {
+            o.poll_bag(self.minute);
+            self.materialize |= o.persistent && o.stage == Stage::Equipped;
+            o.station.clear(api);
+            return;
+        }
+        let valid = eligible
+            && !RESTORED.load(Acquire)
+            && f.is_some_and(|p| p.actor == o.temp.actor && p.wanted == 0);
         if !o.matches(s) {
             o.fail("Physical serial changed");
         } else if s.status == world::UNCERTAIN {
@@ -314,7 +478,9 @@ impl Lab {
                 if !near {
                     o.review = None;
                 }
-                let label = if o.bound {
+                let label = if o.bound && review && handoff_enabled() {
+                    "Pick up filled bag"
+                } else if o.bound {
                     "Inspect filled bag"
                 } else if o.bag() {
                     "Inspect Six bag"
@@ -331,7 +497,14 @@ impl Lab {
                     label,
                 ) && near
                 {
-                    if !o.bag()
+                    if o.bound
+                        && review
+                        && handoff_enabled()
+                        && let Some(m) = self.minute
+                    {
+                        o.reason = o.offer_bag(api, p, m, s);
+                        o.review = None;
+                    } else if !o.bag()
                         && review
                         && let (Some(db), Some(minute)) = (self.registry, self.minute)
                     {
@@ -339,7 +512,7 @@ impl Lab {
                         o.review = None;
                     } else {
                         o.inspect(api);
-                        if !o.bag() {
+                        if !o.bag() || (o.bound && handoff_enabled()) {
                             o.review = Some(Instant::now());
                         }
                     }
@@ -349,6 +522,17 @@ impl Lab {
         } else {
             o.stage = Stage::Spawning;
         }
+        if o.persistent {
+            match o.stage {
+                Stage::Confirmed => {
+                    persistent::settle(&o.temp.plan, self.minute, true);
+                    self.materialize = true;
+                }
+                Stage::Failed => persistent::settle(&o.temp.plan, None, false),
+                Stage::Locked => persistent::lock(&o.temp.plan),
+                _ => {}
+            }
+        }
         o.station.clear(api);
         if o.stage == Stage::Failed && o.matches(s) {
             (native.remove)(o.serial, false);
@@ -356,10 +540,16 @@ impl Lab {
     }
     pub(crate) fn physical_evidence(&self, automation: bool) -> Value {
         let enabled = automation && collection_enabled() && resolve().is_some();
+        let site = SAVED
+            .lock()
+            .physical
+            .as_ref()
+            .map(|s| s.evidence(self.minute));
+        let handoff_enabled = enabled && handoff_enabled();
         let Some(o) = &self.physical else {
-            return json!({"enabled":enabled,"stage":"idle","serial":0});
+            return json!({"enabled":enabled,"stage":"idle","serial":0,"persistent":false,"site":site,"handoff_enabled":handoff_enabled,"handoff":0});
         };
-        json!({"enabled":enabled,"stage":o.stage,"kind":if o.bag(){"bag"}else{"loose"},
+        json!({"enabled":enabled,"site":site,"persistent":o.persistent,"handoff":o.handoff,"handoff_enabled":handoff_enabled,"stage":o.stage,"kind":if o.bag(){"bag"}else{"loose"},
             "serial":o.serial,"item":o.manifest.model_item,"quantity":o.manifest.counts.iter().sum::<u32>(),
             "contents":o.temp.plan.contents,"inspections":o.inspections,"description":describe(&o.temp.plan),
             "settling":o.bag() && !o.bound && o.stage == Stage::Present && o.temp.created.elapsed() < Duration::from_secs(2),

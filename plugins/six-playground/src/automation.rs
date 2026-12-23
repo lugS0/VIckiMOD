@@ -14,6 +14,7 @@ impl Play {
             && !matches!(
                 act,
                 Action::Inspectprop
+                    | Action::Takebag
                     | Action::Collectprop
                     | Action::Lookleft
                     | Action::Lookright
@@ -38,10 +39,13 @@ impl Play {
             return "Wait for idle outdoor free roam";
         }
         match act {
-            Action::Spawnprop | Action::Spawnbag => {
-                self.sites
-                    .spawn_physical(self.api, f, matches!(act, Action::Spawnbag))
-            }
+            Action::Forgetprop => self.sites.forget_physical(),
+            Action::Takebag => self.sites.take_bag(self.api, f),
+            Action::Keepbag
+            | Action::Keepprop
+            | Action::Showprop
+            | Action::Spawnprop
+            | Action::Spawnbag => self.sites.spawn_physical(self.api, f, act),
             Action::Inspectprop | Action::Collectprop => {
                 self.sites
                     .use_physical(self.api, f, matches!(act, Action::Collectprop))

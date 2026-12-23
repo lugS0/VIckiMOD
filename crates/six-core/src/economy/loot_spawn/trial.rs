@@ -138,6 +138,7 @@ struct Service {
     input_epoch: u64,
     spent: [bool; 2],
     target: Option<Target>,
+    empty_owner: Option<(u32, u64, u64)>,
     sampled: Option<Instant>,
     started: Option<Instant>,
     confirm: bool,
@@ -445,6 +446,19 @@ pub(in crate::economy) fn configure(_: &Natives, image: &[u8]) {
         }
     }
 }
+// An empty inventory has no award Target. Preserve its observed owner
+// separately so a missing observation cannot masquerade as empty equipment.
+fn empty_owner(o: &Observation, revision: u64, epoch: u64) -> Option<(u32, u64, u64)> {
+    let s = o.result.as_ref().ok()?;
+    (o.actor.is_campaign_protagonist()
+        && !o.slot.is_empty()
+        && s.inventory >> 24 == 0xc0
+        && s.filled_slots == 0
+        && s.index.bags.is_empty()
+        && s.index.keys.is_empty())
+    .then_some((o.actor as u32, revision, epoch))
+}
+
 pub(in crate::economy) fn sample(
     now: Instant,
     obs: Option<&Observation>,
@@ -512,6 +526,9 @@ pub(in crate::economy) fn sample(
             }
         })?
     });
+    s.empty_owner = obs
+        .filter(|_| s.view.status == NEED_BAG && missing == NO_EQUIPMENT)
+        .and_then(|o| empty_owner(o, revision, epoch));
     let v = s.view;
     if v.status == NEED_BAG {
         s.detail.reason = missing;
@@ -573,7 +590,20 @@ extern "system" fn inspect() -> BagView {
             && s.fresh(Instant::now())
             && t.current()
     });
-    s.snapshot(trial, live)
+    let mut view = s.snapshot(trial, live);
+    if trial.status == NEED_BAG && view.reason == NO_EQUIPMENT {
+        if let Some((actor, revision, epoch)) = s.empty_owner
+            && s.fresh(Instant::now())
+            && crate::host::economy_current()
+            && epoch == accounts::epoch()
+            && revision == crate::host::economy_revision()
+        {
+            view.trial.actor = actor;
+        } else {
+            view.reason = WORLD_CHANGED;
+        }
+    }
+    view
 }
 extern "system" fn plan_bag(item: u32, actor: u32, delta: i64, slot: u32) -> u64 {
     let mut s = SERVICE.lock();
@@ -682,6 +712,22 @@ mod tests {
         };
         s.filled_slots = 1;
         o
+    }
+    #[test]
+    fn no_equipment_preserves_actor_without_creating_an_award_target() {
+        let mut o = observation();
+        o.actor = OwnerId::Jason;
+        assert_eq!(empty_owner(&o, 5, 6), None);
+        let s = o.result.as_mut().unwrap();
+        s.filled_slots = 0;
+        s.index.bags.clear();
+        s.index.keys.clear();
+        assert_eq!(empty_owner(&o, 5, 6), Some((1, 5, 6)));
+        assert!(Target::new(&o, 5, 6).is_none());
+        o.actor = OwnerId::Lucia;
+        assert_eq!(empty_owner(&o, 5, 6), Some((0, 5, 6)));
+        o.slot.clear();
+        assert_eq!(empty_owner(&o, 5, 6), None);
     }
     fn preview(t: &Target, item: u32, slot: u32) -> Outcome {
         let keys = &t.bags[&slot].keys;

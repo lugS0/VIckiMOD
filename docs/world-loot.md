@@ -10,7 +10,7 @@ as the implementation of a site or as proof that a native pickup worked.
 | [Inventory discovery](../crates/six-sdk/src/loot/discovery.rs) | Observe equipment, children, item and slot IDs, parent relationships and counts. | Which empty entries can accept contents, capacity rules and routing for additional container types. |
 | [Content registry and sites](../crates/six-sdk/src/loot_spawn/content.rs) | Share Six item and container definitions, validate contents, restore placements, track collection and game-time respawn. | Native item registration and binding to the title's inventory, icons and models. |
 | [Native visual probe](../crates/six-sdk/src/loot_spawn/world.rs) | Show a temporary bag model and verify removal. The loose Weed and Marked Bills tests found no unique pickup definition. | Visual probes alone do not establish contents or an award. |
-| [Physical pickup](../crates/six-sdk/src/loot_spawn/world/physical.rs) | In managed validation, inspect a filled bag through verified native storage or collect a loose unit into a compatible stack after object removal. | Carrying a spawned bag, sale, persistence and manual loose interaction. |
+| [Physical pickup](../crates/six-sdk/src/loot_spawn/world/physical.rs) | Managed pickup, sale and timed respawn of a filled bag passed in-game. Direct loose collection also passed with a compatible stack. | Manual two-press interaction, loose-site reload and respawn, and live reconciliation of a split sale. |
 | [Inventory trial](../crates/six-sdk/src/loot_spawn/trial.rs) | Target equipped inventory by verified slot and owner, independent of a two-ID bag list. | Whether a given item fits an observed bag and has one verified route. |
 | [Loose item station](../crates/six-sdk/src/loot_spawn/content/collection.rs) | Review an inventory route at a saved marker and consume the site on a verified receipt. | End-to-end validation of the new interaction in the game. |
 
@@ -228,7 +228,7 @@ a 24-second timeout can withdraw the object.
   root. A transaction ID alone proves nothing. A later sample must match
   every requested stack and its parent before the prompt changes to
   **Inspect filled bag**. Losing the binding disables further attempts.
-  The test never transfers the whole bag to the player.
+  Filling alone leaves the bag on the ground. Pickup requires a separate request.
 - `spawnprop` chooses Weed or Marked Bills. Without equipment it can
   still place the model. Inspection never modifies inventory. The
   loot control reviews the loose item and a fresh press within five
@@ -242,7 +242,39 @@ a 24-second timeout can withdraw the object.
   single unit in the same equipped slot. A missing object or ambiguous
   result must never trigger another award.
 
-These trial objects are temporary and are never written to the saved site.
+## Persistent physical sites and whole bags
+
+The previous commands create temporary objects. Managed Playground also
+provides one optional physical placement per game save, separate from the
+ordinary site. Use `keepbag` or `keepprop` to place it. The in-memory plan
+joins the next game save through the existing save component. No action
+forces a save. Old components without the new field still load.
+
+- `clearprop` withdraws the current object. `showprop` requests a fresh
+  object at the same coordinates while 2 to 8 metres away. `forgetprop`
+  removes an inactive, unlocked placement from the running state.
+- On reload, after cooldown or after leaving the 8 m radius, stand still
+  2 to 6 m from the site on foot for two seconds for automatic placement.
+  Travel during cooldown is allowed. The owner recreates the object with
+  a new serial and verifies the native contents again.
+- The saved record contains the recipe, position, cooldown and collection
+  lock. Each verified award starts a 60-game-minute cooldown. A save in
+  the middle of dispatch records a lock. Never retry an uncertain award
+  or remove its lock manually. Live handles never cross a save boundary.
+
+With `SIX_PHYSICAL_BAG_HANDOFF=1` in managed validation, stand in range
+with empty hands and both bag slots free. Inspect a verified filled bag
+and press loot again within five seconds to request pickup, or use
+`takebag` separately over MCP. Only one offer is permitted per serial.
+Core checks the actual object and its game-selected carry configuration.
+Once control passes to the game, explicit and timed deletion are disabled.
+A carry animation or a vanished prop cannot prove an award. Wait for the
+same object and inventory, the player as carrier, the exact five units
+under the equipped bag and an empty detached inventory on repeat reads.
+The ground model selector and equipped item can differ. The equipped
+slot, container item, owner and child identities must stay consistent
+across both reads.
+Check `physical.handoff` and the equipped slots before proceeding.
 
 ## Display and pickup diagnostics
 

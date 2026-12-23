@@ -4,6 +4,7 @@
 //! Handles are private to the script and discarded on world invalidation.
 mod binding;
 mod catalog;
+mod handoff;
 mod physical_api;
 mod sites;
 mod survey;
@@ -62,9 +63,11 @@ struct Live {
 struct State {
     resolution: Resolution,
     physical: physical::Snapshot,
+    handoff: handoff::Handoff,
     ensured: bool,
     probed: bool,
     initialized_inventory: Option<u32>,
+    cleanup_inventory: Option<u32>,
     fill: crate::economy::native::preflight::Fill,
     observed: Option<(Instant, catalog::Recipe)>,
     recipe: Option<catalog::Recipe>,
@@ -77,6 +80,11 @@ struct State {
 }
 impl State {
     fn change(&mut self, stage: u32, note: &str) {
+        // Removal is still pending. An offered bag can only be declined
+        // safely once cleanup succeeds or the game explicitly refuses it.
+        if !matches!(stage, VISIBLE | PLACED | WAITING | REMOVING) {
+            self.handoff.close(stage == UNCERTAIN);
+        }
         self.resolution.status = stage;
         if self.logs.len() >= 12 {
             self.logs.pop_front();
@@ -110,6 +118,7 @@ impl State {
         self.ensured = false;
         self.probed = false;
         self.initialized_inventory = None;
+        self.cleanup_inventory = None;
         self.fill = Default::default();
         self.resolution = Resolution {
             serial: self.serial as u64,
@@ -128,6 +137,9 @@ impl State {
         true
     }
     fn cancel(&mut self) {
+        if self.handoff.released() {
+            return;
+        }
         if self.request.is_some() {
             self.change(
                 if self.live.is_some() {
@@ -141,6 +153,15 @@ impl State {
     }
     fn expire(&mut self, now: Instant, epoch: u64, revision: u64) {
         let Some(q) = self.request else { return };
+        if self.handoff.released() {
+            if epoch != q.epoch || revision != q.revision || self.handoff.expired(now) {
+                self.change(
+                    UNCERTAIN,
+                    "whole bag ownership unconfirmed, cleanup disabled",
+                );
+            }
+            return;
+        }
         if epoch != q.epoch {
             self.change(
                 if self.live.is_some() {
@@ -184,6 +205,7 @@ pub(crate) fn configure(natives: &Natives, image: &[u8]) {
             .all(|&(at, v)| image.get(at..at + 16) == Some(&v.to_le_bytes()[..]))
     {
         binding::configure(natives, image);
+        handoff::configure(natives, image);
         let mut s = STATE.lock();
         if s.stage == OFF {
             s.resolution.model_previews =
@@ -340,6 +362,10 @@ fn service(ctx: &Context, key: usize) {
 }
 
 fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) {
+    if s.handoff.released() {
+        handoff::poll(ctx, s, now);
+        return;
+    }
     let [a, b] = l.handle;
     // SAFETY: full 128-bit returned script handle, same owner and world.
     // DOES_PICKUP_EXIST resolves only a typed pickup (type 6 at 0x5897A3E).
@@ -361,6 +387,10 @@ fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) 
         return;
     }
     let object = unsafe { call_native(ctx.base + OBJECT, &l.handle)[0] == 1 };
+    if s.cleanup_inventory.is_some() && !handoff::detached(ctx, s, l, object) {
+        s.change(UNCERTAIN, "bag no longer safely detached, cleanup disabled");
+        return;
+    }
     s.observed = s.recipe.filter(|_| object).map(|r| (now, r));
     if object {
         // 0x59AC28D resolves the associated object only once it streams in.
@@ -391,7 +421,9 @@ fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) 
             s.invalidate_bag();
         }
         if std::env::var("SIX_PHYSICAL_BAG_PROBE").as_deref() == Ok("1")
-            && player(ctx).is_some_and(|p| nearby(p, q.point))
+            && player(ctx).is_some_and(|p| {
+                nearby(p, q.point) || s.physical.bound && handoff::near(p, q.point)
+            })
             && crate::title_v1021::read_clock_snapshot(ctx.base)
                 .is_some_and(|c| c.valid && !c.clock_paused && !c.on_mission)
         {
@@ -400,6 +432,7 @@ fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) 
                 ev = binding::ensure_once(ctx, l.handle, r.model);
                 if ev.initialized && ev.status == binding::VERIFIED && ev.inventory >> 24 == 0xa3 {
                     s.initialized_inventory = Some(ev.inventory);
+                    s.cleanup_inventory = Some(ev.inventory);
                 }
                 s.logs
                     .push_back(format!("physical_bag component probe status={}", ev.status));
@@ -426,6 +459,9 @@ fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) 
                     s.logs.push_back(note);
                 }
                 s.physical.bound = s.fill.verified();
+                if s.physical.bound && handoff::release(ctx, s, l, q, now) {
+                    return;
+                }
             }
         } else if s.initialized_inventory.is_some() {
             s.invalidate_bag();

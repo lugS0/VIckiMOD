@@ -8,6 +8,7 @@ use six_sdk::{
 };
 use std::{ffi::c_char, sync::LazyLock};
 mod managed;
+mod persistent;
 mod physical;
 const CHANNEL: u32 = 0xec00_0007;
 const INVENTORY: u32 = 0xec00_0008;
@@ -27,6 +28,8 @@ fn collection_enabled() -> bool {
 #[serde(deny_unknown_fields)]
 struct Saved {
     site: Option<Site>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    physical: Option<persistent::Placement>,
     #[serde(default, skip_serializing_if = "Collection::idle")]
     collection: Collection,
 }
@@ -37,12 +40,14 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
     let Some(value) = (unsafe { save_events::decode::<Saved>(data, len) }) else {
         return false;
     };
-    if value.site.as_ref().is_some_and(|v| !v.valid())
+    if value.physical.as_ref().is_some_and(|s| !s.valid())
+        || value.site.as_ref().is_some_and(|v| !v.valid())
         || (!value.collection.idle() && value.site.is_none())
     {
         return false;
     }
-    *SAVED.lock() = value;
+    let mut saved = SAVED.lock();
+    *saved = value;
     RESTORED.store(true, Release);
     true
 }
@@ -298,6 +303,8 @@ fn approach_point(player: Vec3, point: Vec3) -> Option<Vec3> {
 #[derive(Default)]
 pub(super) struct Lab {
     physical: Option<physical::Object>,
+    materialize: bool,
+    stationary: Option<(u8, Vec3, Instant)>,
     temporary: Option<Temporary>,
     minute: Option<u64>,
     position: Option<Vec3>,
@@ -549,6 +556,8 @@ impl Lab {
         }
         let restored = RESTORED.swap(false, AcqRel);
         if restored {
+            self.materialize = true;
+            self.detach_physical(api);
             self.loaded = true
         }
         let f =
@@ -567,7 +576,14 @@ impl Lab {
         self.position = f.map(|player| player.position);
         let (stage, stage_changed, mut dormant) = {
             let mut saved = SAVED.lock();
-            let Saved { site, collection } = &mut *saved;
+            // Track departures and cooldowns even while moving, in a
+            // vehicle or busy. Only spawning requires stable free roam.
+            if let Some(placement) = &saved.physical {
+                self.materialize |= placement.rearm(frame.map(|p| p.position), minute);
+            }
+            let Saved {
+                site, collection, ..
+            } = &mut *saved;
             let old = collection.state();
             if switched
                 || restored
@@ -606,6 +622,24 @@ impl Lab {
                     }),
             )
         };
+        if !self.physical_active()
+            && !switched
+            && !restored
+            && !busy
+            && !another_station
+            && !input.inspector_open
+            && !input.f10_menu_open
+            && stage == CollectionState::Idle
+            && let Some(player) = f.filter(|p| experiments::safe(*p))
+        {
+            // During load the game can report a standing actor briefly before
+            // resolving the vehicle. Wait for stable outdoor observations.
+            if self.stable_on_foot(player.actor, player.position, now) {
+                self.restore_physical(api, player);
+            }
+        } else {
+            self.stationary = None;
+        }
         if self.physical_active() {
             let eligible = !switched
                 && !restored

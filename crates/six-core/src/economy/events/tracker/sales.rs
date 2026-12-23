@@ -4,6 +4,7 @@ use super::*;
 use six_sdk::loot::{SALE, Settlement};
 
 const CHEQUING: (u32, u32) = (0x26457C8E, 0x006854CF);
+const CHEQUING_NEXT: (u32, u32) = (0x33894998, 0x81CC2559);
 const INTERMEDIATE: (u32, u32) = (0x72151AC3, 0xCE548CF5);
 fn staging(l: &Line) -> bool {
     l.item == CASH && (l.parent, l.slot) == INTERMEDIATE
@@ -23,31 +24,55 @@ struct Batch {
     parts: Vec<i64>,
     paid: i64,
     credits: Vec<(u32, i64)>,
+    stacks: [Option<i64>; 2],
 }
 impl Batch {
-    fn transfer(&mut self, e: &Event) -> bool {
+    fn transfer(&mut self, e: &Event, split: &mut Option<i64>) -> bool {
         // The destination's quantity is one stack, not the whole account.
         let [debit, credit] = e.rows() else {
             return false;
         };
         let value = credit.delta;
-        // Support at most one transfer per stack. A category can group several.
+        // One sale credit may spill over to the next checking stack.
+        // Only allow an extra report when both destinations were observed.
+        let stack = match (credit.parent, credit.slot) {
+            CHEQUING if self.stacks[1].is_none() => 0,
+            CHEQUING_NEXT => 1,
+            _ => return false,
+        };
+        let spill = stack == 1 && self.stacks[0].is_some();
         if matches!(e.id, 0 | u32::MAX)
-            || self.credits.len() >= self.items.len()
+            || self.credits.len() >= self.items.len() + usize::from(spill)
             || self.credits.iter().any(|(tx, _)| *tx == e.id)
             || !staging(debit)
             || credit.item != CASH
-            || (credit.parent, credit.slot) != CHEQUING
             || value <= 0
             || credit.quantity < value
             || value > self.amount - self.paid
             || debit.delta != -value
             || debit.quantity != self.amount - self.paid - value
             || e.balances[0] != self.before[0]
-            || self.before[1].checked_add(self.paid + value) != Some(e.balances[1])
+            || self.stacks[stack]
+                .is_some_and(|last| last.checked_add(value) != Some(credit.quantity))
         {
             return false;
         }
+        let Some(expected) = self.before[1].checked_add(self.paid + value) else {
+            return false;
+        };
+        // Both legs of a split can carry the same final balance. Defer
+        // only until the matching second stack in this snapshot.
+        if let Some(target) = split.take() {
+            if stack != 1 || target != expected || e.balances[1] != target {
+                return false;
+            }
+        } else if e.balances[1] != expected {
+            if stack != 0 || e.balances[1] < expected {
+                return false;
+            }
+            *split = Some(e.balances[1]);
+        }
+        self.stacks[stack] = Some(credit.quantity);
         self.paid += value;
         self.credits.push((e.id, value));
         true
@@ -106,6 +131,7 @@ impl Sales {
             logs.push("sale_unresolved timeout".into());
         }
         let mut prior = self.pending.as_ref().map_or(0, |b| b.credits.len());
+        let mut split = None;
         for e in events {
             // Older reports can lack origin data. A known different protagonist
             // must never contribute to a sale on the shared account.
@@ -127,6 +153,7 @@ impl Sales {
                     };
                     if quantity == paid && self.pending.is_none() {
                         prior = 0;
+                        split = None;
                         self.pending = Some(Batch {
                             start: now,
                             before,
@@ -137,6 +164,7 @@ impl Sales {
                             parts: vec![],
                             paid: 0,
                             credits: vec![],
+                            stacks: [None; 2],
                         });
                         self.rows.clear();
                     }
@@ -172,7 +200,7 @@ impl Sales {
                 }
                 (0xB5AE6C17, 0xDFADCFB3) if e.rows().iter().any(staging) => {
                     let b = self.pending.as_mut()?;
-                    if !b.transfer(e) {
+                    if !b.transfer(e, &mut split) {
                         self.pending = None;
                         self.rows.clear();
                         logs.push("sale_unresolved unmatched_transfer".into());
@@ -193,7 +221,7 @@ impl Sales {
         // Multiple native reports may arrive with a single player snapshot.
         // Compare each report above, but only the last balances against it.
         let b = self.pending.as_ref()?;
-        if !b.matches(current, secondary) {
+        if split.is_some() || !b.matches(current, secondary) {
             self.pending = None;
             self.rows.clear();
             logs.push("sale_unresolved unmatched_balances".into());
@@ -217,7 +245,7 @@ impl Sales {
         self.rows = vec![format!("Sale +{}  matched BuckMe", b.amount)];
         if credits.len() > 1 {
             self.rows
-                .push(format!("{} credits {credits:?}", credits.len()));
+                .push(format!("{} transfers {credits:?}", credits.len()));
         }
         if !b.parts.is_empty() && b.subtotal == 0 {
             self.rows.push(format!("Bag totals {:?}", b.parts));

@@ -40,6 +40,7 @@ impl State {
     ) -> bool {
         let snap = self.physical_read(now, epoch, revision);
         if serial == 0
+            || self.handoff.released()
             || snap.serial != serial
             || !matches!(self.stage, WAITING | PLACED | VISIBLE)
             || collect && (!snap.present || snap.manifest.model_item == FILLABLE_BAG)

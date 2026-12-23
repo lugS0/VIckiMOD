@@ -84,6 +84,58 @@ pub fn resolve() -> Option<&'static ApiV1> {
     None
 }
 
+/// Optional whole-object transfer in the managed validation profile.
+/// The ownership transition is separate from loose-item collection.
+pub const OFFERED: u32 = 1;
+/// The game may pick up the object through ordinary player interaction.
+pub const RELEASED: u32 = 2;
+/// Only reported after matching the carried inventory and equipment stacks.
+pub const EQUIPPED: u32 = 3;
+pub const DECLINED: u32 = 4;
+/// Ownership is uncertain. Never retry, delete or grant contents.
+pub const AMBIGUOUS: u32 = 5;
+/// A native carry task is in flight. This is not proof of collection.
+pub const TASK_SENT: u32 = 6;
+
+/// Request one whole-bag handoff. A successful return only queues it.
+pub fn handoff(serial: u64) -> bool {
+    serial != 0 && transfer(serial, true) == OFFERED
+}
+
+/// Zero means unavailable or an unknown serial. Querying never queues work.
+pub fn handoff_status(serial: u64) -> u32 {
+    if serial == 0 {
+        0
+    } else {
+        transfer(serial, false)
+    }
+}
+
+#[cfg(windows)]
+fn transfer(serial: u64, request: bool) -> u32 {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
+    // SAFETY: optional versioned function in resident Core. Preserve ApiV1 layout.
+    unsafe {
+        let m = GetModuleHandleW(name.as_ptr());
+        if m.is_null() {
+            return 0;
+        }
+        let Some(p) = GetProcAddress(m, c"six_core_physical_handoff_v1".as_ptr().cast()) else {
+            return 0;
+        };
+        let invoke = std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            unsafe extern "system" fn(u64, bool) -> u32,
+        >(p);
+        invoke(serial, request)
+    }
+}
+#[cfg(not(windows))]
+fn transfer(_: u64, _: bool) -> u32 {
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

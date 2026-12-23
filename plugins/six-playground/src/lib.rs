@@ -169,6 +169,11 @@ impl Play {
             | Action::Lookdown
             | Action::Spawnprop
             | Action::Spawnbag
+            | Action::Keepbag
+            | Action::Keepprop
+            | Action::Showprop
+            | Action::Forgetprop
+            | Action::Takebag
             | Action::Inspectprop
             | Action::Collectprop
             | Action::Clearprop
