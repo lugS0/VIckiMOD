@@ -223,14 +223,18 @@ unsafe extern "system" fn on_tick(
             hud.door_indicators.len(),
         )
     };
-    let status_line = format!(
-        "Bag: {}/8 (${}) | Dirty: ${} | {:02}:00 | {}",
-        hud.carry_bag_items,
-        hud.carry_bag_value,
-        hud.dirty_cash,
-        hud.game_hour,
-        hud.nearest_summary
-    );
+    let status_line = if six_sdk::save_events::synchronized() {
+        format!("{:02}:00 | {}", hud.game_hour, hud.nearest_summary)
+    } else {
+        format!(
+            "Bag: {}/8 (${}) | Dirty: ${} | {:02}:00 | {}",
+            hud.carry_bag_items,
+            hud.carry_bag_value,
+            hud.dirty_cash,
+            hud.game_hour,
+            hud.nearest_summary
+        )
+    };
     let rows_nl = hud
         .inspector_lines
         .iter()
@@ -510,7 +514,7 @@ fn init_plugin() {
     };
 
     let register_validation = six_sdk::save_events::registration();
-    let validation = six_sdk::save_events::profile().is_some();
+    let validation = six_sdk::save_events::requested();
     if validation && register_validation.is_none() {
         let message = b"save validation requires a matching six_core.dll";
         unsafe { (api.log_message)(0, message.as_ptr().cast(), message.len()) };

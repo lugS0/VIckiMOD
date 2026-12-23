@@ -1,0 +1,379 @@
+//! Temporary native pickup experiment on the owning game script.
+//! No nearest-object search, entity deletion, inventory credit or model pin.
+//! Handles are private to the script and discarded on world invalidation.
+mod catalog;
+mod sites;
+mod survey;
+use crate::{
+    economy::accounts,
+    host,
+    memory::peek_val,
+    natives::{Natives, call_native},
+    script_context::{self, Context, Owner},
+};
+use parking_lot::Mutex;
+use six_sdk::{loot_spawn::world::*, math::Vec3};
+use std::{
+    collections::VecDeque,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
+pub(crate) use survey::set_base;
+
+const CREATE: usize = 0x4C12CA0;
+const EXISTS: usize = 0x4C12F20;
+const OBJECT: usize = 0x4C12F80;
+const REMOVE: usize = 0x4C16310;
+const BLOCK: usize = 0x4C17810;
+const PED: usize = 0x4504480;
+const POSITION: usize = 0x3C09D00;
+const HANDLERS: &[(u64, usize)] = &[
+    (0xC22A05A7045F73AF, CREATE),
+    (0x52BF8B2E503E358A, EXISTS),
+    (0x0825515C26104924, OBJECT),
+    (0x5132D54DCD772753, REMOVE),
+    (0x8F449242470AF9DF, BLOCK),
+    (crate::natives::PLAYER_PED_ID, PED),
+    (crate::natives::GET_ENTITY_COORDS, POSITION),
+];
+const QUEUE_LIMIT: Duration = Duration::from_secs(12);
+const DISPLAY: Duration = Duration::from_secs(8);
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+#[derive(Clone, Copy)]
+struct Request {
+    item: u32,
+    point: Vec3,
+    epoch: u64,
+    revision: u64,
+    at: Instant,
+}
+#[derive(Clone, Copy)]
+struct Live {
+    owner: Owner,
+    handle: [u64; 2],
+    at: Instant,
+    seen: bool,
+    removal: Option<Instant>,
+}
+#[derive(Default)]
+struct State {
+    stage: u32,
+    serial: usize,
+    request: Option<Request>,
+    live: Option<Live>,
+    next: Option<Instant>,
+    logs: VecDeque<String>,
+}
+impl State {
+    fn change(&mut self, stage: u32, note: &str) {
+        if self.logs.len() >= 12 {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(format!(
+            "native_world_preview seq={} item={:08X} state={} {} {note}",
+            self.serial,
+            self.request.map_or(0, |q| q.item),
+            stage,
+            text(stage)
+        ));
+        self.stage = stage;
+        if !matches!(stage, WAITING | VISIBLE | PLACED | REMOVING) {
+            self.request = None;
+            self.live = None;
+            self.next = None;
+        }
+    }
+    fn begin(&mut self, item: u32, point: Vec3, now: Instant) -> bool {
+        if self.request.is_some()
+            || matches!(self.stage, OFF | UNCERTAIN)
+            || !catalog::allowed(item)
+            || !valid(point)
+        {
+            return false;
+        }
+        self.serial = self.serial.wrapping_add(1).max(1);
+        self.request = Some(Request {
+            item,
+            point,
+            epoch: accounts::epoch(),
+            revision: host::economy_revision(),
+            at: now,
+        });
+        self.change(WAITING, "");
+        true
+    }
+    fn cancel(&mut self) {
+        if self.request.is_some() {
+            self.change(
+                if self.live.is_some() {
+                    REMOVING
+                } else {
+                    CANCELLED
+                },
+                "manual",
+            );
+        }
+    }
+    fn expire(&mut self, now: Instant, epoch: u64, revision: u64) {
+        let Some(q) = self.request else { return };
+        if epoch != q.epoch {
+            self.change(
+                if self.live.is_some() {
+                    UNCERTAIN
+                } else {
+                    CANCELLED
+                },
+                "world changed",
+            );
+            return;
+        }
+        if let Some(l) = self.live {
+            let age = now.saturating_duration_since(l.at);
+            if age > Duration::from_secs(30) {
+                self.change(UNCERTAIN, "owner unavailable")
+            } else if self.stage != REMOVING && (age >= DISPLAY || q.revision != revision) {
+                self.change(REMOVING, "timeout or save")
+            }
+        } else if now.saturating_duration_since(q.at) >= QUEUE_LIMIT || q.revision != revision {
+            self.change(EXPIRED, "script unavailable or save changed")
+        }
+    }
+}
+
+pub(crate) fn configure(natives: &Natives, image: &[u8]) {
+    // Called only after validation-directory, unit-test and session checks.
+    if image.len() == 0xb06d000
+        && HANDLERS
+            .iter()
+            .all(|&(hash, rva)| natives.find(hash) == Some(rva as u32))
+        && sites::SITES
+            .iter()
+            .all(|&(at, v)| image.get(at..at + 16) == Some(&v.to_le_bytes()[..]))
+    {
+        let mut s = STATE.lock();
+        if s.stage == OFF {
+            s.change(READY, "1.0.2.1")
+        }
+    }
+}
+pub(crate) fn take_log() -> Option<String> {
+    STATE.try_lock()?.logs.pop_front()
+}
+pub(crate) fn tick() {
+    let Some(mut s) = STATE.try_lock() else {
+        return;
+    };
+    if s.request.is_none() {
+        return;
+    }
+    let now = Instant::now();
+    s.expire(now, accounts::epoch(), host::economy_revision());
+    if s.request.is_none() || !host::economy_current() || s.next.is_some_and(|t| now < t) {
+        return;
+    }
+    script_context::offer(s.live.map(|l| l.owner), s.serial, service);
+}
+
+fn valid(p: Vec3) -> bool {
+    p.x.abs() < 50000.0 && p.y.abs() < 50000.0 && p.z.abs() < 5000.0 && p != Vec3::ZERO
+}
+fn nearby(player: Vec3, point: Vec3) -> bool {
+    valid(player)
+        && valid(point)
+        && (4.0..=64.0).contains(&player.dist_sq_2d(point))
+        && (player.z - point.z).abs() <= 3.0
+}
+fn player(ctx: &Context) -> Option<Vec3> {
+    // SAFETY: same two-cell ped and packed position ABI used by game_thread.
+    let ped = unsafe { call_native(ctx.base + PED, &[]) };
+    if ped[0] == 0 {
+        return None;
+    }
+    let p = unsafe { call_native(ctx.base + POSITION, &[ped[0], ped[1], 1]) };
+    Some(Vec3::new(
+        f32::from_bits(p[0] as u32),
+        f32::from_bits((p[0] >> 32) as u32),
+        f32::from_bits(p[1] as u32),
+    ))
+}
+fn args(recipe: catalog::Recipe, p: Vec3) -> [u64; 12] {
+    // 0x4C12CD6..0x4C12D37. Packed position, no flags, explicit zero
+    // quantity (0x4C20705), local, optional model, no timers, no attached
+    // entity or custom metadata. Never ask the game for a positive award.
+    [
+        recipe.key.into(),
+        u64::from(p.x.to_bits()) | (u64::from(p.y.to_bits()) << 32),
+        p.z.to_bits().into(),
+        0,
+        0,
+        0,
+        recipe.model,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]
+}
+
+fn service(ctx: &Context, key: usize) {
+    let Some(mut s) = STATE.try_lock() else {
+        return;
+    };
+    if key != s.serial || !host::economy_current() {
+        return;
+    }
+    let now = Instant::now();
+    let revision = host::economy_revision();
+    s.expire(now, accounts::epoch(), revision);
+    let Some(q) = s.request else { return };
+    if !crate::title_v1021::read_clock_snapshot(ctx.base)
+        .is_some_and(|c| c.valid && !c.clock_paused)
+    {
+        return;
+    }
+    if !sites::SITES
+        .iter()
+        .skip(1)
+        .all(|&(at, v)| peek_val::<u128>(ctx.base + at) == Some(v))
+    {
+        let fail = if s.live.is_some() { UNCERTAIN } else { REFUSED };
+        s.change(fail, "runtime signature changed");
+        return;
+    }
+    // CREATE is already detoured by Core's validation trace. Its entry
+    // signature is checked at configuration before the detour, and the
+    // argument copies and all remaining sites are checked on each call.
+    host::with_economy_permit(revision, || {
+        if q.epoch != accounts::epoch() || !host::economy_current() {
+            return;
+        }
+        if let Some(l) = s.live {
+            if l.owner == ctx.owner {
+                monitor(ctx, &mut s, l, q, now)
+            }
+            return;
+        }
+        if s.stage != WAITING
+            || !crate::title_v1021::read_clock_snapshot(ctx.base)
+                .is_some_and(|c| c.valid && !c.clock_paused && !c.on_mission)
+        {
+            s.change(REFUSED, "not free roam");
+            return;
+        }
+        if !player(ctx).is_some_and(|p| nearby(p, q.point)) {
+            s.change(RANGE, "");
+            return;
+        }
+        let mut note = String::new();
+        let Some(recipe) = catalog::lookup(ctx, q.item, &mut note) else {
+            s.change(UNSUPPORTED, &note);
+            return;
+        };
+        let detail = format!(
+            "definition={:08X} model={:016X}{note}",
+            recipe.key, recipe.model
+        );
+        // SAFETY: validated script context, title-resolved definition, bounded
+        // position. Only this call's return may be used by monitor or cleanup.
+        let r = unsafe { call_native(ctx.base + CREATE, &args(recipe, q.point)) };
+        let handle = [r[0], r[1]];
+        if handle == [0; 2] {
+            s.change(REFUSED, &detail);
+            return;
+        }
+        let live = Live {
+            owner: ctx.owner,
+            handle,
+            at: now,
+            seen: false,
+            removal: None,
+        };
+        s.live = Some(live);
+        s.change(PLACED, &detail);
+        monitor(ctx, &mut s, live, q, now);
+    });
+}
+
+fn monitor(ctx: &Context, s: &mut State, mut l: Live, q: Request, now: Instant) {
+    let [a, b] = l.handle;
+    // SAFETY: full 128-bit returned script handle, same owner and world.
+    // DOES_PICKUP_EXIST resolves only a typed pickup (type 6 at 0x5897A3E).
+    let exists = || unsafe { call_native(ctx.base + EXISTS, &l.handle)[0] == 1 };
+    if !exists() {
+        // A missing handle before our explicit remove may be a natural
+        // collection. Do not report successful cleanup or allow a retry.
+        if l.removal.is_some() {
+            s.change(if l.seen { REMOVED } else { NO_MODEL }, "removal verified")
+        } else {
+            s.change(UNCERTAIN, "pickup lost before removal")
+        }
+        return;
+    }
+    if let Some(at) = l.removal {
+        if now.saturating_duration_since(at) >= Duration::from_secs(2) {
+            s.change(UNCERTAIN, "removal not confirmed")
+        }
+        return;
+    }
+    let object = unsafe { call_native(ctx.base + OBJECT, &l.handle)[0] == 1 };
+    if object {
+        // 0x59AC28D resolves the associated object only once it streams in.
+        unsafe {
+            call_native(ctx.base + BLOCK, &[a, b, 1]);
+        }
+        if !l.seen {
+            l.seen = true;
+            s.live = Some(l);
+            if s.stage != REMOVING {
+                s.change(VISIBLE, "collection block requested")
+            }
+        }
+    }
+    if s.stage == REMOVING || !player(ctx).is_some_and(|p| nearby(p, q.point)) {
+        unsafe {
+            call_native(ctx.base + REMOVE, &l.handle);
+        }
+        if exists() {
+            // Deferred deletion: poll the same owner and handle. Never send
+            // a second removal when the first one may be in flight.
+            l.removal = Some(now);
+            s.live = Some(l);
+            s.next = None;
+            s.change(REMOVING, "waiting for native removal")
+        } else {
+            s.change(if l.seen { REMOVED } else { NO_MODEL }, "removal verified")
+        }
+    } else {
+        // Poll on each eligible script frame until a collection block
+        // can be requested. Streaming can change object availability.
+        s.next = object.then_some(now + Duration::from_millis(100))
+    }
+}
+
+extern "system" fn request(item: u32, at: Vec3) -> bool {
+    host::economy_current()
+        && STATE
+            .try_lock()
+            .is_some_and(|mut s| s.begin(item, at, Instant::now()))
+}
+extern "system" fn cancel() {
+    STATE.lock().cancel()
+}
+extern "system" fn state() -> u32 {
+    STATE.lock().stage
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn six_core_loot_world_v1() -> *const ApiV1 {
+    static API: ApiV1 = ApiV1 {
+        size: size_of::<ApiV1>() as u32,
+        version: 1,
+        request,
+        cancel,
+        state,
+    };
+    &API
+}
+
+#[cfg(test)]
+mod tests;

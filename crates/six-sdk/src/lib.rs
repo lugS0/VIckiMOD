@@ -1,15 +1,45 @@
 //! Shared SDK for `six_core.dll` and modular `six-mods` `.asi` plugins.
 
 pub mod abi;
+pub mod accounts;
+pub mod cash;
 pub mod catalog;
 pub mod coop;
+pub mod economy;
 pub mod features;
 pub mod hash;
+pub mod interactions;
+pub mod loot;
+pub mod loot_spawn;
 pub mod math;
 pub mod native_map;
+pub mod payments;
+pub mod buckme;
 pub mod save_events;
 pub mod spatial;
 pub mod state;
+pub mod world;
+
+/// Resolve data beside the loaded plugin, even in an extra mods folder.
+/// Fall back to the executable's mods folder for standalone tools.
+#[cfg(windows)]
+pub fn loaded_mods_root(filename: &str) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+    let name: Vec<_> = filename.encode_utf16().chain([0]).collect();
+    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if module.is_null() {
+        return std::env::current_exe().ok()?.parent().map(|p| p.join("mods"));
+    }
+    let mut path = vec![0; 32_768];
+    let len = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
+    if len == 0 || len >= path.len() {
+        return None;
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&path[..len]));
+    path.parent().map(Path::to_path_buf)
+}
 
 /// Local launchers may start the game without inheriting a shell's environment.
 pub fn map_debug_enabled(mod_dir: &std::path::Path) -> bool {

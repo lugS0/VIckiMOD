@@ -1,6 +1,55 @@
 # Testing save events with Six Core
 
-This Windows experiment checks whether Six state follows the game when you load one slot and save to another. VODKA can infer which slot the game read and report where a write succeeded. The game can still reject a load. **Keep validation files separate from normal saves.**
+This Windows experiment checks whether Six state follows the game when you load one slot and save to another. VODKA can infer which slot the game read and report where a write succeeded. The game can still reject a load. **Back up the original saves and use a separate game data directory for testing.**
+
+## Game-synchronized saves
+
+Use matching builds of Six Core, Interiors and Properties with Six VODKA's
+`mod_saves` v1 service. Enable `VODKA_MOD_SAVES=1` and
+`VODKA_EXPERIMENTAL_SAVE_EVENTS=1` for the game process. A label such as
+`SIX_CORE_SAVE_PROFILE=7d` does **not** isolate a game profile. In this mode
+the selected game data directory determines which saves are used. Core
+locates the mod catalogs and logs next to the loaded `six_core.dll`, including
+when VODKA loads the DLL from an extra mods folder.
+
+VODKA asks Core for one snapshot when a game save replaces the slot's
+gameplay data. Core captures the active world and its registered plugins
+together while their ticks are paused. VODKA stores the result in the same
+slot version as the game. A commit notification never triggers another write.
+Cancelling a save, changing a setting in F11, switching slots, requesting
+explicit persistence and exiting the game cannot write separate Six saves.
+Deleting the slot removes its mod data too. If the deleted slot supplied the
+current world, its state remains in memory until another load or exit.
+
+On load, an empty response from VODKA starts a fresh world. A failed read,
+an invalid bundle or an uncertain load pauses stateful gameplay. Core never
+imports the old JSON sidecars, validation seeds or custom balances. Disabled
+plugins retain their loaded components on the next save. Synthetic money,
+cash payouts, mod loot bags and property trades are disabled in this mode
+while native transactions are unavailable.
+
+Set `SIX_ECONOMY_TRACE=1` to collect [native economy diagnostics](native-economy.md)
+during this same run. This flag alone enables observation. The separate
+manual cash test requires the isolated 7d profile and explicit opt-in.
+
+To test in one session, use the **Properties** tab in F11. Record the original
+**Story Gate Override** on A. Change it, cancel a save, then create a new
+manual save B. Reload A and B in turn. Only B should have the changed gate.
+Delete the disposable B while playing B, switch characters and verify that
+the tab still responds. Save to C and reload it. The gate should carry over.
+If an autosave occurs, note when it happened. Compare `six_mods/logs/six_core.log`
+with the VODKA logs. A `save validation committed` line confirms the game
+write only. Look for `VODKA_MOD_SAVE_WARNING` or `VODKA_MOD_SAVE_BLOCKED`
+and verify the restored state. No separate validation JSON should appear.
+
+For plugin authors, check [`save_events::requested()`](../crates/six-sdk/src/save_events.rs)
+before opening save files. Register restore and snapshot callbacks before
+the first load. Copy borrowed data synchronously. Emit exactly one valid JSON
+component per snapshot and return false on failure. Avoid file I/O, game
+calls and long waits during capture. VODKA gives all providers a shared
+500 ms deadline and limits the complete Six bundle to 1 MiB. A failed
+component invalidates the Six bundle. In strict mode VODKA blocks that save.
+Otherwise it logs a warning and can save the game without valid Six state.
 
 ## Run without the game
 
@@ -13,7 +62,15 @@ cargo test --locked -p six-core --test save_events -- --ignored --nocapture
 
 Use `--release` on both commands to check the release binaries. The [test host](../crates/six-core/tests/save_events.rs) copies the DLLs and its executable to a disposable directory under the Cargo build output. It supplies synthetic lifecycle and save events, checks both switches independently, simulates a missing event service and a host without deletion support and verifies the wallet, interior records and property flags after saving and reloading. It also checks slot reuse, restoration after deletion, recovery of archived files and rejection of cross-provider deletions. It leaves the test directory for inspection on failure.
 
-## Run with a disposable installation
+The smoke test also loads all three DLLs from an extra mods directory and
+exercises the synchronized service with synthetic game events. It checks
+pre-commit capture, restore, deletion, the absence of separate writes,
+unavailable services and rejection of failed reads.
+
+## Legacy validation with a disposable installation
+
+The remaining instructions describe the older JSON experiment only. Leave
+`VODKA_MOD_SAVES` unset for these checks.
 
 Use a separate game save profile and a matching build of [Six VODKA with deletion events](https://github.com/lugS0/six-vodka/blob/bfc4a30a33be3ca5cde66ddd679c055275373c7b/docs/development/game-events.md#experimental-save-event-delivery). Install `six_core.dll`, `six_interiors.asi` and `six_properties.asi` from the same build. **The test directory only isolates Six mod state. The game still writes its own saves.**
 

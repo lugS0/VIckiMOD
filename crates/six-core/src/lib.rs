@@ -3,6 +3,7 @@
 mod blip_trace;
 pub mod bridge;
 pub mod dev_overlay;
+mod economy;
 mod features;
 pub mod game_thread;
 pub mod host;

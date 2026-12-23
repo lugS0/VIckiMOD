@@ -39,6 +39,7 @@ The public ZIP excludes game data and third-party vehicle assets. For Interiors,
 
 - Check `mods/six_mods/logs/six_core.log` for registration and bridge errors. If a problem occurs, disable **Native mods** and compare. See the [Six VODKA loading guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md).
 - [Controls and diagnostics](docs/controls.md) · [Plugin settings and vehicle imports](docs/07-optional-plugins.md) · [Native map highlights](docs/native-map-areas.md)
+- [Six SDK economy and inventory API](docs/native-economy.md#economy-sdk) · [Developer Playground](docs/playground.md)
 - [Build and test](docs/building.md) · [Release process](docs/releasing.md) · [Architecture and design notes](docs/README.md)
 - [Report a problem](https://github.com/lugS0/six-mods/issues). Include the game, Six Mods and Six VODKA versions, enabled plugins and reproduction steps. Remove personal paths from logs. Keep game files, converted assets and saves private.
 

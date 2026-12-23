@@ -36,10 +36,9 @@ type Loose = unsafe extern "system" fn(
 ) -> bool;
 
 fn location() -> io::Result<PathBuf> {
-    Ok(std::env::current_exe()?
-        .parent()
+    Ok(six_sdk::loaded_mods_root("six_vehicles.asi")
         .ok_or(io::ErrorKind::NotFound)?
-        .join("mods/six_mods/vehicle-assets"))
+        .join("six_mods/vehicle-assets"))
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {

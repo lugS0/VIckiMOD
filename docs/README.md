@@ -9,6 +9,16 @@
 - [Building and staging](building.md)
 - [Versioning and releases](releasing.md)
 
+## Developer validation
+
+- [Phase 7 roadmap and evidence rules](phase-7.md)
+- [Playground, MCP and isolated experiments](playground.md)
+- [Inventory and equipped containers](inventory-api.md)
+- [World loot, interaction and respawn](world-loot.md)
+- [Cash and checking checkout](payment-api.md)
+- [Native economy validation](native-economy.md)
+- [Save synchronization](save-validation.md)
+
 ## Design and research archive
 
 The early design documents describe goals. Features, filenames and compatibility claims can differ from current builds. Use the [plugin list](../README.md#choose-your-plugins) for what is packaged today and the [SDK source](../crates/six-sdk/src/abi.rs) for the current interface.

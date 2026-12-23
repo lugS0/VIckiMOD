@@ -10,6 +10,7 @@ name = "six_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+flate2 = { version = "=1.1.11", features = ["zlib-rs"] }
 six-sdk.workspace = true
 vodka-mod-api.workspace = true
 serde.workspace = true

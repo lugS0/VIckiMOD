@@ -324,6 +324,10 @@ unsafe extern "system" fn on_tick(
         unsafe { (api.persist_sidecar_now)() };
     }
 
+    // A runner must not consume stock while its wallet payout is unavailable.
+    if six_sdk::save_events::synchronized() {
+        return;
+    }
     let (market, empire) = (&mut st.sidecar.market, &mut st.sidecar.empire);
     empire.tick_accum_sec += clock.frame_dt.max(0.0);
     if empire.tick_accum_sec >= 2.0 {
@@ -436,7 +440,7 @@ fn init_plugin() {
         Err(_) => return,
     };
     let register_validation = six_sdk::save_events::registration();
-    let validation = six_sdk::save_events::profile().is_some();
+    let validation = six_sdk::save_events::requested();
     if validation && register_validation.is_none() {
         let message = b"save validation requires a matching six_core.dll";
         unsafe { (api.log_message)(0, message.as_ptr().cast(), message.len()) };

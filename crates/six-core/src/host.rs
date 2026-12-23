@@ -36,6 +36,21 @@ mod character;
 mod clock;
 mod save_events;
 
+pub(crate) fn economy_current() -> bool {
+    !save_events::requested() || save_events::current()
+}
+
+pub(crate) fn economy_revision() -> u64 {
+    save_events::revision()
+}
+
+// Serialize the single native request with snapshot handoff. Never wait
+// for the save worker on the title thread.
+pub(crate) fn with_economy_permit<T>(revision: u64, send: impl FnOnce() -> T) -> Option<T> {
+    let _permit = save_events::tick_permit()?;
+    (revision == economy_revision()).then(send)
+}
+
 static ORIG_TICK_OVERTIME: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SAVE_CLOCK: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LOAD_CLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -198,6 +213,7 @@ impl CoreHost {
 
     fn install_sidecar(&mut self, slot: &str, sidecar: SidecarSaveFile) {
         self.pause_scripts();
+        crate::economy::accounts::invalidate();
         self.character.reset();
         self.kinematics = PlayerKinematics::default();
         self.kin_dt_accum = 0.0;
@@ -283,6 +299,13 @@ impl CoreHost {
             }
         }
 
+        if cheats_hooked {
+            match crate::economy::events::install(&mut self.detours, base, image_size) {
+                Ok((0, _)) => {}
+                Ok((n, routes)) => self.log(2, &format!("installed {n} validation inventory observers and {routes} native route observers")),
+                Err(e) => self.log(1, &format!("validation observer setup: {e}")),
+            }
+        }
         let installed = if owner == clock::Owner::Core {
             Some(self.install_clock_detours(base, cheats_hooked))
         } else {
@@ -416,6 +439,7 @@ impl CoreHost {
     }
 
     pub fn invalidate_player_sample(&mut self) {
+        crate::economy::accounts::invalidate();
         if self.kinematics.valid {
             self.pause_scripts();
         }
@@ -496,7 +520,7 @@ impl CoreHost {
     }
 
     pub fn credit_wallet(&mut self, actor: OwnerId, dirty_delta: i64, buckme_delta: i64) -> bool {
-        if dirty_delta < 0 || buckme_delta < 0 {
+        if save_events::synchronized() || dirty_delta < 0 || buckme_delta < 0 {
             return false;
         }
         let w = self.sidecar.wallets.entry(actor).or_default();
@@ -507,6 +531,9 @@ impl CoreHost {
     }
 
     pub fn spend_wallet(&mut self, actor: OwnerId, use_buckme: bool, amount: i64) -> bool {
+        if save_events::synchronized() {
+            return false;
+        }
         let w = self.sidecar.wallets.entry(actor).or_default();
         let paid = if use_buckme {
             w.spend_buckme(amount)
@@ -518,6 +545,9 @@ impl CoreHost {
     }
 
     pub fn launder_wallet(&mut self, actor: OwnerId, amount: i64, daily_cap: i64) -> (i64, bool) {
+        if save_events::synchronized() {
+            return (0, false);
+        }
         let w = self.sidecar.wallets.entry(actor).or_default();
         let out = w.launder_daily(amount, daily_cap);
         self.trace_wallet("laundered", actor);
@@ -543,9 +573,7 @@ static WATCHER_STARTED: AtomicU8 = AtomicU8::new(0);
 pub fn with_host<R>(f: impl FnOnce(&mut CoreHost) -> R) -> R {
     let mut guard = HOST.lock();
     let host = guard.get_or_insert_with(|| {
-        let root = std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|p| p.join("mods")))
+        let root = six_sdk::loaded_mods_root("six_core.dll")
             .unwrap_or_else(|| PathBuf::from("mods"));
         CoreHost::new(root)
     });
@@ -626,6 +654,7 @@ pub fn start_watcher_thread() {
     let _ = std::thread::Builder::new()
         .name("six-core-watcher".into())
         .spawn(|| {
+            crate::economy::catalog::init();
             let no_hooks = std::env::var("SIX_CORE_NO_HOOKS").as_deref() == Ok("1");
             if no_hooks {
                 crate::native_map::disable();
@@ -885,7 +914,7 @@ pub unsafe extern "system" fn api_get_wallet(
     if !out_buckme.is_null() {
         unsafe { *out_buckme = buckme };
     }
-    true
+    !save_events::synchronized()
 }
 
 /// # Safety
@@ -920,7 +949,7 @@ pub unsafe extern "system" fn api_launder_wallet(
     if !out_audit.is_null() {
         unsafe { *out_audit = audit };
     }
-    true
+    !save_events::synchronized()
 }
 
 /// # Safety

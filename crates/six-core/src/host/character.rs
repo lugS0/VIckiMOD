@@ -32,10 +32,20 @@ impl Tracker {
 }
 
 impl CoreHost {
+    pub(crate) fn economy_subject(&self) -> Option<(OwnerId, &str)> {
+        if !self.kinematics.valid
+            || (super::save_events::requested() && !super::save_events::current())
+        {
+            return None;
+        }
+        Some((self.character.confirmed?, &self.active_slot))
+    }
+
     pub(crate) fn observe_character(&mut self, hash: Option<u32>) {
         if !self.character.observe(hash) {
             return;
         }
+        crate::economy::accounts::invalidate();
         if let Some(actor) = self.character.confirmed {
             self.kinematics.active_actor = actor as u8;
         }
@@ -55,7 +65,7 @@ impl CoreHost {
     }
 
     pub(super) fn trace_wallet(&self, action: &str, actor: OwnerId) {
-        if self.validation_started {
+        if self.validation_started && !super::save_events::synchronized() {
             let (dirty, buckme) = self.get_wallet(actor);
             self.log(
                 2,

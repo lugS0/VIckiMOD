@@ -647,7 +647,8 @@ impl GameplayController {
                     || matches!(policy, DoorPolicy::OpenSilent | DoorPolicy::OwnerUnlocked);
 
                 // 1. Fence / Pawn shop cash-out has top priority when carrying loot inside an open fence.
-                if self.carry_bag_value > 0
+                if !six_sdk::save_events::synchronized()
+                    && self.carry_bag_value > 0
                     && occupied == Some(pid)
                     && profile.is_fence_or_pawn
                     && door_open
@@ -776,6 +777,9 @@ impl GameplayController {
                     let avail = active_loot_spawns(profile, Some(&rec_snapshot));
                     if let Some((best_loot, _)) = avail
                         .into_iter()
+                        // All other loot currently pays synthetic cash or fills
+                        // the old mod bag. Leave it untouched until game payouts work.
+                        .filter(|l| !six_sdk::save_events::synchronized() || l.kind == LootKind::MedicalSnack)
                         .map(|l| (l, (l.pos - player_pos).length_sq()))
                         .filter(|(_, d2)| *d2 <= LOOT_RADIUS_M * LOOT_RADIUS_M)
                         .min_by(|a, b| a.1.total_cmp(&b.1))

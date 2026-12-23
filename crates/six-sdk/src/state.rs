@@ -266,6 +266,7 @@ pub struct SidecarSaveFile {
     pub relationship: RelationshipMode,
     #[serde(default)]
     pub story_gate_override: StoryGateOverride,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wallets: BTreeMap<OwnerId, WalletLedger>,
     pub interiors: BTreeMap<u32, InteriorSaveRecord>,
     pub claims: BTreeMap<u32, OwnershipClaim>,

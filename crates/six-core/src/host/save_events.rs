@@ -1,15 +1,17 @@
-//! Experimental save handoff. VODKA's inferred loads never select a live
-//! sidecar. Only an explicit validation profile can receive these writes.
+//! VODKA owns synchronized storage. The older validation mode writes only
+//! into an explicit test profile. Neither mode reads live sidecars.
+mod synchronized;
 use super::{PluginVTableV1, SidecarSaveFile, with_host};
 use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use six_sdk::save_events::{Restore, Snapshot, profile};
+pub(super) use six_sdk::save_events::{requested, synchronized};
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    OnceLock,
+    LazyLock, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering::*},
     mpsc::{SyncSender, sync_channel},
 };
@@ -25,19 +27,22 @@ static WAITING_FOR_LOAD: AtomicBool = AtomicBool::new(false);
 static CLOSING: AtomicBool = AtomicBool::new(false);
 static ISSUED: AtomicU64 = AtomicU64::new(1);
 static APPLIED: AtomicU64 = AtomicU64::new(0);
-static HANDOFF: Mutex<()> = Mutex::new(());
+static HANDOFF: LazyLock<Mutex<Session>> = LazyLock::new(Default::default);
 
-pub(super) fn requested() -> bool {
-    profile().is_some()
+pub(super) fn tick_permit() -> Option<MutexGuard<'static, Session>> {
+    let guard = HANDOFF.try_lock()?;
+    current().then_some(guard)
 }
 
-pub(super) fn tick_permit() -> Option<MutexGuard<'static, ()>> {
-    let guard = HANDOFF.try_lock()?;
-    (!FAILED.load(Acquire)
+pub(super) fn revision() -> u64 {
+    APPLIED.load(Acquire)
+}
+
+pub(super) fn current() -> bool {
+    !FAILED.load(Acquire)
         && !CLOSING.load(Acquire)
         && !WAITING_FOR_LOAD.load(Acquire)
-        && ISSUED.load(Acquire) == APPLIED.load(Acquire))
-    .then_some(guard)
+        && ISSUED.load(Acquire) == APPLIED.load(Acquire)
 }
 
 pub(super) fn loading() {
@@ -141,7 +146,7 @@ unsafe extern "system" fn lifecycle(raw: *mut c_void, kind: u32) {
     let Ok(host) = (unsafe { Host::from_raw(raw.cast()) }) else {
         return;
     };
-    if let Err(reason) = start(&host) {
+    if let Err(reason) = start(&host, unsafe { &*raw.cast::<HostV1>() }) {
         FAILED.store(true, Release);
         host.log(LOG_WARN, reason);
     }
@@ -159,15 +164,24 @@ fn profile_dir(root: &Path, name: &str) -> Result<PathBuf, &'static str> {
     Ok(root.join("save-validation").join(format!("profile-{name}")))
 }
 
-fn start(host: &Host<'_>) -> Result<(), &'static str> {
+enum Backend {
+    Validation(PathBuf),
+    Managed(synchronized::Service),
+}
+
+fn start(host: &Host<'_>, raw: &'static HostV1) -> Result<(), &'static str> {
+    let backend = if synchronized() {
+        Backend::Managed(synchronized::Service::register(raw)?)
+    } else {
+        let root = with_host(|h| h.mods_root.join("six_mods"));
+        Backend::Validation(profile_dir(&root, profile().unwrap_or_default())?)
+    };
     let service = host
         .game_events()
         .map_err(|_| "Six save validation paused: no game events")?;
     if service.capabilities & MASK != MASK {
         return Err("Six save validation paused: missing event capabilities");
     }
-    let root = with_host(|h| h.mods_root.join("six_mods"));
-    let dir = profile_dir(&root, profile().unwrap_or_default())?;
     let (tx, rx) = sync_channel(64);
     QUEUE
         .set(tx)
@@ -189,7 +203,6 @@ fn start(host: &Host<'_>) -> Result<(), &'static str> {
     std::thread::Builder::new()
         .name("six-save-validation".into())
         .spawn(move || {
-            let mut session = Session::default();
             while let Ok(job) = rx.recv() {
                 let Job::Observe(ticket, event) = job else {
                     if matches!(job, Job::Invalid) {
@@ -197,11 +210,11 @@ fn start(host: &Host<'_>) -> Result<(), &'static str> {
                     }
                     break;
                 };
-                let _exclusive = HANDOFF.lock();
+                let mut session = HANDOFF.lock();
                 if CLOSING.load(Acquire) {
                     break;
                 }
-                if FAILED.load(Acquire) || process(&mut session, &dir, event).is_err() {
+                if FAILED.load(Acquire) || process(&mut session, &backend, event).is_err() {
                     FAILED.store(true, Release);
                     with_host(|h| h.log(0, &format!(
                         "save validation paused at {:?} generation={} update={} (check event continuity, profile and snapshots)",
@@ -320,14 +333,27 @@ impl World {
 }
 
 #[derive(Default)]
-struct Session {
+pub(super) struct Session {
     sequence: u64,
     generation: u64,
     scope: Option<u64>,
     world: World,
+    // Preserve components from the loaded world for plugins disabled this session.
+    inactive: BTreeMap<String, Value>,
 }
 
 impl Session {
+    fn snapshot(&self, name: &str, plugins: BTreeMap<String, Value>) -> Result<Bundle, ()> {
+        let (mut core, participants) = with_host(|h| (h.sidecar.clone(), h.participants.clone()));
+        if core.slot_name.as_bytes() != self.world.source().ok_or(())? {
+            return Err(());
+        }
+        name.clone_into(&mut core.slot_name);
+        let mut bundle = Bundle { core, plugins };
+        bundle.capture(&participants)?;
+        Ok(bundle)
+    }
+
     // Publish only after process() completes (including any archive or snapshot).
     // Newer queued tickets keep the tick gate closed until they too are handled.
     fn publish_ticks(&self, ticket: u64) {
@@ -518,35 +544,45 @@ impl Bundle {
     }
 
     fn capture(&mut self, participants: &[Participant]) -> Result<(), ()> {
+        #[derive(Default)]
+        struct Payload {
+            called: bool,
+            value: Option<Value>,
+        }
         unsafe extern "system" fn receive(ctx: *mut c_void, data: *const u8, len: usize) -> bool {
-            if data.is_null() || len == 0 {
+            let result = unsafe { &mut *ctx.cast::<Payload>() };
+            // A participant cannot turn an invalid emission into success by
+            // retrying, or by ignoring the sink's return value.
+            if std::mem::replace(&mut result.called, true) || data.is_null() || len == 0 {
+                result.value = None;
                 return false;
             }
-            let result = unsafe { &mut *ctx.cast::<Option<Value>>() };
-            if result.is_some() {
-                return false;
-            }
-            *result = serde_json::from_slice(unsafe { std::slice::from_raw_parts(data, len) }).ok();
-            result.is_some()
+            result.value =
+                serde_json::from_slice(unsafe { std::slice::from_raw_parts(data, len) }).ok();
+            result.value.is_some()
         }
         for plugin in participants {
-            let mut value: Option<Value> = None;
-            if !unsafe { (plugin.snapshot)(receive, (&raw mut value).cast()) } {
+            let mut payload = Payload::default();
+            if !unsafe { (plugin.snapshot)(receive, (&raw mut payload).cast()) } {
                 return Err(());
             }
-            self.plugins.insert(plugin.name.clone(), value.ok_or(())?);
+            self.plugins
+                .insert(plugin.name.clone(), payload.value.ok_or(())?);
         }
         Ok(())
     }
 }
 
-fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
+fn process(session: &mut Session, backend: &Backend, event: Event) -> Result<(), ()> {
     if !session.accept(event)? || matches!(event.kind, Kind::Unknown | Kind::Loading) {
         return Ok(());
     }
     let name = std::str::from_utf8(&event.name).map_err(|_| ())?;
     if event.kind == Kind::Delete {
-        let archived = archive(dir, name)?.is_some();
+        let archived = match backend {
+            Backend::Validation(dir) => archive(dir, name)?.is_some(),
+            Backend::Managed(_) => false,
+        };
         with_host(|h| {
             h.log(
                 2,
@@ -559,19 +595,17 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
         });
         return Ok(());
     }
-    let mut bundle = Bundle::read(dir, name)?;
     if event.kind == Kind::Save {
-        let (core, participants) = with_host(|h| (h.sidecar.clone(), h.participants.clone()));
-        if core.slot_name.as_bytes() != session.world.source().ok_or(())? {
-            return Err(());
+        // A managed commit is a notification only. VODKA requested the
+        // snapshot before committing the game data.
+        if let Backend::Validation(dir) = backend {
+            let plugins = Bundle::read(dir, name)?.plugins;
+            let bundle = session.snapshot(name, plugins)?;
+            if FAILED.load(Acquire) || CLOSING.load(Acquire) {
+                return Err(());
+            }
+            bundle.write(dir)?;
         }
-        bundle.core = core;
-        bundle.core.slot_name = name.to_owned();
-        bundle.capture(&participants)?;
-        if FAILED.load(Acquire) || CLOSING.load(Acquire) {
-            return Err(());
-        }
-        bundle.write(dir)?;
         with_host(|h| {
             h.log(
                 2,
@@ -583,6 +617,10 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
             )
         });
     } else {
+        let mut bundle = match backend {
+            Backend::Validation(dir) => Bundle::read(dir, name)?,
+            Backend::Managed(service) => service.read(event, name)?,
+        };
         let slot = CString::new(name).map_err(|_| ())?;
         let (plugins, participants) = with_host(|h| {
             h.validation_started = true;
@@ -595,7 +633,8 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
         for participant in participants {
             let bytes = bundle
                 .plugins
-                .get(&participant.name)
+                .remove(&participant.name)
+                .as_ref()
                 .map(serde_json::to_vec)
                 .transpose()
                 .map_err(|_| ())?
@@ -604,6 +643,7 @@ fn process(session: &mut Session, dir: &Path, event: Event) -> Result<(), ()> {
                 return Err(());
             }
         }
+        session.inactive = bundle.plugins;
         for vt in plugins {
             if let Some(cb) = vt.on_save_slot_changed {
                 unsafe { cb(vt.user_data, slot.as_ptr()) };
@@ -645,6 +685,47 @@ mod tests {
         kind: Kind::Unknown,
         ..LOAD
     };
+
+    #[test]
+    fn participant_must_emit_exactly_one_valid_component() {
+        use six_sdk::save_events::Emit;
+        unsafe extern "system" fn restore(
+            _: *const std::ffi::c_char,
+            _: *const u8,
+            _: usize,
+        ) -> bool {
+            true
+        }
+        unsafe extern "system" fn duplicate(emit: Emit, ctx: *mut c_void) -> bool {
+            unsafe {
+                emit(ctx, b"{}".as_ptr(), 2);
+                emit(ctx, b"{}".as_ptr(), 2);
+            }
+            true
+        }
+        unsafe extern "system" fn invalid(emit: Emit, ctx: *mut c_void) -> bool {
+            unsafe { emit(ctx, b"{".as_ptr(), 1) };
+            true
+        }
+        unsafe extern "system" fn missing(_: Emit, _: *mut c_void) -> bool {
+            true
+        }
+        for snapshot in [duplicate as Snapshot, invalid, missing] {
+            let mut bundle = Bundle {
+                core: SidecarSaveFile::new("SARC0001"),
+                plugins: Default::default(),
+            };
+            assert!(
+                bundle
+                    .capture(&[Participant {
+                        name: "broken".to_owned(),
+                        restore,
+                        snapshot
+                    }])
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn late_snapshot_and_repeated_writes_do_not_retarget_the_load() {

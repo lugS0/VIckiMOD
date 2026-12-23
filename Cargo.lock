@@ -475,6 +475,7 @@ dependencies = [
 name = "six-core"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "parking_lot",
  "serde",
  "serde_json",
@@ -536,6 +537,17 @@ dependencies = [
  "serde_json",
  "six-sdk",
  "windows-sys",
+]
+
+[[package]]
+name = "six-playground"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "six-sdk",
+ "vodka-mod-api",
 ]
 
 [[package]]

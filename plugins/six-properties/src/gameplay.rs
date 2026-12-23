@@ -626,6 +626,9 @@ impl PropertyGameplay {
 
         if let Some((prop, _)) = nearest_sign {
             let pid = prop.property_id;
+            if six_sdk::save_events::synchronized() && !market.owned.contains_key(&pid) {
+                return (None, Vec::new(), markers);
+            }
             if market.owned.contains_key(&pid) {
                 let total_bays = prop.bays.len();
                 let used_bays = fleet.vehicles_at_property(pid).len();
@@ -669,6 +672,11 @@ impl PropertyGameplay {
                     self.summon_bay_vehicle(pid, bay.bay_id, bay.pos, bay.heading_deg, fleet, effects);
                 }
 
+                if six_sdk::save_events::synchronized() {
+                    watched.retain(|a| a.action_hash != ACTION_SECONDARY);
+                    let prompt = format!("{} (Owned). {}", prop.name, bay_desc);
+                    return (Some(prompt), watched, markers);
+                }
                 let resale = (prop.price * 75) / 100;
                 let confirming_sell =
                     matches!(self.confirm_action, Some((cpid, 0xFF, _)) if cpid == pid);
@@ -1132,7 +1140,7 @@ impl PropertyGameplay {
                 }
             }
             // 3: Buy / Sell Selected Property
-            3 if input.nav_confirm => {
+            3 if input.nav_confirm && !six_sdk::save_events::synchronized() => {
                 if let Some(p) = selected_prop {
                     if market.owned.contains_key(&p.property_id) {
                         self.sell_owned_property(
@@ -1239,7 +1247,7 @@ impl PropertyGameplay {
                 }
             }
             // 7: Dev Funds Grant (+$250k BuckMe, +$50k Dirty)
-            7 if input.nav_confirm => {
+            7 if input.nav_confirm && !six_sdk::save_events::synchronized() => {
                 effects.push(PropertyEffect::CreditDevFunds {
                     actor,
                     dirty_delta: 50_000,
@@ -1278,14 +1286,18 @@ impl PropertyGameplay {
         dirty_cash: i64,
         clean_buckme: i64,
     ) -> (String, Vec<String>) {
+        let synchronized = six_sdk::save_events::synchronized();
         let status = format!(
-            "BuckMe: ${} | Dirty: ${} | Owned: {} | Vehicles: {} | Gate: {}",
-            clean_buckme,
-            dirty_cash,
+            "Owned: {} | Vehicles: {} | Gate: {}",
             market.owned.len(),
             fleet.vehicles.len(),
             story_gate.label()
         );
+        let status = if synchronized {
+            status
+        } else {
+            format!("BuckMe: ${clean_buckme} | Dirty: ${dirty_cash} | {status}")
+        };
         let filter = PropertyFilter::ALL[self.inspector.filter_idx % PropertyFilter::ALL.len()];
         let filtered = self.filtered_properties(catalog, market);
         let selected = filtered
@@ -1312,7 +1324,9 @@ impl PropertyGameplay {
             "Browse: < No matches >".to_owned()
         };
 
-        let buy_sell_line = if let Some(p) = selected {
+        let buy_sell_line = if synchronized {
+            "Buy / Sell disabled during save testing".to_owned()
+        } else if let Some(p) = selected {
             if market.owned.contains_key(&p.property_id) {
                 format!("Sell Selected (+${}) [Enter]", (p.price * 75) / 100)
             } else {
@@ -1363,7 +1377,11 @@ impl PropertyGameplay {
             bay_line,
             "Store Current Vehicle in Bay [Enter]".to_owned(),
             format!("Spawn Test Vehicle: < {} > [Enter]", test_veh_label),
-            "Dev Funds Grant: +$250k BuckMe / +$50k Dirty [Enter]".to_owned(),
+            if synchronized {
+                "Dev Funds Grant disabled".to_owned()
+            } else {
+                "Dev Funds Grant: +$250k BuckMe / +$50k Dirty [Enter]".to_owned()
+            },
             format!("Garage Radar [F9]: < {} >", self.radar_mode.label()),
         ];
         (status, rows)

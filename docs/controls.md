@@ -20,7 +20,9 @@ Native businesses keep their staff and shop controls. Unclassified and keypad lo
 
 ## Test controls
 
-- **F9** cycles the VODKA monitor and Six discovery radar. **F10** opens VODKA settings and hides the Six overlay. **F11** toggles the Six inspector. **Page Up / Page Down** switches pages. `SIX_INSPECTOR_VK` changes the inspector key.
+- **F11** opens the developer tools. Release builds leave the Six developer overlay off by default. Debug builds and the copied 7d validation profile enable it. Set `SIX_DEV_INSPECTOR=1` to opt in elsewhere or `SIX_DEV_INSPECTOR=0` to disable it. `SIX_CORE_NO_OVERLAY=1` takes precedence. `SIX_INSPECTOR_VK` changes the toggle key.
+- On the home screen use **Left / Right** for sections, **Up / Down** for tools and **Enter** to open one. **Backspace** returns home or closes the home screen. **Page Up / Page Down** switch tools in the current section. F11 closes and resumes the last screen.
+- **F9** cycles the VODKA monitor and, when enabled, Six discovery radar. **F10** opens VODKA settings and suspends the Six controls.
 - In free roam, use **Interiors → Room access** inside a native business or within 12 m of the entrance. Select a room with the arrow keys and Enter. Choose **Return** to go back. This teleports to an estimated room center, which can land in scenery. Door locks stay unchanged.
 - **Properties** includes development controls for the story gate, garages, test vehicles and funds. `SIX_STORY_GATE_OVERRIDE=post_story` can override the campaign gate. Use a disposable save.
 - For [native map highlights](native-map-areas.md), use `mods/six_mods/catalog/map_areas.json`. Set `SIX_DEV_MAP=1` before starting to enable tracing and the inspector inset.

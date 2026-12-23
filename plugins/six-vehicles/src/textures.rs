@@ -18,12 +18,7 @@ const MAGIC: &[u8; 8] = b"LOGOPAK1";
 // thread has connected to Six. Resolve the same directory independently.
 #[cfg(windows)]
 fn pack_path() -> Option<PathBuf> {
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .parent()?
-            .join("mods/six_mods/vehicle-textures.six"),
-    )
+    Some(six_sdk::loaded_mods_root("six_vehicles.asi")?.join("six_mods/vehicle-textures.six"))
 }
 
 /// Optional host interface. Synchronously offers checked, owned-by-Six ranges

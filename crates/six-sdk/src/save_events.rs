@@ -1,4 +1,4 @@
-//! Optional save validation extension. The original v7 tables do not change.
+//! Optional save handoff. The original v7 tables do not change.
 use crate::abi::PluginVTableV1;
 use std::ffi::{c_char, c_void};
 use std::sync::LazyLock;
@@ -8,6 +8,20 @@ pub type Emit = unsafe extern "system" fn(*mut c_void, *const u8, usize) -> bool
 pub type Snapshot = unsafe extern "system" fn(Emit, *mut c_void) -> bool;
 pub type Restore = unsafe extern "system" fn(*const c_char, *const u8, usize) -> bool;
 pub type Register = unsafe extern "system" fn(*const PluginVTableV1, Restore, Snapshot) -> bool;
+
+/// VODKA owns persistence in this mode. Never fall back to live sidecars
+/// when a required host service or participant is unavailable.
+pub fn synchronized() -> bool {
+    static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var("VODKA_MOD_SAVES").as_deref() == Ok("1"));
+    *ENABLED
+}
+
+/// Stateful plugins must register for restore/capture and keep changes in
+/// memory, including across shutdown and slot switches.
+pub fn requested() -> bool {
+    synchronized() || profile().is_some()
+}
 
 /// An explicit local test profile supplies stable storage. VODKA scope
 /// numbers are transient and must never become directory names.
@@ -26,7 +40,9 @@ pub fn profile() -> Option<&'static str> {
 /// Resolve only when requested and a matching Core is present. The
 /// registration copies v7 and both callbacks for the process lifetime.
 pub fn registration() -> Option<Register> {
-    profile()?;
+    if !requested() {
+        return None;
+    }
     let name: Vec<u16> = "six_core.dll".encode_utf16().chain([0]).collect();
     let module = unsafe { GetModuleHandleW(name.as_ptr()) };
     if module.is_null() {

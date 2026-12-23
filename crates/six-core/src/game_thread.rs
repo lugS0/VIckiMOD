@@ -18,10 +18,9 @@ use six_sdk::math::Vec3;
 use crate::natives::{
     CLEAR_PLAYER_WANTED_LEVEL, GET_ENTITY_COORDS, GET_INTERIOR_FROM_COLLISION,
     GET_INTERIOR_FROM_ENTITY, GET_PLAYER_CHARACTER_HASH, GET_ROOM_KEY_FROM_ENTITY,
-    GRAPHICS_DRAW_MARKER, Natives,
-    PAD_DISABLE_CONTROL_ACTION, PAD_IS_DISABLED_CONTROL_JUST_PRESSED,
-    PAD_IS_DISABLED_CONTROL_PRESSED, PLAYER_PED_ID, SET_ENTITY_COORDS, SET_ENTITY_HEADING,
-    call_native, pe_sections,
+    GRAPHICS_DRAW_MARKER, Natives, PAD_DISABLE_CONTROL_ACTION,
+    PAD_IS_DISABLED_CONTROL_JUST_PRESSED, PAD_IS_DISABLED_CONTROL_PRESSED, PLAYER_PED_ID,
+    SET_ENTITY_COORDS, SET_ENTITY_HEADING, call_native, pe_sections,
 };
 
 const CHEAT_QUEUE: u32 = 4;
@@ -91,6 +90,7 @@ pub struct ResolvedSites {
 pub struct CachedBridgeAddrs {
     pub base: usize,
     pub image_size: usize,
+    economy: Option<crate::economy::Probe>,
     pub cheat_dispatch_addr: Option<usize>,
     pub player_ped_rva: Option<usize>,
     pub player_vehicle_rva: Option<usize>,
@@ -217,6 +217,32 @@ static UI_STATE: Mutex<UiBridgeState> = Mutex::new(UiBridgeState {
     channels: BTreeMap::new(),
     last_rendered_prompt: String::new(),
 });
+/// Report submissions independently from polling so an observer cannot
+/// swallow the input intended for another plugin.
+#[unsafe(no_mangle)]
+pub extern "system" fn six_core_interactions_v1() -> six_sdk::interactions::Snapshot {
+    let mut out = six_sdk::interactions::Snapshot::default();
+    let ui = UI_STATE.lock();
+    for (&id, channel) in &ui.channels {
+        if channel.prompt.is_empty() && channel.watched.is_empty() && channel.indicators.is_empty() {
+            continue;
+        }
+        let Some(dst) = out.rows.get_mut(out.len as usize) else {
+            out.partial = true;
+            break;
+        };
+        *dst = six_sdk::interactions::Channel::new(
+            id,
+            &channel.prompt,
+            &channel.watched,
+            &channel.indicators,
+        );
+        out.partial |= dst.truncated;
+        out.len += 1;
+    }
+    out
+}
+
 static SPAWN_QUEUE: Mutex<VecDeque<VehicleSpawnJob>> = Mutex::new(VecDeque::new());
 static ACTIVE_SPAWN: Mutex<Option<VehicleSpawnPhase>> = Mutex::new(None);
 static COMPLETED_SPAWNS: Mutex<Vec<(u64, Result<u32, ()>)>> = Mutex::new(Vec::new());
@@ -287,7 +313,12 @@ fn find_unique(code: &[(usize, &[u8])], pat: &str) -> Option<(usize, usize)> {
     found
 }
 
-fn resolve_place(code: &[(usize, &[u8])], image_size: usize, pat: &str, take: Take) -> Option<usize> {
+fn resolve_place(
+    code: &[(usize, &[u8])],
+    image_size: usize,
+    pat: &str,
+    take: Take,
+) -> Option<usize> {
     let (sec_idx, rva_at) = find_unique(code, pat)?;
     let (rva_start, bytes) = code[sec_idx];
     let here = &bytes[rva_at - rva_start..];
@@ -301,7 +332,9 @@ fn resolve_place(code: &[(usize, &[u8])], image_size: usize, pat: &str, take: Ta
                 .ok()
                 .filter(|&t| t > 0 && t < image_size)
         }
-        Take::Number(off) => Some(u32::from_le_bytes(here.get(off..off + 4)?.try_into().ok()?) as usize),
+        Take::Number(off) => {
+            Some(u32::from_le_bytes(here.get(off..off + 4)?.try_into().ok()?) as usize)
+        }
     }
 }
 
@@ -311,41 +344,47 @@ pub fn resolve_sites_from_pe(bytes: &[u8], image_size: usize, use_raw: bool) -> 
     };
     const PAT_CHEATS: &str =
         "48 83 EC 28 E8 07 00 00 00 B0 01 48 83 C4 28 C3 56 57 53 48 83 EC 30 8B 35";
-    const PAT_DEFER: &str =
-        "B9 04 00 00 00 4C 8D 0D ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 01 48 89 02 4C 89 42 08 4C 8D 05 ?? ?? ?? ?? 4C 89 4A 10 C7 00 00 00 00 00 4C 89 42 18 E8 ?? ?? ?? ??";
-    const PAT_CHEAT_DISPATCH: &str =
-        "8B 01 48 8D 48 F0 48 83 F9 03 73 0C 48 8D 0D ?? ?? ?? ?? 80 34 08 01 C3 48 8D 0D ?? ?? ?? ?? 48 FF 24 C1";
+    const PAT_DEFER: &str = "B9 04 00 00 00 4C 8D 0D ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 01 48 89 02 4C 89 42 08 4C 8D 05 ?? ?? ?? ?? 4C 89 4A 10 C7 00 00 00 00 00 4C 89 42 18 E8 ?? ?? ?? ??";
+    const PAT_CHEAT_DISPATCH: &str = "8B 01 48 8D 48 F0 48 83 F9 03 73 0C 48 8D 0D ?? ?? ?? ?? 80 34 08 01 C3 48 8D 0D ?? ?? ?? ?? 48 FF 24 C1";
     const PAT_PED: &str = "48 83 EC 38 48 8B 05 ?? ?? ?? ?? 48 89 CA 48 85 C0 74 1B C5 F8 28 40 70";
-    const PAT_WANTED: &str =
-        "8B 9E 9C 00 00 00 40 8A AC 24 ?? ?? ?? ?? 89 D7 45 89 C7 45 89 CD 89 D9 E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 44 8B A0 ?? ?? 00 00";
-    const PAT_CLOCK: &str =
-        "56 57 53 48 83 EC 50 C5 FC 10 05 ?? ?? ?? ?? 45 89 C1 41 89 D0 89 CA 48 8D 74 24 30 48 8D 0D ?? ?? ?? ?? 48 8D 3D";
-    const PAT_VEH: &str =
-        "56 57 48 83 EC 38 48 89 CE 48 8D 0D ?? ?? ?? ?? 48 89 F2 E8 ?? ?? ?? ?? 48 85 F6 0F 84 ?? ?? ?? ?? 48 89 F1 E8 ?? ?? ?? ?? 84 C0 0F 85";
-    const PAT_HUD_PREP: &str =
-        "E9 1B 00 00 00 CC CC CC CC CC CC CC CC CC CC CC 48 8B 05 81";
-    const PAT_HUD_FEED_MGR: &str =
-        "48 8B 05 31 86 78 07 C3 CC CC CC CC CC CC CC CC 48 63";
+    const PAT_WANTED: &str = "8B 9E 9C 00 00 00 40 8A AC 24 ?? ?? ?? ?? 89 D7 45 89 C7 45 89 CD 89 D9 E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 44 8B A0 ?? ?? 00 00";
+    const PAT_CLOCK: &str = "56 57 53 48 83 EC 50 C5 FC 10 05 ?? ?? ?? ?? 45 89 C1 41 89 D0 89 CA 48 8D 74 24 30 48 8D 0D ?? ?? ?? ?? 48 8D 3D";
+    const PAT_VEH: &str = "56 57 48 83 EC 38 48 89 CE 48 8D 0D ?? ?? ?? ?? 48 89 F2 E8 ?? ?? ?? ?? 48 85 F6 0F 84 ?? ?? ?? ?? 48 89 F1 E8 ?? ?? ?? ?? 84 C0 0F 85";
+    const PAT_HUD_PREP: &str = "E9 1B 00 00 00 CC CC CC CC CC CC CC CC CC CC CC 48 8B 05 81";
+    const PAT_HUD_FEED_MGR: &str = "48 8B 05 31 86 78 07 C3 CC CC CC CC CC CC CC CC 48 63";
     const PAT_HUD_FEED_POST: &str =
         "56 57 48 83 EC 28 48 89 CF 48 89 D1 48 89 D6 E8 2C 00 00 00 89 C0 48 89";
-    const PAT_HUD_HELP_MGR: &str =
-        "48 8B 05 41 5F 03 07 C3 CC CC CC CC CC CC CC CC";
+    const PAT_HUD_HELP_MGR: &str = "48 8B 05 41 5F 03 07 C3 CC CC CC CC CC CC CC CC";
     const PAT_HUD_DISPLAY_HELP: &str =
         "41 57 41 56 41 54 56 57 55 53 48 83 EC 20 48 89 CE B9 20 00 00 00 44 89";
-    const PAT_HUD_CLEAR_HELP: &str =
-        "56 48 83 EC 20 48 89 CE B9 08 00 00 00 E8 EE 8B D3 02 48 89 C1 48 85 C0 74 0A 48 8D 05 9F 98 F3 03";
+    const PAT_HUD_CLEAR_HELP: &str = "56 48 83 EC 20 48 89 CE B9 08 00 00 00 E8 EE 8B D3 02 48 89 C1 48 85 C0 74 0A 48 8D 05 9F 98 F3 03";
 
     ResolvedSites {
         cheats_update: resolve_place(&code, image_size, PAT_CHEATS, Take::At(16)),
         defer_fn: resolve_place(&code, image_size, PAT_DEFER, Take::Rel { at: 48, next: 52 }),
         cheat_dispatch: resolve_place(&code, image_size, PAT_CHEAT_DISPATCH, Take::At(0)),
-        cheat_table: resolve_place(&code, image_size, PAT_CHEAT_DISPATCH, Take::Rel { at: 27, next: 31 }),
+        cheat_table: resolve_place(
+            &code,
+            image_size,
+            PAT_CHEAT_DISPATCH,
+            Take::Rel { at: 27, next: 31 },
+        ),
         player_ped_global: resolve_place(&code, image_size, PAT_PED, Take::Rel { at: 7, next: 11 }),
         wanted_set: resolve_place(&code, image_size, PAT_WANTED, Take::Back(39)),
-        wanted_get: resolve_place(&code, image_size, PAT_WANTED, Take::Rel { at: 25, next: 29 }),
+        wanted_get: resolve_place(
+            &code,
+            image_size,
+            PAT_WANTED,
+            Take::Rel { at: 25, next: 29 },
+        ),
         wanted_level_at: resolve_place(&code, image_size, PAT_WANTED, Take::Number(41)),
         clock_set: resolve_place(&code, image_size, PAT_CLOCK, Take::At(0)),
-        player_vehicle_global: resolve_place(&code, image_size, PAT_VEH, Take::Rel { at: 12, next: 16 }),
+        player_vehicle_global: resolve_place(
+            &code,
+            image_size,
+            PAT_VEH,
+            Take::Rel { at: 12, next: 16 },
+        ),
         hud_text_prep: resolve_place(&code, image_size, PAT_HUD_PREP, Take::At(0)),
         hud_feed_mgr: resolve_place(&code, image_size, PAT_HUD_FEED_MGR, Take::At(0)),
         hud_feed_post: resolve_place(&code, image_size, PAT_HUD_FEED_POST, Take::At(0)),
@@ -373,10 +412,22 @@ fn read_u64_at(buf: &[u8], off: usize) -> Option<u64> {
     Some(u64::from_le_bytes(bytes))
 }
 
-fn read_rel32_target(buf: &[u8], rva: usize, op_len: usize, disp_off: usize, image_size: usize) -> Option<usize> {
-    let disp = i32::from_le_bytes(buf.get(rva + disp_off..rva + disp_off + 4)?.try_into().ok()?);
+fn read_rel32_target(
+    buf: &[u8],
+    rva: usize,
+    op_len: usize,
+    disp_off: usize,
+    image_size: usize,
+) -> Option<usize> {
+    let disp = i32::from_le_bytes(
+        buf.get(rva + disp_off..rva + disp_off + 4)?
+            .try_into()
+            .ok()?,
+    );
     let target = (rva + op_len) as i64 + i64::from(disp);
-    usize::try_from(target).ok().filter(|&t| t > 0 && t < image_size)
+    usize::try_from(target)
+        .ok()
+        .filter(|&t| t > 0 && t < image_size)
 }
 
 pub fn derive_vehicle_sites(
@@ -479,6 +530,7 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
     let addrs = CachedBridgeAddrs {
         base: title_base,
         image_size,
+        economy: crate::economy::Probe::configure(&natives, img),
         cheat_dispatch_addr: sites.cheat_dispatch.map(|r| title_base + r),
         player_ped_rva: sites.player_ped_global,
         player_vehicle_rva: sites.player_vehicle_global,
@@ -505,9 +557,15 @@ pub unsafe fn install_bridge_state(title_base: usize, image_size: usize) -> (Res
             .find(GET_PLAYER_CHARACTER_HASH)
             .map(|r| title_base + r as usize),
         ped_fn: ped_fn_rva.map(|r| title_base + r as usize),
-        get_coords_fn: natives.find(GET_ENTITY_COORDS).map(|r| title_base + r as usize),
-        set_coords_fn: natives.find(SET_ENTITY_COORDS).map(|r| title_base + r as usize),
-        set_heading_fn: natives.find(SET_ENTITY_HEADING).map(|r| title_base + r as usize),
+        get_coords_fn: natives
+            .find(GET_ENTITY_COORDS)
+            .map(|r| title_base + r as usize),
+        set_coords_fn: natives
+            .find(SET_ENTITY_COORDS)
+            .map(|r| title_base + r as usize),
+        set_heading_fn: natives
+            .find(SET_ENTITY_HEADING)
+            .map(|r| title_base + r as usize),
         interior_from_collision_fn: natives
             .find(GET_INTERIOR_FROM_COLLISION)
             .map(|r| title_base + r as usize),
@@ -592,9 +650,26 @@ pub fn poll_vehicle_spawn_result(tag: u64) -> Option<Result<u32, ()>> {
     Some(done.remove(idx).1)
 }
 
+use six_sdk::loot_spawn::trial::LOOT_TRIAL_CHANNEL;
+
+fn pickup_conflict(ui: &UiBridgeState) -> bool {
+    ui.channels.get(&LOOT_TRIAL_CHANNEL).is_some_and(|pickup| {
+        pickup.watched.iter().any(|action| {
+            ui.channels.iter().any(|(&id, channel)| {
+                id != LOOT_TRIAL_CHANNEL
+                    && channel
+                        .watched
+                        .iter()
+                        .any(|w| w.action_hash == action.action_hash)
+            })
+        })
+    })
+}
+
 pub fn poll_watched_actions(channel_id: u32, out: &mut [WatchedActionV1]) -> usize {
     let mut ui = UI_STATE.lock();
     let mut matched = 0usize;
+    let blocked = channel_id == LOOT_TRIAL_CHANNEL && pickup_conflict(&ui);
     let Some(ch) = ui.channels.get_mut(&channel_id) else {
         for dst in out.iter_mut() {
             dst.pressed = false;
@@ -610,7 +685,7 @@ pub fn poll_watched_actions(channel_id: u32, out: &mut [WatchedActionV1]) -> usi
             .find(|w| w.action_hash == dst.action_hash)
         {
             dst.pressed = src.pressed;
-            dst.just_pressed = src.just_pressed;
+            dst.just_pressed = !blocked && src.just_pressed;
             dst.just_released = src.just_released;
             src.just_pressed = false;
             src.just_released = false;
@@ -651,7 +726,10 @@ pub fn submit_world_ui(
         .map(|c| c.watched.as_slice())
         .unwrap_or(&[]);
     for w in watched.iter().take(MAX_WATCHED_ACTIONS) {
-        if let Some(prev) = prev_watched.iter().find(|old| old.action_hash == w.action_hash) {
+        if let Some(prev) = prev_watched
+            .iter()
+            .find(|old| old.action_hash == w.action_hash)
+        {
             next_watched.push(WatchedActionV1 {
                 action_hash: w.action_hash,
                 suppress_vanilla: w.suppress_vanilla,
@@ -678,16 +756,21 @@ pub fn submit_world_ui(
     ch.indicators
         .extend(indicators.iter().copied().take(MAX_DOOR_INDICATORS));
 
-    let active = ui.channels.values().any(|c| {
-        !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty()
-    }) || !ui.last_rendered_prompt.is_empty()
+    let active = ui
+        .channels
+        .values()
+        .any(|c| !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty())
+        || !ui.last_rendered_prompt.is_empty()
         || crate::dev_overlay::is_inspector_blocking_game_pad();
     PER_FRAME_UI_ACTIVE.store(active, Ordering::Release);
     true
 }
 
 fn sanitize_cstr(text: &str) -> Option<CString> {
-    let clean: String = text.chars().map(|c| if c == '\0' { ' ' } else { c }).collect();
+    let clean: String = text
+        .chars()
+        .map(|c| if c == '\0' { ' ' } else { c })
+        .collect();
     CString::new(clean).ok()
 }
 
@@ -780,6 +863,7 @@ fn run_deferred_body() {
         LAST_SAMPLE_SEQ.store(cur_seq, Ordering::Relaxed);
 
         let mut sampled_pos = None;
+        let mut sampled_ped = [0; 2];
         let mut interior = None;
         if let (Some(ped_fn), Some(get_coords_fn)) = (addrs.ped_fn, addrs.get_coords_fn)
             && player_ped.is_some()
@@ -798,8 +882,9 @@ fn run_deferred_body() {
                 {
                     let pos = Vec3::new(x, y, z);
                     sampled_pos = Some(pos);
+                    sampled_ped = [me[0], me[1]];
                     interior =
-                        InteriorSample::read(&addrs, [me[0], me[1]], pos, |addr, args| unsafe {
+                        InteriorSample::read(&addrs, sampled_ped, pos, |addr, args| unsafe {
                             call_native(addr, args)[0] as u32
                         });
                 }
@@ -817,9 +902,9 @@ fn run_deferred_body() {
             }
             let inside_collision = interior.is_some_and(InteriorSample::confirmed);
             // Player index zero is the local player, not a ped handle or a model hash.
-            let character = addrs.character_fn.map(|handler| unsafe {
-                call_native(handler, &[0])[0] as u32
-            });
+            let character = addrs
+                .character_fn
+                .map(|handler| unsafe { call_native(handler, &[0])[0] as u32 });
             crate::host::with_host(|h| {
                 crate::script_context::advance(cur_seq);
                 if let Some(publisher) = &mut h.map_areas
@@ -840,6 +925,10 @@ fn run_deferred_body() {
                     0.1,
                 );
             });
+            if let Some(probe) = addrs.economy {
+                // Defer(4) owns the live handle here. Never call natives under the host lock.
+                unsafe { probe.sample(addrs.base, sampled_ped, cur_seq) };
+            }
         } else {
             crate::host::with_host(|h| {
                 h.invalidate_player_sample();
@@ -872,7 +961,9 @@ fn run_deferred_body() {
         {
             pveh.in_vehicle = true;
             pveh.entity_id = crate::memory::peek_val::<u32>(veh_ptr + ENTITY_ID_AT).unwrap_or(0);
-            if let Some(arch_ptr) = crate::memory::peek_val::<usize>(veh_ptr + 0x20).filter(|&a| a > 0x10000) {
+            if let Some(arch_ptr) =
+                crate::memory::peek_val::<usize>(veh_ptr + 0x20).filter(|&a| a > 0x10000)
+            {
                 pveh.model_key = crate::memory::peek_val::<u64>(arch_ptr + 0x60).unwrap_or(0);
             }
             if let Some(fwd) = crate::memory::peek_val::<[f32; 3]>(veh_ptr + ENTITY_FORWARD_AT)
@@ -882,7 +973,9 @@ fn run_deferred_body() {
             {
                 pveh.heading_deg = (-fwd[0]).atan2(fwd[1]).to_degrees().rem_euclid(360.0);
             }
-            if let (Some(e2s_fn), Some(gc_fn)) = (addrs.entity_to_script_handle_fn, addrs.get_coords_fn) {
+            if let (Some(e2s_fn), Some(gc_fn)) =
+                (addrs.entity_to_script_handle_fn, addrs.get_coords_fn)
+            {
                 let mut h16 = [0u64; 2];
                 let e2s: unsafe extern "system" fn(usize, *mut [u64; 2], u32) =
                     unsafe { std::mem::transmute(e2s_fn) };
@@ -905,6 +998,12 @@ fn run_deferred_body() {
     }
 
     if player_ped.is_some() {
+        // Service streamed pickups on every eligible frame, outside the host lock.
+        crate::economy::loot_spawn::world::set_base(addrs.base);
+        crate::economy::loot_spawn::world::tick();
+        if let Some(line) = crate::economy::loot_spawn::world::take_log() {
+            crate::host::with_host(|h| h.log(2, &line));
+        }
         run_per_frame_ui_and_input(&addrs);
         if SPAWN_WORK_ACTIVE.load(Ordering::Acquire) {
             run_vehicle_spawn_tick(&addrs);
@@ -945,7 +1044,10 @@ fn run_deferred_body() {
                         }
                         if let Some(sh_fn) = addrs.set_heading_fn {
                             unsafe {
-                                call_native(sh_fn, &[me[0], me[1], u64::from(heading_deg.to_bits())]);
+                                call_native(
+                                    sh_fn,
+                                    &[me[0], me[1], u64::from(heading_deg.to_bits())],
+                                );
                             }
                         }
                     }
@@ -1279,7 +1381,12 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             .map(|c| c.prompt.trim())
             .filter(|p| !p.is_empty())
             .collect();
-        (merged, indicators, prompts.join("\n"), ui.last_rendered_prompt.clone())
+        (
+            merged,
+            indicators,
+            prompts.join("\n"),
+            ui.last_rendered_prompt.clone(),
+        )
     };
 
     // 1. Poll watched PAD::* actions (and suppress vanilla actions when prompted).
@@ -1300,18 +1407,21 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             updates.push((hash, now_pressed, jp, jr));
         }
         let mut ui = UI_STATE.lock();
-        for ch in ui.channels.values_mut() {
+        // A property or interior interaction must never also grant trial loot.
+        let conflict = pickup_conflict(&ui);
+        for (&id, ch) in &mut ui.channels {
             for &(hash, now_pressed, jp, jr) in &updates {
                 if let Some(entry) = ch.watched.iter_mut().find(|w| w.action_hash == hash) {
                     entry.pressed = now_pressed;
-                    entry.just_pressed |= jp;
+                    entry.just_pressed =
+                        (id != LOOT_TRIAL_CHANNEL || !conflict) && (entry.just_pressed || jp);
                     entry.just_released |= jr;
                 }
             }
         }
     }
 
-    // 2. Render in-game 3D world markers via CVisualMarkers::Add (RGBA in 0.0..=1.0).
+    // All world indicators go through the title renderer.
     if let Some(dm_fn) = addrs.draw_marker_fn {
         for ind in indicators_snap {
             if ind.alpha == 0 {
@@ -1361,7 +1471,8 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
 
     // 3. Update or clear native HUD help prompt only on string change.
     if active_prompt != last_prompt
-        && let (Some(prep_addr), Some(mgr_addr)) = (addrs.hud_text_prep_addr, addrs.hud_help_mgr_addr)
+        && let (Some(prep_addr), Some(mgr_addr)) =
+            (addrs.hud_text_prep_addr, addrs.hud_help_mgr_addr)
     {
         let prep: unsafe extern "C" fn() = unsafe { std::mem::transmute(prep_addr) };
         let get_mgr: unsafe extern "C" fn() -> *mut c_void =
@@ -1393,9 +1504,10 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             }
             let mut ui = UI_STATE.lock();
             ui.last_rendered_prompt.clear();
-            let still_active = ui.channels.values().any(|c| {
-                !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty()
-            }) || crate::dev_overlay::is_inspector_blocking_game_pad();
+            let still_active =
+                ui.channels.values().any(|c| {
+                    !c.watched.is_empty() || !c.prompt.is_empty() || !c.indicators.is_empty()
+                }) || crate::dev_overlay::is_inspector_blocking_game_pad();
             PER_FRAME_UI_ACTIVE.store(still_active, Ordering::Release);
         }
     }
@@ -1487,6 +1599,15 @@ mod tests {
             "~INPUT_LOOT~ Buy Garage",
             &[],
         );
+        submit_world_ui(
+            LOOT_TRIAL_CHANNEL,
+            &[WatchedActionV1 {
+                action_hash: hash,
+                ..Default::default()
+            }],
+            "Pickup",
+            &[],
+        );
         assert!(PER_FRAME_UI_ACTIVE.load(Ordering::Acquire));
 
         {
@@ -1498,6 +1619,12 @@ mod tests {
                 }
             }
         }
+
+        // A diagnostic read sees the latch without consuming it.
+        let view = six_core_interactions_v1();
+        let entry = view.channels().iter().find(|row| row.id == 1).unwrap();
+        assert_eq!(entry.prompt(), Some("~INPUT_LOOT~ Enter"));
+        assert!(entry.actions()[0].just_pressed);
 
         // Re-submitting channel 1 preserves its unconsumed just_pressed latch.
         submit_world_ui(
@@ -1533,6 +1660,10 @@ mod tests {
         assert!(polled1[0].pressed);
         assert!(!polled1[0].just_pressed);
 
+        // Only the trial yields on competing prompts, even if it has an old latch.
+        assert_eq!(poll_watched_actions(LOOT_TRIAL_CHANNEL, &mut polled1), 1);
+        assert!(!polled1[0].just_pressed);
+        submit_world_ui(LOOT_TRIAL_CHANNEL, &[], "", &[]);
         // Clearing all channels resets PER_FRAME_UI_ACTIVE.
         submit_world_ui(1, &[], "", &[]);
         submit_world_ui(2, &[], "", &[]);

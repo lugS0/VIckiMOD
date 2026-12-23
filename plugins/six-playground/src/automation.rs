@@ -1,0 +1,44 @@
+//! Fixed requests for the isolated, opt-in Playground process. The game
+//! still owns allocation and submission. An acknowledgement is not a receipt.
+use super::*;
+
+impl Play {
+    pub(super) fn automated(&mut self, act: Action, f: Frame) -> &'static str {
+        if !self.automation {
+            return "Playground automation disabled";
+        }
+        // Removal must also work while the corresponding preview is busy.
+        if matches!(act, Action::Previewclear) {
+            self.tests.clear();
+            return "Removal requested";
+        }
+        if matches!(act, Action::Clearsite) {
+            return self.sites.remove_test(self.api);
+        }
+        if self.busy()
+            || !experiments::safe(f)
+            || self.observer.as_ref().and_then(|s| s.read()).is_none()
+        {
+            return "Wait for idle outdoor free roam";
+        }
+        match act {
+            Action::Weedpreview | Action::Billspreview => self.tests.act(act, f),
+            Action::Placecase | Action::Placeloose => {
+                self.sites
+                    .place_test(self.api, f, matches!(act, Action::Placecase))
+            }
+            Action::Approachsite => self.sites.approach(self.api, f),
+            Action::Inspectsite => self.sites.inspect_test(self.api, f),
+            Action::Addunit | Action::Removeunit => self
+                .collection
+                .automate(f, matches!(act, Action::Removeunit)),
+            Action::Credit1 => self.payments.automate(f, 1),
+            Action::Credit5 => self.payments.automate(f, 5),
+            Action::Credit25 => self.payments.automate(f, 25),
+            Action::Debit1 => self.payments.automate(f, -1),
+            Action::Debit5 => self.payments.automate(f, -5),
+            Action::Debit25 => self.payments.automate(f, -25),
+            _ => "Unsupported test",
+        }
+    }
+}

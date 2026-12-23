@@ -13,6 +13,7 @@ members = [
     "plugins/six-coop",
     "plugins/six-gps",
     "plugins/six-districts",
+    "plugins/six-playground",
     "plugins/six-story",
     "plugins/six-vehicles",
     "apps/six-coop-server",

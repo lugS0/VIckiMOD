@@ -1,0 +1,186 @@
+# World loot and container experiments
+
+The optional interfaces in this build have different responsibilities.
+A site can exist before anyone approaches it. A native inventory grant
+requires a specific verified destination. Do not use the inventory grant
+as the implementation of a site or as proof that a native pickup worked.
+
+| Interface | Available behavior | Evidence still needed |
+|---|---|---|
+| [Inventory discovery](../crates/six-sdk/src/loot/discovery.rs) | Observe equipment, children, item and slot IDs, parent relationships and counts. | Which empty entries can accept contents, capacity rules and routing for additional container types. |
+| [Content registry and sites](../crates/six-sdk/src/loot_spawn/content.rs) | Share Six item and container definitions, validate contents, restore placements, track collection and game-time respawn. | Native item registration and binding to the title's inventory, icons and models. |
+| [Native visual probe](../crates/six-sdk/src/loot_spawn/world.rs) | Show a temporary bag model and verify removal. The loose Weed and Marked Bills tests found no unique pickup definition. | Binding a spawned object to its inventory, filling it and confirming physical collection. |
+| [Inventory trial](../crates/six-sdk/src/loot_spawn/trial.rs) | Target equipped inventory by verified slot and owner, independent of a two-ID bag list. | Whether a given item fits an observed bag and has one verified route. |
+| [Loose item station](../crates/six-sdk/src/loot_spawn/content/collection.rs) | Review an inventory route at a saved marker and consume the site on a verified receipt. | End-to-end validation of the new interaction in the game. |
+
+## Defining content across mods
+
+After Core loads, obtain `content::registry()`. The optional export is
+`six_core_content_v1`. Each immutable record uses a namespaced ASCII key.
+A second identical definition is accepted. A different definition under the
+same key is rejected. There are currently 64 slots including Core's six sample
+items. Do not treat a key as caller authentication. Register only your own
+definitions, then resolve dependencies at placement and after loading a save.
+
+```rust
+use six_sdk::{loot_spawn::content::*, math::Vec3};
+
+fn register_case(at: Vec3) -> Option<Site> {
+    let db = registry()?;
+    let case = Definition {
+        id: "demo.case".into(),
+        name: "Sample case".into(),
+        native: 0,
+        label: None,
+        model: None,
+        icon: None,
+        kind: Kind::Container {
+            capacity: 12,
+            accepts: vec!["six.loot".into()],
+        },
+    };
+    if !db.add(&case) {
+        return None;
+    }
+    let site = Site::new(at, Some(case.id), [("six.loot_961ede90".into(), 3)]).ok()?;
+    site.resolve(|key| db.lookup(key)).ok()?;
+    Some(site)
+}
+```
+
+For a loose stack, pass `None` as the container. For an empty container,
+pass an empty item list. Counts are positive whole units and duplicate stacks
+are combined with overflow checks. A missing dependency, disallowed group,
+nested container or excessive quantity prevents materialization. The sample
+case has a 12-unit **mod** limit. This says nothing about native capacity.
+
+The [Playground example](../plugins/six-playground/src/sites.rs) consumes
+Core's items, contributes a token and a case, and binds a new plain label
+through VODKA. The model reference selects a temporary bag display proxy.
+Icon and other asset references are metadata for consumers. They do not load
+texture files, register a new title item, or replace any existing assets.
+Never derive an inventory hash by hashing a mod key. An inventory ID,
+pickup definition, model, script handle and container are different things.
+
+## Lifetime and saves
+
+Keep each `Site` inside the owning mod's save component. Restore from the
+current game slot and re-resolve definitions before showing a marker. A
+missing provider leaves the saved site dormant. Never serialize a native
+handle, an outstanding preview request or a pointer. The example preserves
+one manually placed site using the existing synchronized callbacks. A new
+placement replaces that site's data. Clear removes the site in memory.
+Changes reach disk only with a game save. Loading the site never invokes
+the native creation function automatically.
+
+For a repeatable site set `respawn` in game minutes and call `collected`
+only after independently confirmed collection. `available` takes the same
+monotonic game-minute counter, including the day. A clock reversal cannot
+prematurely restore the site. The validation visual awards no intentional
+quantity and never marks the site collected.
+
+## Optional single-unit collection
+
+In a **copied validation profile**, opt in with `SIX_SITE_COLLECTION_TEST=1`
+alongside the content and inventory test flags. This uses the game's loot
+control at a marker and the same limited inventory service as Loot Lab. The
+operation can change a save. It shares the single addition allowed in a process
+with Loot Lab and the automation runner. Keep this switch off when testing
+those other paths.
+
+1. Equip a bag and stand outdoors in free roam with no wanted level. Place a
+   **new loose stack of one unit**. Existing plans, mixed and empty cases,
+   custom items, larger stacks and temporary MCP sites remain inspection-only.
+2. Close F11, approach within 2.5 metres and press the loot action to review
+   the item. Wait for the prompt naming bag A or B. A declined route gives
+   no item. Open a menu to abandon an unconfirmed quote.
+3. Press the loot action again to request one addition. Core checks the route
+   again. A matching report and an exact inventory change consume the site.
+   Check `world_loot.collection`, `world_loot.site.collected_at` and the pickup
+   receipts in the bridge. The marker returns after 60 in-game minutes.
+   Respawning a marker does not reset Core's per-process trial allowance.
+
+For a mod, keep one `content::Collection` beside each `Site` in the same
+synchronized save component. Use `Site::available` before publishing the
+marker. Call `Collection::arm` on the first interaction, `poll` on subsequent
+ticks and `confirm` on a separate input after `Ready(slot)`. Use the same
+game-minute counter for all three operations. The example uses the clock's
+epoch seconds divided by 60. Serialize access with the save callback.
+
+Only the sequence returned to that attempt can settle the placement.
+An unexpected destination, changed peer bag, stale sequence or ambiguous
+result after confirmation keeps it locked. A snapshot taken during submission
+also restores locked. No native request, identifier or delayed retry travels
+across a load. Inspect the cloned profile before continuing with a different
+save. There is no compensating debit.
+
+## One-session validation
+
+Use the [Playground profile](playground.md) with `SIX_CONTENT_TEST=1` and
+`SIX_LOOT_UNIT_TEST=1` in the child process. Use a cloned save.
+
+1. Try **Details → Inventory** with empty hands, then equip something.
+   The Named view uses the local loot and equipment text catalogs. All
+   includes unresolved items and IDs keeps the original identifiers.
+   The optional SDK lookup in `discovery::names()` returns a copied label
+   when available. This separate display lookup never adds a grantable item. The snapshot
+   contains at most 96 entries. Partial observations and index-only rows
+   cannot establish a complete tree. A node with children may be equipment.
+2. Outdoors on foot, use **World Loot** to place a loose stack and an empty
+   or mixed case. Left and Right on the first row choose the item. The third
+   row adjusts its count in the case. The additional sample token also takes
+   one unit. Try exceeding the limit and check that the prior site survives.
+3. Optionally use an ordinary game save, clear the marker, then reload the
+   saved slot. Check the restored site near its position.
+4. **Preview model** is experimental. Remain stationary four metres from a site.
+   Check the preview target. A change to the loose item selector
+   takes effect when you place the site. The case uses a bag model even when
+   empty. Press Enter twice within six seconds. Stay away until removal.
+   The probe asks for zero quantity and requests a collection block once a
+   streamed object exists. During streaming, unintended pickup is possible.
+   An unsupported definition is a valid outcome. The bag proxy has no filled
+   inventory. Only the owning script may remove the returned handle. Stop
+   on uncertain cleanup. Repeated attempts are locked after an ambiguous loss.
+
+The bridge's inventory view includes `inventory_tree`, `world_loot` and
+the separate `pickup` trial. Use `native_world_preview` in Core's log
+to compare requested items, resolved definitions, object detection and
+cleanup. The bridge can request a temporary bag model through a dedicated
+action. Managed inventory tests are separate from the station.
+
+The preview checks for one exact definition using the title resolver and
+the returned key. For named candidates it checks both lowercase and original
+case hashes. Zero or multiple matches stop before creation. The log shows the
+probe results and a diagnostic sample of up to 128 keys per table. Primary
+records may exist with inactive payloads. The fallback table can be empty
+even when the primary table is populated. Neither sample authorizes spawning.
+The Playground trace includes the last preview target and whether a result
+is pending. The separate Loot Lab counter records isolated Enter presses
+on that tab. Only a matching inventory report confirms a grant.
+
+## Display and pickup diagnostics
+
+A [Station](../crates/six-sdk/src/world.rs) belongs to a plugin channel.
+Use a distinct channel for each concurrent interaction. Core submits its
+marker through the game's native draw call and uses the native HUD help
+prompt. Clear the station on removal, world changes and shutdown.
+If the title has no supported marker handler, no substitute is drawn.
+Keep debug panels separate from gameplay visuals. A custom visual needs
+a native resource or a renderer integrated with the game's D3D12 output.
+
+For a placed case, check the distance and direction in World Loot. The
+direction is relative to the character's heading. Close F11 and approach
+within 2.5 metres. Use the loot
+control to inspect the plan. The HUD shows the contents registered for
+that placement. Inspecting leaves the save and both bags unchanged.
+The MCP inventory response records the inspection count, range and latest
+description under `world_loot`. Clear the placement when finished.
+
+The worker scans both pickup tables on demand with a 4096-entry bound per
+table. The registry snapshot includes possible inventory IDs in the prefix
+of loaded records. A candidate alone cannot authorize a pickup. A native
+preview needs an exact, unique match with the resolver and a matching
+definition key. Creating arbitrary loose objects remains disabled because
+their creation token has no verified conversion to a cleanup handle.
+A filled site remains a manifest until a native container has a verified
+inventory and its contents can be confirmed.
