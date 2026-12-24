@@ -29,7 +29,7 @@ produces `examples/six-workshop/target/release/six_workshop.dll`. Use
 `cargo metadata --no-deps --format-version 1 --manifest-path $example`
 to check `target_directory` if you use a shared build cache.
 
-Read the [plugin entry point](../examples/six-workshop/src/lib.rs) and
+Read the [plugin entry point](../examples/six-workshop/src/host.rs) and
 follow its initialization, tick and save callbacks. Look for four boundaries.
 
 1. Connect to Core and check ABI 7. Resolve optional services separately.

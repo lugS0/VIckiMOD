@@ -6,7 +6,7 @@ Use [Six VODKA](https://github.com/lugS0/six-vodka/releases) on Windows x64 with
 
 For manual installation, get `six-core-win64.zip` once and one ZIP per plugin from the **same release**. For example, GPS and Vehicles need `six-gps-win64.zip` and `six-vehicles-win64.zip` in addition to Core. Each plugin archive has one ASI under `optional/`. Vehicles and Interiors include their own Windows and Linux preparation tools. Co-op includes its coordinator. Core supplies shared data, notices, example settings and `tools/setup_mods.py`.
 
-Check each download against `SHA256SUMS.txt` before extraction. The signed `six-mods-index.json` lists archive names, byte counts, hashes and Core dependencies. See [signature verification](releasing.md#verify-downloads). Extract just the selected archives into the same **new** folder. The package paths are disjoint. For example, after verification in PowerShell, run
+Check each download against `SHA256SUMS.txt` before extraction. The signed `six-mods-index.json` lists archive names, byte counts, hashes and Core dependencies. See [signature verification](https://github.com/lugS0/six-mods/blob/main/docs/releasing.md#verify-downloads). Extract just the selected archives into the same **new** folder. The package paths are disjoint. For example, after verification in PowerShell, run
 
 ```powershell
 New-Item -ItemType Directory .\six-package
@@ -92,7 +92,7 @@ The optional setup script requires Python 3.11 or newer. Run it from the extract
 On Linux x64, use the following command for a vehicle import. Set the executable bit if your extraction tool removed it. The PowerShell examples below use the same options.
 
 ```sh
-chmod u+x tools/six-logos tools/six-catalog
+chmod u+x tools/six-logos
 python3 -I -B tools/setup_mods.py --game-dir "/path/to/game" --logos-zip "/path/to/Vrais-Logos-Voitures-1.7.zip" --out ./prepared-vehicles
 ```
 

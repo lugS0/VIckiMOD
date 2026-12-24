@@ -20,6 +20,22 @@ python -I -B scripts/finalize_release.py rehearse dist/preview
 
 The rehearsal takes the unsigned preview through a local draft, verifies package contents, signs both JSON files with a disposable Ed25519 key and downloads the staged files again for verification. It also checks the individual packages as a consumer would. The test key and draft live in temporary directories. The unsigned preview remains in `dist/preview/`. The launcher treats arbitrary previews as unverified.
 
+### Check a clean player installation
+
+On Windows the public build checks the combined ZIP byte for byte against
+the fresh build before running its tools. In a temporary folder it checks
+both native tool entry points, prepares Core alone, verifies the installed
+files and confirms a second setup refuses to overwrite them. The
+[save handoff test](../crates/six-core/tests/save_events.rs) loads the
+packaged Core, Interiors and Properties with synthetic host callbacks.
+Draft review and download verification never run binaries from a download.
+
+With a sibling Six VODKA checkout, run the
+[launcher preview tests](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/mod-manifest.md#test-an-unsigned-six-mods-preview)
+against the same folder. Before publishing, check the actual signed
+release separately. Preview results do not cover in-game rendering,
+real game saves or co-op sessions.
+
 ## Release assets
 
 All packages use the same Six Mods version and target the same game build. Download Core once per release. Every plugin lists `core` in `requires`. Use matching versions even if an older plugin seems to work.
@@ -35,7 +51,7 @@ All packages use the same Six Mods version and target the same game build. Downl
 
 Each individual archive includes `checksums/<id>.txt`. Extracting any combination of packages into a new folder produces no overlapping paths. The combined ZIP contains the same built files, with its own inventory. Vehicle assets, game files, generated catalogs and private distributions stay outside the release.
 
-The launcher compares individual ZIP hashes across releases. The public build uses MSVC `/Brepro` to keep linker timestamps independent of the clock. The packer sorts entries and fixes timestamps and permissions, including the inventory. Changes to binaries, licenses or the compressor can still change a ZIP. Compare the two signed indexes to check which archives changed.
+The launcher compares individual ZIP hashes across releases. The public build uses MSVC `/Brepro` to keep linker timestamps independent of the clock. Both combined and individual ZIPs use sorted entries and fixed timestamps and permissions, including the inventory. Changes to binaries, licenses or the compressor can still change a ZIP. Compare the two signed indexes to check which archives changed.
 
 ## Verify downloads
 

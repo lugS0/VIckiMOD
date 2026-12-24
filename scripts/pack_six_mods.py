@@ -191,7 +191,7 @@ def write_archive(out, entries, level, *, inventory=SUMS, reproducible=False):
                 if not reproducible:
                     z.writestr(name, data)
                     return
-                # Split ZIP hashes identify unchanged plugins across releases.
+                # Release ZIP hashes also pin the manifest and package index.
                 info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
                 info.create_system = 3
                 info.external_attr = 0o100644 << 16

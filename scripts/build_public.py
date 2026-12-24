@@ -332,7 +332,7 @@ def release_notes(version, notes):
 def assemble(output, files, version, revision, notes):
     if sorted(name for members in PARTS.values() for name in members) != sorted(files):
         raise ValueError("Every release file must have exactly one package owner")
-    sha = pack.write_archive(output / pack.SIX, sorted(files.items()), 9)
+    sha = pack.write_archive(output / pack.SIX, sorted(files.items()), 9, reproducible=True)
     hashes = {pack.SIX: sha}
     for key, name in ARCHIVES.items():
         hashes[name] = pack.write_archive(output / name, sorted(part_files(key, files).items()), 9,
@@ -400,7 +400,16 @@ def build(output, version, revision, notes):
                        env=dict(env, CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld"),
                        cwd=ROOT, check=True)
         files = payload(Path(temp) / TARGET / "release", version, revision)
-    return assemble(output, files, version, revision, notes)
+    digest = assemble(output, files, version, revision, notes)
+    if sys.platform == "win32":
+        # Only the local build has a trusted in-memory payload to compare
+        # against. Review of downloaded drafts must never execute their code.
+        from check_player_install import check
+        packaged = read_zip(output / pack.SIX, files)
+        if packaged != files:
+            raise ValueError("Packaged files differ from the local build")
+        check(ROOT, packaged)
+    return digest
 
 
 def main():

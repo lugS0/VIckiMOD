@@ -15,6 +15,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_public as release
 import check_linux_tools
+import check_player_install
 import setup_mods as setup
 
 SHA = "1" * 40
@@ -131,7 +132,7 @@ class PublicTests(ReleaseFixture):
         def hashes(version):
             out = self.base / version
             release.assemble(out, files, version, SHA, "Test notes")
-            for name in release.ARCHIVES.values():
+            for name in (*release.ARCHIVES.values(), release.pack.SIX):
                 with zipfile.ZipFile(out / name) as z:
                     for entry in z.infolist():
                         self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
@@ -139,10 +140,26 @@ class PublicTests(ReleaseFixture):
                     for key, name in release.ARCHIVES.items()}
 
         before = hashes("0.1.0")
+        original = {p.name: p.read_bytes() for p in (self.base / "0.1.0").iterdir()}
+        self.assertEqual(hashes("0.1.0"), before)
+        self.assertEqual(original, {p.name: p.read_bytes() for p in (self.base / "0.1.0").iterdir()})
         files.update(release.static_files("0.1.1", SHA))
         files["optional/six_gps.asi"] += b"update"
         after = hashes("0.1.1")
         self.assertEqual({k for k in before if before[k] != after[k]}, {"core", "gps"})
+
+    def test_changed_package_never_reaches_player_smoke(self):
+        files = release.payload(self.build, "0.1.0", SHA)
+        (release.ROOT / "target").mkdir(exist_ok=True)
+        with (patch.object(release, "payload", return_value=files),
+              patch.object(subprocess, "run"),
+              patch.object(sys, "platform", "win32"),
+              patch.object(release, "assemble"),
+              patch.object(release, "read_zip", return_value=files | {"mods/six_core.dll": b"other"}),
+              patch.object(check_player_install, "check") as smoke):
+            with self.assertRaisesRegex(ValueError, "differ from the local build"):
+                release.build(self.base / "changed", "0.1.0", SHA, "notes")
+            smoke.assert_not_called()
 
     def test_build_emits_unsigned_manifest_for_the_actual_package(self):
         version = "2.1.0-rc.2"
@@ -155,8 +172,13 @@ class PublicTests(ReleaseFixture):
         out = self.base / "fresh release"
         (release.ROOT / "target").mkdir(exist_ok=True)
         with (patch.object(release, "payload", return_value=files),
+              patch.object(check_player_install, "check") as smoke,
               patch.object(subprocess, "run") as run):
             release.build(out, version, SHA, "Test notes")
+        if sys.platform == "win32":
+            smoke.assert_called_once_with(release.ROOT, files)
+        else:
+            smoke.assert_not_called()
         self.assertEqual(run.call_count, 2)
         for tool in ("six-catalog", "six-logos"):
             self.assertIn(tool, run.call_args.args[0])
