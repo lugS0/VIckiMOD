@@ -18,7 +18,7 @@ collision and entity lifetime. Report an unsupported asset if registration
 or creation fails.
 
 Reserve direct DX12 drawing for UI and developer visualization. The
-Playground crate is a mesh preview. A successful draw or overlap query
+legacy Playground `spawncrate` command is a mesh preview. A successful draw or overlap query
 cannot establish that a game entity exists. Never substitute a preview
 for a failed native spawn.
 
@@ -186,3 +186,9 @@ catalog entries to that hook. A future native provider must establish an
 independent collection entry, register a unique archetype, bind its model,
 textures and collision, then verify unload with stock IDs and requests
 unchanged. Reusing a stock handle would invalidate that check.
+
+The [native archetype experiment](native-archetypes.md) uses a separate
+registration path in the Windows validation host. The `spawnobject` and
+`spawncustom` commands use the [native object service](../crates/six-sdk/src/native_objects.rs).
+The custom type stays resident for the process lifetime. Removing the
+entity verifies its disappearance without unloading a shared store.

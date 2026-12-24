@@ -3,6 +3,7 @@
 //! initialized bag may receive contents under the validation fill flag.
 //! Handles are private to the script and discarded on world invalidation.
 mod binding;
+mod objects;
 mod catalog;
 mod handoff;
 mod physical_api;
@@ -204,6 +205,7 @@ pub(crate) fn configure(natives: &Natives, image: &[u8]) {
             .iter()
             .all(|&(at, v)| image.get(at..at + 16) == Some(&v.to_le_bytes()[..]))
     {
+        objects::configure(natives, image);
         binding::configure(natives, image);
         handoff::configure(natives, image);
         let mut s = STATE.lock();
@@ -218,6 +220,7 @@ pub(crate) fn take_log() -> Option<String> {
     STATE.try_lock()?.logs.pop_front()
 }
 pub(crate) fn tick() {
+    objects::tick();
     let Some(mut s) = STATE.try_lock() else {
         return;
     };
@@ -229,7 +232,22 @@ pub(crate) fn tick() {
     if s.request.is_none() || !host::economy_current() || s.next.is_some_and(|t| now < t) {
         return;
     }
-    script_context::offer(s.live.map(|l| l.owner), s.serial, service);
+    let owner = s.live.map(|l| l.owner).or_else(objects::active_owner);
+    script_context::offer(owner, s.serial, service);
+}
+
+fn service_child(ctx: &Context) {
+    let key = {
+        let Some(s) = STATE.try_lock() else { return };
+        if s.request.is_none()
+            || s.live.is_some_and(|l| l.owner != ctx.owner)
+            || s.next.is_some_and(|t| t > Instant::now())
+        {
+            return;
+        }
+        s.serial
+    };
+    service(ctx, key);
 }
 
 fn valid(p: Vec3) -> bool {

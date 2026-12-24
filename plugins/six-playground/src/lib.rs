@@ -7,6 +7,7 @@ mod experiments;
 mod host;
 mod lab;
 mod look;
+mod objects;
 mod observations;
 mod payment;
 mod permit;
@@ -84,6 +85,7 @@ struct Play {
     lab: lab::Lab,
     payments: payment::Payments,
     permit: permit::Booth,
+    objects: objects::Scene,
     props: props::Scene,
     collection: collection::Collection,
     travel: travel::Travel,
@@ -169,7 +171,18 @@ impl Play {
                 }
                 self.tests.act(act, f)
             }
-            Action::Spawncrates
+            Action::Spawnobject
+            | Action::Spawncustom
+            | Action::Moveobject
+            | Action::Thawobject
+            | Action::Freezeobject
+            | Action::Inspectobject
+            | Action::Removeobject
+            | Action::Openobject
+            | Action::Keepobject
+            | Action::Restoreobject
+            | Action::Forgetobject
+            | Action::Spawncrates
             | Action::Permitentry
             | Action::Keepjewels
             | Action::Site1
@@ -336,6 +349,9 @@ impl Play {
                 .zip(current)
                 .is_some_and(|(a, b)| a.actor != b.actor);
         changed |= self.travel.tick(current, invalid, self.menus_open, now);
+        if self.automation {
+            changed |= self.object_tick(current, invalid, switched);
+        }
         changed |= self.props.tick(current, invalid);
         changed |= self.props.interact(
             self.api,
@@ -532,6 +548,9 @@ impl Play {
             diagnostics["focus"] = self.focus.evidence();
         }
         diagnostics["travel"] = self.travel.evidence();
+        if self.automation {
+            diagnostics["object"] = self.objects.evidence();
+        }
         diagnostics["props"] = self.props.evidence();
         diagnostics["permit"] = self.permit.evidence();
         diagnostics["physical"] = self.sites.physical_evidence(self.automation);
@@ -706,6 +725,7 @@ unsafe extern "system" fn lifecycle(raw: *mut c_void, event: u32) {
         lab: Default::default(),
         payments: payment::Payments::new(),
         permit: permit::Booth::new(),
+        objects: Default::default(),
         props: props::Scene::connect(unsafe { &*raw }),
         collection: Default::default(),
         travel: travel::Travel::default(),

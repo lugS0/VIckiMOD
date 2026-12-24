@@ -50,6 +50,17 @@ impl Play {
             return "Wait for idle outdoor free roam";
         }
         match act {
+            Action::Spawnobject
+            | Action::Spawncustom
+            | Action::Moveobject
+            | Action::Thawobject
+            | Action::Freezeobject
+            | Action::Inspectobject
+            | Action::Removeobject
+            | Action::Openobject
+            | Action::Keepobject
+            | Action::Restoreobject
+            | Action::Forgetobject => self.object_action(act, f),
             Action::Spawncrates => self.props.spawn_pair(f),
             Action::Permitentry => self.permit.entry(f),
             Action::Site1 => self.sites.select_physical(1),

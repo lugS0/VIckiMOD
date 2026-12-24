@@ -149,7 +149,9 @@ impl Play {
         let target = if physical["stage"] == "present" {
             pos(physical)
         } else {
-            pos(self.props.evidence())
+            self.objects
+                .target()
+                .or_else(|| pos(self.props.evidence()))
                 .or_else(|| self.station.as_ref().map(|m| m.position))
                 .or_else(|| self.demo.target())
                 .or_else(|| self.sites.destination(travel::Destination::LootPlan, f))

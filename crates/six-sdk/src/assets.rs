@@ -10,6 +10,7 @@ use std::{
     ffi::c_void,
     sync::Arc,
 };
+pub mod archetypes;
 pub mod scene;
 
 const MAX_ENTRIES: usize = 1024;

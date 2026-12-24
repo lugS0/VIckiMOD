@@ -27,6 +27,8 @@ fn collection_enabled() -> bool {
 #[derive(Default, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    object: Option<objects::Placement>,
     #[serde(default, skip_serializing_if = "permit::Saved::empty")]
     permits: permit::Saved,
     site: Option<Site>,
@@ -39,6 +41,10 @@ struct Saved {
 }
 static SAVED: LazyLock<Mutex<Saved>> = LazyLock::new(Default::default);
 static RESTORED: AtomicBool = AtomicBool::new(false);
+pub(super) fn with_object<T>(f: impl FnOnce(&mut Option<objects::Placement>) -> T) -> Option<T> {
+    let mut saved = SAVED.lock();
+    (!RESTORED.load(Acquire)).then(|| f(&mut saved.object))
+}
 pub(super) fn with_permits<T>(f: impl FnOnce(&mut permit::Saved) -> T) -> Option<T> {
     let mut saved = SAVED.lock();
     (!RESTORED.load(Acquire)).then(|| f(&mut saved.permits))
@@ -48,7 +54,8 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
     let Some(mut value) = (unsafe { save_events::decode::<Saved>(data, len) }) else {
         return false;
     };
-    if !value.permits.valid()
+    if value.object.is_some_and(|p| !p.valid())
+        || !value.permits.valid()
         || !value.placements_valid()
         || value.site.as_ref().is_some_and(|v| !v.valid())
         || (!value.collection.idle() && value.site.is_none())

@@ -161,13 +161,50 @@ keeps checkout testing separate from existing properties. See the
   revised shading showed two crates with independent orientations and
   surface normals. Focus, inspection and withdrawal passed. The scene
   detected the player's lower body inside a crate and cleared the overlap
-  on departure. Blocking collision and native streaming remain open.
+  on departure. See the native tests below for collision and streaming.
+
+## Phase 7U native objects
+
+1. Core exposes the optional `six_core_objects_v1` service only to a managed
+   validation session. Use `six_sdk::native_objects::resolve()` and keep the
+   returned serial for the current process. A queued request still needs
+   streaming, an owning script, a completed creation task and a matching
+   entity readback.
+2. The VODKA validation host can register one separate drawable and type
+   store. The plugin refuses a custom spawn until the store reports loaded.
+3. The [authoring example](native-archetypes.md) creates the local test
+   fixture. Its physics bounds require a physical contact test in game.
+4. Inspect a frozen crate and open it from 3.4–4.8 m away for one
+   temporary native bag. Opening consumes the attempt even if the result
+   becomes uncertain. The normal physical pickup and cleanup paths apply.
+5. Retain a frozen placement with `keepobject`. The next successful game
+   save captures the pose, model choice and opened flag. No game handle,
+   streaming index or task is serialized. After the entity is removed,
+   use `restoreobject` nearby to instantiate it explicitly, or
+   `forgetobject` to clear the in-memory plan. The ordinary test lease
+   expires after 55 seconds. Cleanup requires the original owner and
+   repeated evidence that the object is gone.
+
+### Managed Windows checks on 1.0.2.1
+
+Both the stock and custom suites passed spawn, focus, inspection, transform
+and verified removal. The custom case appeared with its own SIX lettering.
+An initial collision filter let the player fall through. With the corrected
+filter the player stood about 0.94 m higher on the 0.93 m case. The stock
+wooden crate provided a control at the same location. This checks support
+from above. Vehicle impacts and side contacts still need separate tests.
+
+Opening the case produced a bound native bag with three Weed and two
+Marked Bills. The game reported both the bag and crate removed. A copied
+autosave retained the opened flag. Recreating the case in a new session
+did not grant a second bag. The test also covered removal by timeout and
+leaving the area. The type store itself stays resident until exit.
 
 ## Combined validation session
 
-1. Use the managed `crate` suite to check submission and withdrawal.
-   For captures, run `spawncrate` separately, inspect, move the camera
-   and use `clearcrate`. See [additive assets](additive-assets.md).
+1. Use the managed `native_object` suite for a stock model, then
+   `custom_object` for the registered model. Capture a separate
+   `spawncustom` run to check appearance and physical contact.
 2. Exercise cancellation with `permit_review`. This leaves the two
    [permit offers](payment-api.md#managed-playground-checkout) available.
    Reserve checking and cash debits for the player's in-game confirmations.
