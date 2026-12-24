@@ -13,6 +13,8 @@ mod objects;
 mod observations;
 mod payment;
 mod permit;
+mod placement_checkout;
+mod placements;
 mod props;
 mod sites;
 use serde_json::{Value, json};
@@ -89,6 +91,7 @@ struct Play {
     permit: permit::Booth,
     objects: objects::Scene,
     pair: entities::Pair,
+    placements: placements::Lab,
     props: props::Scene,
     collection: collection::Collection,
     travel: travel::Travel,
@@ -158,6 +161,26 @@ impl Play {
         }
     }
     fn action(&mut self, act: Action, f: Frame) -> &'static str {
+        if self.placements.active()
+            && matches!(
+                act,
+                Action::Spawnpair
+                    | Action::Restorepair
+                    | Action::Streampair
+                    | Action::Spawnobject
+                    | Action::Spawncustom
+                    | Action::Spawncase
+                    | Action::Spawnsupply
+                    | Action::Restoreobject
+                    | Action::Permitcash
+                    | Action::Permitbank
+                    | Action::Permitentry
+                    | Action::Reviewcash
+                    | Action::Reviewbank
+            )
+        {
+            return "Clear named placements first";
+        }
         if self.sites.physical_active() && matches!(act, Action::Mark | Action::Bagpreview) {
             return "Finish physical loot first";
         }
@@ -168,6 +191,10 @@ impl Play {
             | Action::SetWaypoint
             | Action::Return => "Missing travel request",
             Action::Ping => "pong",
+            Action::Loadplacements
+            | Action::Clearplacements
+            | Action::Inspectplacement
+            | Action::Openplacement => "Missing placement request",
             Action::Survey | Action::Bagpreview => {
                 if self.busy() || !experiments::safe(f) {
                     return "Wait for idle outdoor free roam";
@@ -294,6 +321,9 @@ impl Play {
         }
     }
     fn busy(&self) -> bool {
+        self.placements.paying() || self.other_busy()
+    }
+    fn other_busy(&self) -> bool {
         self.focus.active()
             || self.travel.busy()
             || self.menus_open
@@ -304,7 +334,8 @@ impl Play {
             || self.sites.armed()
             || self.sites.physical_busy()
             || self.station.is_some()
-            || self
+            // A pass's own pending bank trial must not cancel its review.
+            || !self.placements.paying() && self
                 .economy
                 .as_ref()
                 .and_then(Economy::bank_trial)
@@ -342,8 +373,11 @@ impl Play {
             current,
             clock.valid.then_some(clock.epoch_seconds),
             switched,
-            self.collection.active_pickup() || self.permit.active(),
-            self.station.is_some() || self.payments.in_progress() || self.permit.active(),
+            self.collection.active_pickup() || self.permit.active() || self.placements.paying(),
+            self.station.is_some()
+                || self.payments.in_progress()
+                || self.permit.active()
+                || self.placements.paying(),
         );
         changed |= self.permit.tick(
             self.api,
@@ -351,6 +385,7 @@ impl Play {
             switched,
             input.inspector_open,
             input.f10_menu_open
+                || self.placements.active()
                 || self.collection.active_pickup()
                 || self.payments.in_progress()
                 || self.station.is_some()
@@ -369,6 +404,7 @@ impl Play {
         if self.automation {
             changed |= self.object_tick(current, invalid, switched);
             changed |= self.entity_tick(current, invalid, switched, now);
+            changed |= self.placement_tick(current, invalid, now);
         }
         changed |= self.props.tick(current, invalid);
         changed |= self.props.interact(
@@ -448,6 +484,14 @@ impl Play {
                     .is_some_and(|n| n != self.sites.selected_physical())
                 {
                     "Placement changed"
+                } else if matches!(
+                    cmd.action,
+                    Action::Loadplacements
+                        | Action::Clearplacements
+                        | Action::Inspectplacement
+                        | Action::Openplacement
+                ) {
+                    self.placement_action(cmd.action, cmd.name.as_deref(), f)
                 } else if cmd.actor.is_some() {
                     self.request_travel(&cmd, f)
                 } else {
@@ -569,6 +613,7 @@ impl Play {
         if self.automation {
             diagnostics["object"] = self.objects.evidence();
             diagnostics["entities"] = self.pair.evidence();
+            diagnostics["placements"] = self.placements.evidence(current);
         }
         diagnostics["props"] = self.props.evidence();
         diagnostics["permit"] = self.permit.evidence();
@@ -746,6 +791,7 @@ unsafe extern "system" fn lifecycle(raw: *mut c_void, event: u32) {
         permit: permit::Booth::new(),
         objects: Default::default(),
         pair: Default::default(),
+        placements: Default::default(),
         props: props::Scene::connect(unsafe { &*raw }),
         collection: Default::default(),
         travel: travel::Travel::default(),

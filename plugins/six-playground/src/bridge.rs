@@ -52,6 +52,10 @@ pub enum Action {
     Spawnbag,
     Spawnobject,
     Spawnpair,
+    Loadplacements,
+    Clearplacements,
+    Inspectplacement,
+    Openplacement,
     Streampair,
     Stopstream,
     Inspectleft,
@@ -126,6 +130,8 @@ pub struct Request {
     pub action: Action,
     #[serde(default, deserialize_with = "present")]
     pub placement: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
+    pub name: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub actor: Option<u8>,
     #[serde(default, deserialize_with = "present")]

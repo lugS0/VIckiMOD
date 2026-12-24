@@ -28,6 +28,8 @@ fn collection_enabled() -> bool {
 #[serde(deny_unknown_fields)]
 struct Saved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    named: Option<placements::Saved>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     entities: Option<entities::Placements>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stream_entities: bool,
@@ -46,6 +48,15 @@ struct Saved {
 static SAVED: LazyLock<Mutex<Saved>> = LazyLock::new(Default::default);
 static RESTORED: AtomicBool = AtomicBool::new(false);
 static ENTITIES_RESTORED: AtomicBool = AtomicBool::new(false);
+static NAMED_RESTORED: AtomicBool = AtomicBool::new(false);
+pub(super) fn take_named_restore() -> Option<Option<placements::Saved>> {
+    let saved = SAVED.lock();
+    (!RESTORED.load(Acquire) && NAMED_RESTORED.swap(false, AcqRel)).then(|| saved.named.clone())
+}
+pub(super) fn with_named<T>(f: impl FnOnce(&mut Option<placements::Saved>) -> T) -> Option<T> {
+    let mut saved = SAVED.lock();
+    (!RESTORED.load(Acquire) && !NAMED_RESTORED.load(Acquire)).then(|| f(&mut saved.named))
+}
 // Read the mode and placements from the same completed restore.
 pub(super) fn take_entity_restore() -> Option<Option<entities::Placements>> {
     if !ENTITIES_RESTORED.load(Acquire) {
@@ -83,6 +94,7 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
     if value.object.is_some_and(|p| !p.valid())
         || value.entities.is_some_and(|p| !entities::valid(p))
         || value.stream_entities && value.entities.is_none()
+        || value.named.as_ref().is_some_and(|s| !s.valid())
         || !value.permits.valid()
         || !value.placements_valid()
         || value.site.as_ref().is_some_and(|v| !v.valid())
@@ -94,6 +106,7 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
     value.permits.restored();
     *saved = value;
     ENTITIES_RESTORED.store(true, Release);
+    NAMED_RESTORED.store(true, Release);
     RESTORED.store(true, Release);
     true
 }

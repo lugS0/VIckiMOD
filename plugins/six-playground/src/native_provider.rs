@@ -16,7 +16,7 @@ pub(super) enum Fixture {
 }
 impl Fixture {
     const ALL: [Self; 2] = [Self::Case, Self::Supply];
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Case => "six_playground_case",
             Self::Supply => "six_playground_supply",

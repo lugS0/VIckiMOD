@@ -1,5 +1,8 @@
 # Managed native entities
 
+For JSON scenes with per-character access, purchases and a one-shot
+bag, see [Named prop sites](entity-components.md).
+
 Use the [native asset provider](native-archetypes.md) to register a prop model.
 Use Six Core's separate `six_core_entities_v1` service to create physical
 instances. The first adapter supports Windows managed Playground sessions

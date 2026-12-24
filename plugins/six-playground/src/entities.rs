@@ -57,6 +57,9 @@ pub(super) struct Pair {
     forming: bool,
 }
 impl Pair {
+    pub(super) fn occupied(&self) -> bool {
+        self.streaming || self.clearing || self.forming || !self.inactive()
+    }
     fn inactive(&self) -> bool {
         self.world
             .as_ref()

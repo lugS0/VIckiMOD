@@ -3,6 +3,7 @@
 use crate::{math::Vec3, native_objects as obj};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+pub mod components;
 mod stream;
 pub use stream::WorldStream;
 #[cfg(test)]

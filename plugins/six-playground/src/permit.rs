@@ -18,7 +18,7 @@ const CHANNEL: u32 = 0xec00_0011;
 const PRICE: i64 = 1;
 
 #[cfg(windows)]
-fn checkout(method: u32, actor: u8, token: u64) -> u32 {
+pub(super) fn checkout(method: u32, actor: u8, token: u64) -> u32 {
     use std::sync::LazyLock;
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     type Review = unsafe extern "system" fn(u32, u32, u64) -> u32;
@@ -42,7 +42,7 @@ fn checkout(method: u32, actor: u8, token: u64) -> u32 {
     SERVICE.map_or(0, |f| unsafe { f(method, actor.into(), token) })
 }
 #[cfg(not(windows))]
-fn checkout(_: u32, _: u8, _: u64) -> u32 {
+pub(super) fn checkout(_: u32, _: u8, _: u64) -> u32 {
     0
 }
 

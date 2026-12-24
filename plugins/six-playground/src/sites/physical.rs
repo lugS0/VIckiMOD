@@ -242,13 +242,22 @@ fn plan(
     action: Action,
     actor: u8,
     destination: Option<Slot>,
+    recipe: Option<Manifest>,
 ) -> Option<(Site, Manifest)> {
     let bag = matches!(
         action,
         Action::Spawnbag | Action::Keepbag | Action::Keepjewels
     );
+    if recipe.is_some() && !matches!(action, Action::Spawnbag) {
+        return None;
+    }
     let plan = if bag {
-        let counts = if matches!(action, Action::Keepjewels) {
+        let counts = if let Some(m) = recipe {
+            if !m.valid() || m.model_item != FILLABLE_BAG {
+                return None;
+            }
+            m.counts
+        } else if matches!(action, Action::Keepjewels) {
             persistent::JEWELS
         } else {
             persistent::MIXED
@@ -346,6 +355,16 @@ impl Lab {
         action: Action,
         submitted: &mut bool,
     ) -> &'static str {
+        self.submit_recipe(api, f, action, None, submitted)
+    }
+    pub(crate) fn submit_recipe(
+        &mut self,
+        api: &SixCoreApiV1,
+        f: Frame,
+        action: Action,
+        recipe: Option<(Manifest, f32)>,
+        submitted: &mut bool,
+    ) -> &'static str {
         *submitted = false;
         let (Some(native), Some(db)) = (resolve(), self.registry) else {
             return "Physical loot unavailable";
@@ -387,7 +406,18 @@ impl Lab {
                 .find(|slot| Some(slot.id()) == s.destination);
             (s.plan.clone(), m)
         } else {
-            let point = f.ahead(2.25);
+            let mut point = f.ahead(2.25);
+            // For a named case on level ground, use its native grounded
+            // pose. The player's origin is roughly a metre above the floor.
+            let recipe = if let Some((manifest, ground)) = recipe {
+                if !ground.is_finite() || (ground - point.z).abs() > 1.5 {
+                    return "No level ground at the case";
+                }
+                point.z = ground + 0.08;
+                Some(manifest)
+            } else {
+                None
+            };
             if keep {
                 let saved = SAVED.lock();
                 if saved.placement(self.selected_site).is_some() || self.minute.is_none() {
@@ -397,7 +427,7 @@ impl Lab {
                     return "Place sites more than 12 m apart";
                 }
             }
-            let Some((mut site, m)) = plan(point, action, f.actor, destination) else {
+            let Some((mut site, m)) = plan(point, action, f.actor, destination, recipe) else {
                 return "No compatible stack or invalid manifest";
             };
             if keep {
@@ -670,7 +700,7 @@ mod tests {
     }
     #[test]
     fn jewelry_recipe_is_distinct_and_restores_exactly() {
-        let (mut s, m) = plan(Vec3::new(1., 2., 3.), Action::Keepjewels, 1, None).unwrap();
+        let (mut s, m) = plan(Vec3::new(1., 2., 3.), Action::Keepjewels, 1, None, None).unwrap();
         assert_eq!(m.counts, [0, 0, 1, 1, 1, 0]);
         s.respawn = Some(60);
         let mut p = persistent::Placement::new(s);
@@ -679,8 +709,22 @@ mod tests {
         assert!(!p.valid());
     }
     #[test]
+    fn configured_bag_uses_the_authored_stacks_and_rejects_invalid_recipes() {
+        let point = Vec3::new(1., 2., 3.);
+        let mut recipe = Manifest {
+            model_item: FILLABLE_BAG,
+            counts: [0, 1, 2, 0, 0, 1],
+        };
+        let (site, receipt) = plan(point, Action::Spawnbag, 1, None, Some(recipe)).unwrap();
+        assert!(receipt == recipe);
+        assert_eq!(site.contents.len(), 3);
+        assert!(plan(point, Action::Spawnprop, 1, None, Some(recipe)).is_none());
+        recipe.counts[1] = 12;
+        assert!(plan(point, Action::Spawnbag, 1, None, Some(recipe)).is_none());
+    }
+    #[test]
     fn bag_manifest_and_presented_items_are_identical() {
-        let (site, m) = plan(Vec3::new(4., 5., 6.), Action::Keepbag, 1, None).unwrap();
+        let (site, m) = plan(Vec3::new(4., 5., 6.), Action::Keepbag, 1, None, None).unwrap();
         assert_eq!(m.model_item, FILLABLE_BAG);
         assert_eq!(m.counts, [3, 2, 0, 0, 0, 0]);
         assert_eq!(site.contents.len(), 2);

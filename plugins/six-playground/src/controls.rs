@@ -151,6 +151,7 @@ impl Play {
         } else {
             self.objects
                 .target()
+                .or_else(|| self.placements.target(f.position))
                 .or_else(|| pos(self.props.evidence()))
                 .or_else(|| self.station.as_ref().map(|m| m.position))
                 .or_else(|| self.demo.target())

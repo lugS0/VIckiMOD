@@ -17,6 +17,28 @@ pub(crate) enum Destination {
 impl Request {
     pub(crate) fn valid_arguments(&self) -> bool {
         let none = self.x.is_none() && self.y.is_none() && self.z.is_none();
+        if matches!(
+            self.action,
+            Action::Inspectplacement | Action::Openplacement
+        ) {
+            return none
+                && self.actor.is_none()
+                && self.placement.is_none()
+                && self.site.is_none()
+                && self
+                    .name
+                    .as_deref()
+                    .is_some_and(six_sdk::loot_spawn::content::key);
+        }
+        if self.name.is_some()
+            || (self.placement.is_some()
+                && matches!(
+                    self.action,
+                    Action::Loadplacements | Action::Clearplacements
+                ))
+        {
+            return false;
+        }
         let actor = matches!(self.actor, Some(0 | 1));
         match self.action {
             Action::ToSite => actor && none && self.site.is_some(),
