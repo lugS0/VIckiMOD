@@ -32,7 +32,7 @@ Property ownership is **not** locked behind the end of the story. Progression us
 
 ## 3. Ownership Rules: Personal Real Estate vs. Shared Criminal Empire
 
-Every property purchase records `original_buyer: Jason | Lucia | Associate3 | Associate4` in `six_core.dll`'s `JSAV` sidecar:
+Every property purchase records `original_buyer: Jason | Lucia | Associate3 | Associate4` in `vickimod_core.dll`'s `JSAV` sidecar:
 
 - **Criminal Empire (`39 Compounds, Labs, Import Docks, Chop Shops, Arms Warehouses & Laundering Fronts`):**
   - **Always Shared Syndicate Assets** across Jason, Lucia, and (in Mod 04 post-campaign Co-Op) Associate Partners 3 & 4—remaining a shared business partnership regardless of personal relationship state.
@@ -124,13 +124,13 @@ There are **no** nagging recurring property-tax/utility arrears; all risk is act
 
 ## 10. Staged Implementation Roadmap & Stage 1 Status
 
-Mod 02 (`six_properties.asi`) is being built and shipped in 5 playable stages:
+Mod 02 (`vickimod_properties.asi`) is being built and shipped in 5 playable stages:
 
 1. **Stage 1 (Implemented):** **Garages, Multi-Bay Physical Vehicle Storage & Story-End Gate Override**
-   - Multi-plugin `six_core.dll` World UI multiplexing (`PLUGIN_CHANNEL_INTERIORS = 1`, `PLUGIN_CHANNEL_PROPERTIES = 2`) + unified `[F11]` Dev Inspector (`[PgUp]`/`[PgDn]` tab switching) and `[F9]` Debug Radar.
-   - Verified `v1.0.2.1` physical vehicle bridge in `six_core.dll`: live `*player_vehicle_global` telemetry (`64-bit model_key` + `entity_id`), 3-phase `MODEL_LOOKUP` -> `MODEL_REQUEST` -> `MODEL_LOADED` -> `vehicle_spawn_fn` -> detach `[cheat_last_veh_id] = 0x1_FFFF` -> `EntityToScriptHandle` + `SET_ENTITY_COORDS` / `SET_ENTITY_HEADING` bay placement, and safe `DeleteVehicle` despawn.
+   - Multi-plugin `vickimod_core.dll` World UI multiplexing (`PLUGIN_CHANNEL_INTERIORS = 1`, `PLUGIN_CHANNEL_PROPERTIES = 2`) + unified `[F11]` Dev Inspector (`[PgUp]`/`[PgDn]` tab switching) and `[F9]` Debug Radar.
+   - Verified `v1.0.2.1` physical vehicle bridge in `vickimod_core.dll`: live `*player_vehicle_global` telemetry (`64-bit model_key` + `entity_id`), 3-phase `MODEL_LOOKUP` -> `MODEL_REQUEST` -> `MODEL_LOADED` -> `vehicle_spawn_fn` -> detach `[cheat_last_veh_id] = 0x1_FFFF` -> `EntityToScriptHandle` + `SET_ENTITY_COORDS` / `SET_ENTITY_HEADING` bay placement, and safe `DeleteVehicle` despawn.
    - `22` real Leonida garages/safehouses/hideouts (`60+` physical bays) mapped to `interiors_catalog.json` MLOs (`leonida_properties.json`), claiming Mod 01 interiors on purchase.
-   - Persistent `StoryGateOverride` (`AutoCampaign` / `PostStoryEndgame` / `EarlyPreBuckMe`) in `<slot>.six-mods.json` + `SIX_STORY_GATE_OVERRIDE` env var + `[F11]` Tab 2 controls (Story Gate Override, Garage Teleport Browser, Buy/Sell, Bay Summon/Store, 7-Model Test Vehicle Spawner, and `+$250k BuckMe / +$50k Dirty` Dev Funds Grant).
+   - Persistent `StoryGateOverride` (`AutoCampaign` / `PostStoryEndgame` / `EarlyPreBuckMe`) in `<slot>.vickimod.json` + `VICKIMOD_STORY_GATE_OVERRIDE` env var + `[F11]` Tab 2 controls (Story Gate Override, Garage Teleport Browser, Buy/Sell, Bay Summon/Store, 7-Model Test Vehicle Spawner, and `+$250k BuckMe / +$50k Dirty` Dev Funds Grant).
 2. **Stage 2 (Planned):** Cars, Chop Shops (`_TRK_ADV` tracker stripping & clean plates), `Scooter Bros` curb delivery, Police Impound / `BuckMe` insurance recovery, and raw stolen-car heat bleed.
 3. **Stage 3 (Planned):** Residential homes, apartments, penthouses, marinas & hangars + weekly ~15–20% rotating `"For Sale"` market + Jason/Lucia `SharedPortfolio` vs. `EstrangedSplit` lockout & Guest Keys.
 4. **Stage 4 (Planned):** On-site renovations (`CMloEntitySet`), Contraband Stash Vaults (Mod 01 carry-bag bulk storage), Fence Couriers, Hidden Safes & Home Security Upgrades.

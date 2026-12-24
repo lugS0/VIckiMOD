@@ -13,7 +13,7 @@
   - `vise-luau.asi` (hot-reloadable Luau scripts).
   - `vise-vfs.asi` (Virtual File System for loose overrides under `mods/<mount>/<path>` without repacking `.rpf` files).
   - `vise-menu.asi` (built-in trainer menu).
-- VODKA already includes VISE detection and management in `vodka/launcher/src-tauri/src/mods.rs`, alongside its own native `mods/` loader in `vodka/apps/larp/src/mods.rs`.
+- VIcki already includes VISE detection and management in `VIcki/launcher/src-tauri/src/mods.rs`, alongside its own native `mods/` loader in `VIcki/apps/larp/src/mods.rs`.
 
 ### `c4k3ss/GTA-VI-Spotify-Radio`
 - Open-source MIT mod (`vi_radio.asi`) that serves as a clean blueprint for **runtime injection without `.rpf` repacking**:
@@ -42,12 +42,12 @@ Modding `v1.0.2.1` is currently **asymmetric**: data extraction and runtime code
 
 ### Injection (3 Tiers)
 1. **Tier 1 — Native Code, Memory Hooks, Native Calls & Overlays (Easy / Ready Today):**
-   - Drop `.dll` / `.asi` plugins into VODKA's `mods/` folder (`vodka/apps/larp/src/mods.rs`).
+   - Drop `.dll` / `.asi` plugins into VIcki's `mods/` folder (`VIcki/apps/larp/src/mods.rs`).
 2. **Tier 2 — Data, Tuning & UI Overrides (Easy–Medium):**
    - Never repack `.rpf` archives. Use runtime memory hooks or VFS overrides.
-   - *Note on VODKA DirectStorage (`dstorage.rs`):* Intercepting inflated streams in `dstorage.rs` has `0.000 ms` render-thread overhead (runs on async worker threads), **but** `game_scarlett_master.exe` pre-allocates `request.destination_size` from the encrypted `RPF9` TOC before calling DirectStorage. Thus `dstorage.rs` is limited to same-size/smaller patches and couples mods to VODKA internals.
+   - *Note on VIcki DirectStorage (`dstorage.rs`):* Intercepting inflated streams in `dstorage.rs` has `0.000 ms` render-thread overhead (runs on async worker threads), **but** `game_scarlett_master.exe` pre-allocates `request.destination_size` from the encrypted `RPF9` TOC before calling DirectStorage. Thus `dstorage.rs` is limited to same-size/smaller patches and couples mods to VIcki internals.
 3. **Tier 3 — Brand-New Custom 3D Assets (Hard / Frontier R&D):**
-   - No mature Blender → RAGE 9 Scarlett compiler exists yet. Creating brand-new 3D vehicles/weapons/MLOs requires compiling `RSC50` pages with **RDNA2 meshlets**, generating **Scarlett hardware ray-tracing BVHs** (`XboxBvhBuilder.dll` / `core_bvh4.rpf`), and packing **GFX10-tiled / `BCPack` textures** into `TTPF` pools (or hooking texture uploads in VODKA's GPU layer).
+   - No mature Blender → RAGE 9 Scarlett compiler exists yet. Creating brand-new 3D vehicles/weapons/MLOs requires compiling `RSC50` pages with **RDNA2 meshlets**, generating **Scarlett hardware ray-tracing BVHs** (`XboxBvhBuilder.dll` / `core_bvh4.rpf`), and packing **GFX10-tiled / `BCPack` textures** into `TTPF` pools (or hooking texture uploads in VIcki's GPU layer).
 
 ---
 
@@ -78,6 +78,6 @@ Modding `v1.0.2.1` is currently **asymmetric**: data extraction and runtime code
 - **Vehicles & Weapons (Deferred):** Both **Custom Vehicles** and **Custom Weapons** are officially deferred to a later dedicated phase once RAGE 9 3D mesh import tools (`RSC50` meshlets + Scarlett BVHs + `TTPF` pools) mature, keeping Mod 03 focused 100% on `robberies.asi` + `activities.asi`.
 
 ### 4. Story Mode Co-Op (Online)
-- **VODKA's Network Sandbox Is NOT a Blocker:** `vodka/crates/larp-hle/src/modules/net.rs` restricts *the Xbox executable's* HLE Winsock/WinHTTP calls to loopback (`127.0.0.0/8` / `::1`). A native Windows `.asi`/`.dll` mod links host `ws2_32.dll` directly, enabling full UDP/QUIC P2P networking while keeping `game_scarlett_master.exe` safely offline.
+- **VIcki's Network Sandbox Is NOT a Blocker:** `VIcki/crates/larp-hle/src/modules/net.rs` restricts *the Xbox executable's* HLE Winsock/WinHTTP calls to loopback (`127.0.0.0/8` / `::1`). A native Windows `.asi`/`.dll` mod links host `ws2_32.dll` directly, enabling full UDP/QUIC P2P networking while keeping `game_scarlett_master.exe` safely offline.
 - **Why FiveM-style Netcode Reuse Is a 10/10 Trap:** RAGE 9's internal `CNetworkObjectMgr` expects Xbox Live (`xnetworking`/`xuser`) and Rockstar ROS session services.
 - **Why 2-Player "Jason + Lucia" Puppeteer Co-Op Is Feasible:** Story mode is already built around two protagonists sharing scenes. Freeroam co-op (`7/10`) syncs `{transform, velocity, aim, anim, weapon, vehicle}` at 30–60 Hz plus a ~150m entity-authority bubble; Story mission co-op (`9/10`) adds a **Scripted-Control Handover** layer so Player 2 yields cleanly during cutscenes and scripted partner beats.

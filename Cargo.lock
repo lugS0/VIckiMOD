@@ -428,190 +428,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
-name = "six-activities"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-catalog"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "serde_json",
- "six-interior-catalog",
- "tempfile",
-]
-
-[[package]]
-name = "six-coop"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-coop-server"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-core"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "vodka-mod-api",
- "windows-sys",
-]
-
-[[package]]
-name = "six-core-assets"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "serde",
- "sha2",
-]
-
-[[package]]
-name = "six-districts"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-gps"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-interior-catalog"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "flate2",
- "fpmath",
- "quick-xml",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "six-interiors"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-playground"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "vodka-mod-api",
- "windows-sys",
-]
-
-[[package]]
-name = "six-properties"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-robberies"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-sdk"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "serde_json",
- "thiserror",
- "windows-sys",
-]
-
-[[package]]
-name = "six-story"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "six-sdk",
- "windows-sys",
-]
-
-[[package]]
-name = "six-vehicles"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "flate2",
- "serde",
- "serde_json",
- "sha2",
- "six-core-assets",
- "six-sdk",
- "vodka-mod-api",
- "windows-sys",
- "zip",
-]
-
-[[package]]
 name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -680,9 +496,192 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vodka-mod-api"
+name = "vicki-mod-api"
 version = "0.1.0"
-source = "git+https://github.com/lugS0/six-vodka.git?rev=bfc4a30a33be3ca5cde66ddd679c055275373c7b#bfc4a30a33be3ca5cde66ddd679c055275373c7b"
+
+[[package]]
+name = "vickimod-activities"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-catalog"
+version = "0.1.0-rc.1"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "vickimod-interior-catalog",
+]
+
+[[package]]
+name = "vickimod-coop"
+version = "0.1.0-rc.1"
+dependencies = [
+ "blake3",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-coop-server"
+version = "0.1.0-rc.1"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-core"
+version = "0.1.0-rc.1"
+dependencies = [
+ "flate2",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vicki-mod-api",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-core-assets"
+version = "0.1.0-rc.1"
+dependencies = [
+ "flate2",
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "vickimod-districts"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-gps"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-interior-catalog"
+version = "0.1.0-rc.1"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "fpmath",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "vickimod-interiors"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-playground"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vicki-mod-api",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-properties"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-robberies"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-sdk"
+version = "0.1.0-rc.1"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-story"
+version = "0.1.0-rc.1"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "vickimod-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "vickimod-vehicles"
+version = "0.1.0-rc.1"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "vicki-mod-api",
+ "vickimod-core-assets",
+ "vickimod-sdk",
+ "windows-sys",
+ "zip",
+]
 
 [[package]]
 name = "windows-link"

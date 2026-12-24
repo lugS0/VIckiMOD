@@ -1,4 +1,4 @@
-"""Prepare a fresh mods folder from an extracted Six Mods release."""
+"""Prepare a fresh mods folder from an extracted VIckiMOD release."""
 
 import argparse
 import hashlib
@@ -17,9 +17,9 @@ GAME = "1.0.2.1"
 # Original Vrais-Logos-Voitures-1.7.zip from the upstream v1.7 release.
 LOGOS_SHA256 = "d86df184e6d18bbd22597e15004a0dc45fa37bb9a78a99ba6da1ff7c11080402"
 CATALOG = "catalog/generated/interiors_catalog.json"
-DATA = "mods/six_mods/"
+DATA = "mods/vickimod/"
 BASE_FILES = (
-    "mods/six_core.dll",
+    "mods/vickimod_core.dll",
     DATA + "feature-notices.txt",
     *(DATA + f"{name}.example.json" for name in ("districts", "gps", "story", "vehicles")),
     *(DATA + "catalog/" + path for path in (
@@ -56,7 +56,7 @@ def check_inputs(args):
         require_file(args.game_dir / "levels.rpf")
     if args.generate_catalog:
         require_file(args.game_dir / "common.rpf")
-        require_file(native_tool("six-catalog"))
+        require_file(native_tool("vickimod-catalog"))
     if args.catalog:
         require_file(args.catalog)
     if args.logos_zip:
@@ -66,7 +66,7 @@ def check_inputs(args):
         with args.logos_zip.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != LOGOS_SHA256:
                 raise ValueError("Unexpected ZIP checksum. Use the original Real Car Logos v1.7 release ZIP.")
-        require_file(native_tool("six-logos"))
+        require_file(native_tool("vickimod-logos"))
         if args.vehicle_list:
             require_file(args.vehicle_list)
         for name in ("data.rpf", "packs.rpf"):
@@ -85,7 +85,7 @@ def interiors(args, data, staging):
         # Only the catalog belongs in the prepared mod installation.
         generated = staging / "interiors_catalog.json"
         subprocess.run([
-            native_tool("six-catalog"), "generate", "--game-dir", args.game_dir,
+            native_tool("vickimod-catalog"), "generate", "--game-dir", args.game_dir,
             "--jobs", str(args.jobs), "--out", generated,
         ], check=True)
         generated.rename(dest)
@@ -98,11 +98,11 @@ def interiors(args, data, staging):
 
 def vehicles(args, data):
     # The importer creates its own directory and writes catalog.json last.
-    command = [native_tool("six-logos"), "--offline", args.logos_zip, args.game_dir, data]
+    command = [native_tool("vickimod-logos"), "--offline", args.logos_zip, args.game_dir, data]
     if args.vehicle_list:
         command.append(args.vehicle_list)
     subprocess.run(command, check=True)
-    for name in ("vehicle-textures.six", "vehicle-assets/catalog.json",
+    for name in ("vehicle-textures.vickimod", "vehicle-assets/catalog.json",
                  "vehicle-assets/labels.json", "vehicle-assets/tables.json"):
         require_file(data / name)
     if args.vehicle_list:
@@ -124,10 +124,10 @@ def prepare(args):
         data = work / DATA
         if args.logos_zip:
             vehicles(args, data)
-            shutil.copyfile(ROOT / "optional/six_vehicles.asi", mods / "six_vehicles.asi")
+            shutil.copyfile(ROOT / "optional/vickimod_vehicles.asi", mods / "vickimod_vehicles.asi")
         if args.catalog or args.generate_catalog:
             interiors(args, data, Path(temp))
-            shutil.copyfile(ROOT / "optional/six_interiors.asi", mods / "six_interiors.asi")
+            shutil.copyfile(ROOT / "optional/vickimod_interiors.asi", mods / "vickimod_interiors.asi")
         for name in BASE_FILES:
             target = work / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -146,7 +146,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=4, help="catalog scan workers (default 4)")
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--catalog", type=Path, help="reuse a compatible interiors_catalog.json")
-    sources.add_argument("--generate-catalog", action="store_true", help="scan local game files with Six Catalog")
+    sources.add_argument("--generate-catalog", action="store_true", help="scan local game files with VIckiMOD Catalog")
     parser.add_argument("--logos-zip", type=Path, help="import Vehicles from your original v1.7 ZIP")
     parser.add_argument("--vehicle-list", type=Path, help="optional matching VEHICLES.md")
     try:

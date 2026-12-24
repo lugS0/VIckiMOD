@@ -1,7 +1,7 @@
 [workspace]
 
 [package]
-name = "six-permit"
+name = "vickimod-permit"
 edition = "2024"
 version = "0.1.0"
 license = "GPL-3.0-or-later"
@@ -11,6 +11,6 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-six-sdk = { path = "../../crates/six-sdk" }
+vickimod-sdk = { path = "../../crates/vickimod-sdk" }
 serde = { version = "=1.0.229", features = ["derive"] }
-vodka-mod-api = { git = "https://github.com/lugS0/six-vodka.git", rev = "bfc4a30a33be3ca5cde66ddd679c055275373c7b" }
+vicki-mod-api = { path = "../../crates/vicki-mod-api" }

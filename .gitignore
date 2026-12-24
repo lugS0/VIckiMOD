@@ -14,7 +14,7 @@ __pycache__/
 
 # Generated game-derived catalogs & user save sidecars
 /catalog/generated/
-*.six-mods.json
+*.vickimod.json
 *.interiors.json
 *.properties.json
 interiors_catalog.json
@@ -38,7 +38,7 @@ Thumbs.db
 *.rpf
 *.ttpf
 logos.pak
-vehicle-textures.six
+vehicle-textures.vickimod
 vehicle-assets/
 real-car-logos-credits.txt
 *.zft

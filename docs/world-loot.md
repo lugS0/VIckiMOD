@@ -7,29 +7,29 @@ as the implementation of a site or as proof that a native pickup worked.
 
 Use a [validation Core](sdk-readiness.md#build-and-runtime-gates) and
 copied profile for native trials, physical pickups and inventory changes.
-The [Workshop example](../examples/six-workshop/) connects an owned site
+The [Workshop example](../examples/vickimod-workshop/) connects an owned site
 to a single physical bag claim.
 
 | Interface | Available behavior | Evidence still needed |
 |---|---|---|
-| [Inventory discovery](../crates/six-sdk/src/loot/discovery.rs) | Observe equipment, children, item and slot IDs, parent relationships and counts. | Which empty entries can accept contents, capacity rules and routing for additional container types. |
-| [Content registry and sites](../crates/six-sdk/src/loot_spawn/content.rs) | Share Six item and container definitions, validate contents, restore placements, track collection and game-time respawn. | Native item registration and binding to the title's inventory, icons and models. |
-| [Native visual probe](../crates/six-sdk/src/loot_spawn/world.rs) | Show a temporary bag model and verify removal. The loose Weed and Marked Bills tests found no unique pickup definition. | Visual probes alone do not establish contents or an award. |
-| [Physical pickup](../crates/six-sdk/src/loot_spawn/world/physical.rs) | Managed pickup, sale and timed respawn of a filled bag passed in-game. Targeted loose collection, reload, automatic respawn and inspection also passed. | Manual two-press interaction and broader item coverage. |
-| [Inventory trial](../crates/six-sdk/src/loot_spawn/trial.rs) | Target equipped inventory by verified slot and owner, independent of a two-ID bag list. | Whether a given item fits an observed bag and has one verified route. |
-| [Loose item station](../crates/six-sdk/src/loot_spawn/content/collection.rs) | Review an inventory route at a saved marker and consume the site on a verified receipt. | End-to-end validation of the new interaction in the game. |
+| [Inventory discovery](../crates/vickimod-sdk/src/loot/discovery.rs) | Observe equipment, children, item and slot IDs, parent relationships and counts. | Which empty entries can accept contents, capacity rules and routing for additional container types. |
+| [Content registry and sites](../crates/vickimod-sdk/src/loot_spawn/content.rs) | Share VIckiMOD item and container definitions, validate contents, restore placements, track collection and game-time respawn. | Native item registration and binding to the title's inventory, icons and models. |
+| [Native visual probe](../crates/vickimod-sdk/src/loot_spawn/world.rs) | Show a temporary bag model and verify removal. The loose Weed and Marked Bills tests found no unique pickup definition. | Visual probes alone do not establish contents or an award. |
+| [Physical pickup](../crates/vickimod-sdk/src/loot_spawn/world/physical.rs) | Managed pickup, sale and timed respawn of a filled bag passed in-game. Targeted loose collection, reload, automatic respawn and inspection also passed. | Manual two-press interaction and broader item coverage. |
+| [Inventory trial](../crates/vickimod-sdk/src/loot_spawn/trial.rs) | Target equipped inventory by verified slot and owner, independent of a two-ID bag list. | Whether a given item fits an observed bag and has one verified route. |
+| [Loose item station](../crates/vickimod-sdk/src/loot_spawn/content/collection.rs) | Review an inventory route at a saved marker and consume the site on a verified receipt. | End-to-end validation of the new interaction in the game. |
 
 ## Defining content across mods
 
 After Core loads, obtain `content::registry()`. The optional export is
-`six_core_content_v1`. Each immutable record uses a namespaced ASCII key.
+`vickimod_core_content_v1`. Each immutable record uses a namespaced ASCII key.
 A second identical definition is accepted. A different definition under the
 same key is rejected. There are currently 64 slots including Core's six sample
 items. Do not treat a key as caller authentication. Register only your own
 definitions, then resolve dependencies at placement and after loading a save.
 
 ```rust
-use six_sdk::{loot_spawn::content::*, math::Vec3};
+use vickimod_sdk::{loot_spawn::content::*, math::Vec3};
 
 fn register_case(at: Vec3) -> Option<Site> {
     let db = registry()?;
@@ -42,13 +42,13 @@ fn register_case(at: Vec3) -> Option<Site> {
         icon: None,
         kind: Kind::Container {
             capacity: 12,
-            accepts: vec!["six.loot".into()],
+            accepts: vec!["vickimod.loot".into()],
         },
     };
     if !db.add(&case) {
         return None;
     }
-    let site = Site::new(at, Some(case.id), [("six.loot_961ede90".into(), 3)]).ok()?;
+    let site = Site::new(at, Some(case.id), [("vickimod.loot_961ede90".into(), 3)]).ok()?;
     site.resolve(|key| db.lookup(key)).ok()?;
     Some(site)
 }
@@ -60,9 +60,9 @@ are combined with overflow checks. A missing dependency, disallowed group,
 nested container or excessive quantity prevents materialization. The sample
 case has a 12-unit **mod** limit. This says nothing about native capacity.
 
-The [Playground example](../plugins/six-playground/src/sites.rs) consumes
+The [Playground example](../plugins/vickimod-playground/src/sites.rs) consumes
 Core's items, contributes a token and a case, and binds a new plain label
-through VODKA. The model reference selects a temporary bag display proxy.
+through VIcki. The model reference selects a temporary bag display proxy.
 Icon and other asset references are metadata for consumers. They do not load
 texture files, register a new title item, or replace any existing assets.
 Never derive an inventory hash by hashing a mod key. An inventory ID,
@@ -87,7 +87,7 @@ quantity and never marks the site collected.
 
 ## Optional single-unit collection
 
-In a **copied validation profile**, opt in with `SIX_SITE_COLLECTION_TEST=1`
+In a **copied validation profile**, opt in with `VICKIMOD_SITE_COLLECTION_TEST=1`
 alongside the content and inventory test flags. This uses the game's loot
 control at a marker and the same limited inventory service as Loot Lab. The
 operation can change a save. It shares the single addition allowed in a process
@@ -123,7 +123,7 @@ save. There is no compensating debit.
 
 ### Managed station trial
 
-Use `SIX_SITE_COLLECTION_TEST=1` in a managed Playground launch on a cloned
+Use `VICKIMOD_SITE_COLLECTION_TEST=1` in a managed Playground launch on a cloned
 save. Leave the menus closed and stand still outdoors with an equipped bag
 that already contains at least one supported item.
 
@@ -154,8 +154,8 @@ provides no collection evidence.
 
 ## One-session validation
 
-Use the [Playground profile](playground.md) with `SIX_CONTENT_TEST=1` and
-`SIX_LOOT_UNIT_TEST=1` in the child process. Use a cloned save.
+Use the [Playground profile](playground.md) with `VICKIMOD_CONTENT_TEST=1` and
+`VICKIMOD_LOOT_UNIT_TEST=1` in the child process. Use a cloned save.
 
 1. Try **Details → Inventory** with empty hands, then equip something.
    The Named view uses the local loot and equipment text catalogs. All
@@ -190,7 +190,7 @@ The preview checks for one exact definition using the title resolver and
 the returned key. For named candidates it checks both lowercase and original
 case hashes. An ambiguous or unreadable match blocks creation.
 If there are zero matches, the copied Playground profile can opt into
-`SIX_LOOT_MODEL_PREVIEWS=1`. It must still resolve the exact generic custom
+`VICKIMOD_LOOT_MODEL_PREVIEWS=1`. It must still resolve the exact generic custom
 pickup uniquely. Weed and marked bills can then use fixed model overrides
 with zero quantity. A preview grants no inventory by design. The
 `preview.resolution` field in `playground_world` records the request serial,
@@ -207,7 +207,7 @@ on that tab. Only a matching inventory report confirms a grant.
 
 Use the validation profile with automation, site collection and model
 previews enabled. Ordinary previews stay separate. The experimental
-[physical API](../crates/six-sdk/src/loot_spawn/world/physical.rs)
+[physical API](../crates/vickimod-sdk/src/loot_spawn/world/physical.rs)
 accepts a checked manifest derived from `Plan::prop` or `Plan::filled`.
 The current bag test uses three Weed and two Marked Bills. The test
 container accepts up to 12 units. This limit belongs to the test and
@@ -215,7 +215,7 @@ does not describe an in-game carry limit.
 
 Stand still outdoors and leave clear ground ahead. The object appears
 2.25 m ahead. Stay within the 1–2.5 m interaction band. The game owns
-the zero-quantity pickup. Six owns the intended contents and keeps the
+the zero-quantity pickup. VIckiMOD owns the intended contents and keeps the
 native handle private. The serial distinguishes successive spawns of
 the same model. Opening a menu, a save transition, walking too close or
 a 24-second timeout can withdraw the object.
@@ -223,10 +223,10 @@ a 24-second timeout can withdraw the object.
 - `spawnbag`, `inspectprop`, `clearprop` exercise bag placement,
   inspection and verified removal. Read `physical.bound` before
   interpreting the item list. A false value means the listed contents
-  exist only in Six. The optional `SIX_PHYSICAL_BAG_PROBE=1` checks the
+  exist only in VIckiMOD. The optional `VICKIMOD_PHYSICAL_BAG_PROBE=1` checks the
   exact streamed object, requests a component once if needed and asks
   for allocation routes only on verified, non-player storage.
-- The extra validation flag `SIX_PHYSICAL_BAG_FILL=1` permits one directed
+- The extra validation flag `VICKIMOD_PHYSICAL_BAG_FILL=1` permits one directed
   transaction only after this spawn created an inventory. Core requires
   the same owner and pickup, an empty object inventory distinct from the
   player, and a verified root. It targets the contents slot under that
@@ -292,7 +292,7 @@ Do not issue `showprop` during this check. A loose object's quantity comes
 from the saved recipe. Inspecting it never credits a bag. After confirmed
 removal, `playground_return_to_previous_position` can take the player back.
 
-With `SIX_PHYSICAL_BAG_HANDOFF=1` in managed validation, stand in range
+With `VICKIMOD_PHYSICAL_BAG_HANDOFF=1` in managed validation, stand in range
 with empty hands and both bag slots free. Inspect a verified filled bag
 and press loot again within five seconds to request pickup, or use
 `takebag` separately over MCP. Only one offer is permitted per serial.
@@ -308,18 +308,18 @@ Check `physical.handoff` and the equipped slots before proceeding.
 
 ## Display and pickup diagnostics
 
-A [Station](../crates/six-sdk/src/world.rs) belongs to a plugin channel.
+A [Station](../crates/vickimod-sdk/src/world.rs) belongs to a plugin channel.
 Use a distinct channel for each concurrent interaction. Clear the station
 on removal, world changes and shutdown. By default Core watches the game's loot control. Another watcher of the
 same control blocks collection. The optional 1.0.2.1 probe
-`SIX_STANDALONE_PROMPT_TEST=1` asks the game to own the in-range Playground
+`VICKIMOD_STANDALONE_PROMPT_TEST=1` asks the game to own the in-range Playground
 interaction. Core registers and withdraws it through the same script
 owner. A change of wording requires a fresh press. Registration succeeded
 in the live test, but the game did not show the requested label. Leave
 the probe off for normal validation.
 
-With `VODKA_WORLD_INDICATORS=1` in the 7d profile and a compatible host,
-the game projects the Playground station positions. VODKA draws the
+With `VICKI_WORLD_INDICATORS=1` in the 7d profile and a compatible host,
+the game projects the Playground station positions. VIcki draws the
 chevrons directly in its Direct3D 12 pass. They have no depth test, so
 an obstruction can hide the target without hiding its marker. An in-range site has a short action label. A separate preview cue
 marks the requested spawn point while the native monitor sees an object.

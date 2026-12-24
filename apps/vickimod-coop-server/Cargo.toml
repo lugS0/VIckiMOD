@@ -1,0 +1,20 @@
+[package]
+name = "vickimod-coop-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vickimod_coop_server"
+path = "src/main.rs"
+
+[dependencies]
+vickimod-sdk.workspace = true
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true

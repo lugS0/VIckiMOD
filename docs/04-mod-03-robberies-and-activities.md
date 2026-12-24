@@ -6,7 +6,7 @@
 
 ## 1. Scope Split & Modular Packaging
 
-Mod 03 is split into **two independent `.asi` plugins** running on `six_core.dll` so each can be developed, tested, and toggled independently in VODKA's Mods UI:
+Mod 03 is split into **two independent `.asi` plugins** running on `vickimod_core.dll` so each can be developed, tested, and toggled independently in VIcki's Mods UI:
 
 1. **`robberies.asi`** — Dynamic mid-tier open-world scores and planned multi-stage heists.
 2. **`activities.asi`** — Post-campaign repeatable racing, criminal contracts, backroom gambling, and couple hangouts.
@@ -35,7 +35,7 @@ Mod 03 is split into **two independent `.asi` plugins** running on `six_core.dll
 - **Getaway Staging:** Stage tracker-stripped, plate-swapped getaway vehicles from your **Mod 02 bays**.
 
 ### Crew, Partner Commands & Co-Op Alignment
-- Built on `six_core.dll`'s **2-Operator Tactical Role abstraction**:
+- Built on `vickimod_core.dll`'s **2-Operator Tactical Role abstraction**:
   - Run solo, or bring **Jason / Lucia** (when relationship is positive) and issue tactical role commands (*crowd control, vault bagging, getaway driving*).
   - Architected so **Player 2 in Mod 04 Co-Op** drops directly into Operator Slot 2 without rewriting heist logic.
 - Optionally hire NPC specialists (*hacker/alarm tech, getaway driver, heavy gunman*) for a `%` cut when estranged or tackling large 3–4 person vault jobs.
@@ -86,4 +86,4 @@ Activities run on real world schedules via physical venues, Chop Shop/Dock board
 | 8 | **Heist Tone & Stealth** | Grounded *"Heat" / "Three Leaf Clover"* tactical realism (zip-ties, security rooms, bag weight, timed SWAT escalation, switch cars) **with** a viable (hard) 100% stealth ghost route. |
 | 9 | **Activity Discovery** | Diegetic physical venues, Chop Shop/Dock boards, and scheduled burner texts (zero glowing street rings; optional map filter for known venues). |
 | 10 | **Fallout & Consequences** | Zero artificial `"Mission Failed"` screens: blown stealth → loud survival (downed-crew arrest heat); real Mod 02 pink-slip deeds (welching → circuit ban/hunt); robbing poker pots → bodyguard combat & gang hit squads. |
-| 11 | **Modular Packaging** | Split into two independent plugins (`robberies.asi` + `activities.asi`) on `six_core.dll`. |
+| 11 | **Modular Packaging** | Split into two independent plugins (`robberies.asi` + `activities.asi`) on `vickimod_core.dll`. |

@@ -1,4 +1,4 @@
-Six GPS and Story references
+VIckiMOD GPS and Story references
 
 x3GPS by Alexr03 (routing, minimap and world icon research)
 https://github.com/Alexr03/x3GPS

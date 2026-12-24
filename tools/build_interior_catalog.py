@@ -4,7 +4,7 @@
 Reads `CMloArchetypeDef`, `CMloInstanceDef`, and `CMloRoomDef` definitions (either
 from a pre-extracted JSON summary or directly from `levels.rpf` via
 `mandy/tools/world_interior_names.py`) and builds a
-`six_sdk::catalog::InteriorCatalog` JSON file:
+`vickimod_sdk::catalog::InteriorCatalog` JSON file:
   - Excludes unplaced MLO archetypes (e.g. the 2 unplaced `CMloArchetypeDef`s)
     and broken zero-room shells.
   - Classifies venue categories, default open/close hours, and keypad-garage flags.
@@ -444,7 +444,7 @@ def build_catalog_from_records(
     entry_points_by_hash: dict[int, list[list[float]]] | None = None,
     titles_by_point: dict | None = None,
 ) -> dict:
-    """Builds a `six_sdk::catalog::InteriorCatalog` dictionary from parsed records."""
+    """Builds a `vickimod_sdk::catalog::InteriorCatalog` dictionary from parsed records."""
     interiors = []
     next_pid = 1
 

@@ -1,7 +1,7 @@
 param(
     [switch]$SkipBuild,
     [string]$TargetModsDir = "",
-    [string[]]$Plugins = @("six_interiors", "six_properties"),
+    [string[]]$Plugins = @("vickimod_interiors", "vickimod_properties"),
     [switch]$AllPlugins
 )
 
@@ -32,7 +32,7 @@ try {
     }
 
     $Dest = if ($TargetModsDir) { $TargetModsDir } else { Join-Path $RepoRoot "dist\mods" }
-    $ModDataDir = Join-Path $Dest "six_mods"
+    $ModDataDir = Join-Path $Dest "vickimod"
     $OverridesDest = Join-Path $ModDataDir "catalog\overrides"
     $PropsDest = Join-Path $ModDataDir "catalog\properties"
     $RobDest = Join-Path $ModDataDir "catalog\robberies"
@@ -42,26 +42,26 @@ try {
     $LogsDest = Join-Path $ModDataDir "logs"
 
     $ReleaseDir = Join-Path $RepoRoot "target\release"
-    $AllAsi = @("six_interiors", "six_properties", "six_robberies", "six_activities", "six_coop",
-                "six_gps", "six_districts", "six_story", "six_vehicles")
+    $AllAsi = @("vickimod_interiors", "vickimod_properties", "vickimod_robberies", "vickimod_activities", "vickimod_coop",
+                "vickimod_gps", "vickimod_districts", "vickimod_story", "vickimod_vehicles")
     $Selected = if ($AllPlugins) { $AllAsi } else { $Plugins }
     # Verify every selected binary before touching the installation.
-    $Required = @("six_core.dll")
+    $Required = @("vickimod_core.dll")
     foreach ($plugin in $Selected) {
         if ($plugin -notin $AllAsi) { throw "Unknown player plugin: $plugin" }
         $Required += "$plugin.dll"
     }
-    if ($Selected -contains "six_coop") { $Required += "six_coop_server.exe" }
+    if ($Selected -contains "vickimod_coop") { $Required += "vickimod_coop_server.exe" }
     foreach ($file in $Required) {
         $source = Join-Path $ReleaseDir $file
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing player binary: $file" }
-        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($source)).Contains("six_core_validation_build_v1`0")) {
-            throw "Validation build of Six Core cannot be staged for players."
+        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($source)).Contains("vickimod_core_validation_build_v1`0")) {
+            throw "Validation build of VIckiMOD Core cannot be staged for players."
         }
     }
     New-Item -ItemType Directory -Force -Path $Dest, $OverridesDest, $PropsDest, $RobDest, $CoopDest, $GeneratedDest, $SavesDest, $LogsDest | Out-Null
-    Copy-Item (Join-Path $ReleaseDir "six_core.dll") (Join-Path $Dest "six_core.dll") -Force
-    $Features = @("gps", "districts", "story", "vehicles") | Where-Object { $Selected -contains "six_$_" }
+    Copy-Item (Join-Path $ReleaseDir "vickimod_core.dll") (Join-Path $Dest "vickimod_core.dll") -Force
+    $Features = @("gps", "districts", "story", "vehicles") | Where-Object { $Selected -contains "vickimod_$_" }
     if ($Features) {
         Copy-Item -LiteralPath "docs\feature-notices.txt" -Destination $ModDataDir -Force
         foreach ($feature in $Features) {
@@ -79,9 +79,9 @@ try {
         }
     }
 
-    $coopSrvDest = Join-Path $Dest "six_coop_server.exe"
-    if ($AllPlugins -or ($Selected -contains "six_coop")) {
-        $coopSrv = Join-Path $ReleaseDir "six_coop_server.exe"
+    $coopSrvDest = Join-Path $Dest "vickimod_coop_server.exe"
+    if ($AllPlugins -or ($Selected -contains "vickimod_coop")) {
+        $coopSrv = Join-Path $ReleaseDir "vickimod_coop_server.exe"
         Copy-Item $coopSrv $coopSrvDest -Force
     }
     elseif (Test-Path $coopSrvDest) {
@@ -108,7 +108,7 @@ try {
         }
     }
 
-    Write-Host "Staged six_core.dll + [$($Selected -join ', ')] into $Dest"
+    Write-Host "Staged vickimod_core.dll + [$($Selected -join ', ')] into $Dest"
 }
 finally {
     Pop-Location

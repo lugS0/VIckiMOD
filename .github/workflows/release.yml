@@ -1,4 +1,4 @@
-name: Release Six Mods
+name: Release VIckiMOD
 
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'lugS0/six-mods' && github.event.created && !github.event.deleted && !github.event.forced
+    if: github.repository == 'lugS0/VIckiMOD' && github.event.created && !github.event.deleted && !github.event.forced
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
@@ -55,11 +55,12 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: six-mods-${{ github.run_attempt }}
+          name: vickimod-${{ github.run_attempt }}
           path: |
-            dist/public/six-*-win64.zip
-            dist/public/six-mods-index.json
-            dist/public/vodka-mod.json
+            dist/public/vickimod-win64.zip
+            dist/public/vickimod-*-win64.zip
+            dist/public/vickimod-index.json
+            dist/public/vicki-mod.json
             dist/public/SHA256SUMS.txt
             dist/public/release-notes.md
           if-no-files-found: error
@@ -88,12 +89,12 @@ jobs:
         env:
           ZIP_SHA256: ${{ needs.build.outputs.sha256 }}
           SUMS_SHA256: ${{ needs.build.outputs.sums }}
-        run: python3 -I -B scripts/check_linux_tools.py release/six-mods-win64.zip "$ZIP_SHA256" --sums-sha256 "$SUMS_SHA256"
+        run: python3 -I -B scripts/check_linux_tools.py release/vickimod-win64.zip "$ZIP_SHA256" --sums-sha256 "$SUMS_SHA256"
 
       - name: Test the native vehicle importer
         run: |
-          cargo test --locked -p six-core-assets -p six-vehicles
-          cargo clippy --locked -p six-core-assets -p six-vehicles --all-targets -- -D warnings
+          cargo test --locked -p vickimod-core-assets -p vickimod-vehicles
+          cargo clippy --locked -p vickimod-core-assets -p vickimod-vehicles --all-targets -- -D warnings
 
   draft:
     needs: [build, linux]
@@ -122,7 +123,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
           $repo = $env:GITHUB_REPOSITORY
-          if ($repo -cne 'lugS0/six-mods' -or $tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$') {
+          if ($repo -cne 'lugS0/VIckiMOD' -or $tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$') {
             throw 'Unexpected repository or tag.'
           }
           if ((Get-FileHash SHA256SUMS.txt).Hash.ToLowerInvariant() -cne $env:SUMS_SHA256 -or
@@ -130,7 +131,7 @@ jobs:
             throw 'Unexpected inventory or notes.'
           }
           $files = foreach ($line in Get-Content SHA256SUMS.txt) {
-            if ($line -cnotmatch '^([0-9a-f]{64})  (six-[a-z]+-win64\.zip|six-mods-index\.json|vodka-mod\.json)$') {
+            if ($line -cnotmatch '^([0-9a-f]{64})  (vickimod(?:-[a-z]+)?-win64\.zip|vickimod-index\.json|vicki-mod\.json)$') {
               throw 'Invalid asset name.'
             }
             $name = $Matches[2]
@@ -143,5 +144,5 @@ jobs:
           if ($LASTEXITCODE -or $remote -cne $env:TAG_ID) { throw 'Signed tag moved or disappeared.' }
           $flags = @()
           if ($tag.Contains('-')) { $flags = @('--prerelease', '--latest=false') }
-          gh release create $tag --repo $repo --draft --verify-tag --target $env:BUILD_COMMIT --title "Six Mods $tag" --notes-file release-notes.md @flags @files SHA256SUMS.txt
+          gh release create $tag --repo $repo --draft --verify-tag --target $env:BUILD_COMMIT --title "VIckiMOD $tag" --notes-file release-notes.md @flags @files SHA256SUMS.txt
           if ($LASTEXITCODE) { throw 'Draft creation failed. Inspect the draft before retrying.' }

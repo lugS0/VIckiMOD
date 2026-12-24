@@ -27,14 +27,14 @@ The packet format and state protocol are built for **4 slots from day one (`max_
 
 ---
 
-## 3. Server Coordinator (`six_coop_server.exe`) & Save Mirroring
+## 3. Server Coordinator (`vickimod_coop_server.exe`) & Save Mirroring
 
 ### FiveM (`FXServer` / OneSync)-Inspired Coordinator Process
 - **Lightweight Authoritative World & Entity Coordinator (`~40–80 MB RAM`, `<1%` CPU, zero GPU/RPF geometry load):**
-  - Owns the `JSAV` + `six_core` world database, Mod 02 off-screen supply/cash-runner simulation, dual-currency ledger, global entity ID registry, and bubble ownership arbitration—keeping packet fan-out and save I/O completely off every player's game/render thread.
+  - Owns the `JSAV` + `vickimod_core` world database, Mod 02 off-screen supply/cash-runner simulation, dual-currency ledger, global entity ID registry, and bubble ownership arbitration—keeping packet fan-out and save I/O completely off every player's game/render thread.
 - **Dual Launch Modes:**
-  1. **1-Click In-Game Host:** Clicking *"Host Co-Op"* in-game auto-launches `six_coop_server.exe` silently in the background for effortless 2P Campaign sessions.
-  2. **Standalone / Headless 24/7 Server:** Run `six_coop_server.exe` standalone on a PC or VPS for **24/7 persistent 4-player Post-Campaign servers**, allowing any partner to hop in, manage the shared Empire, or buy cars/houses even when Player 1 is offline.
+  1. **1-Click In-Game Host:** Clicking *"Host Co-Op"* in-game auto-launches `vickimod_coop_server.exe` silently in the background for effortless 2P Campaign sessions.
+  2. **Standalone / Headless 24/7 Server:** Run `vickimod_coop_server.exe` standalone on a PC or VPS for **24/7 persistent 4-player Post-Campaign servers**, allowing any partner to hop in, manage the shared Empire, or buy cars/houses even when Player 1 is offline.
 
 ### Dedicated Co-Op Save Slot + Automatic Peer Mirroring
 - Stores Co-Op progress in dedicated Co-Op save slots (never overwriting solo saves).
@@ -44,9 +44,9 @@ The packet format and state protocol are built for **4 slots from day one (`max_
 
 ## 4. Networking, NAT Traversal & Mod-Parity Handshake
 
-- **Host Winsock (Bypassing VODKA's HLE Sandbox):** `coop.asi` and `six_coop_server.exe` link host Windows `ws2_32.dll` directly for full UDP/QUIC networking, while `game_scarlett_master.exe` itself remains isolated inside VODKA's `net.rs` loopback sandbox.
+- **Host Winsock (Bypassing VIcki's HLE Sandbox):** `coop.asi` and `vickimod_coop_server.exe` link host Windows `ws2_32.dll` directly for full UDP/QUIC networking, while `game_scarlett_master.exe` itself remains isolated inside VIcki's `net.rs` loopback sandbox.
 - **Serverless Encrypted QUIC P2P:** Copy-pasteable Ed25519 session invite tickets with automatic UDP/QUIC NAT hole-punching, **plus** direct `IP:Port` / LAN / Virtual-LAN (Tailscale/Radmin) support—with zero reliance on any central master server.
-- **Strict Handshake Verification:** Verifies `1.0.2.1` executable, `six_core.dll`, active `.asi` plugin versions, and JSON catalog hashes on connect to prevent desyncs or save corruption.
+- **Strict Handshake Verification:** Verifies `1.0.2.1` executable, `vickimod_core.dll`, active `.asi` plugin versions, and JSON catalog hashes on connect to prevent desyncs or save corruption.
 
 ---
 
@@ -98,7 +98,7 @@ To guarantee **zero mission soft-locks**, all **`145` campaign missions** are ma
 | 2 | **Co-Op Ownership Split** | Shared Criminal Empire syndicate across Jason, Lucia & Associates 3–4; personal houses, garages & vehicles follow relationship state (1–2) or individual deeds (3–4) + Guest Keys. |
 | 3 | **Saves & Hosting** | Dedicated Co-Op save slot + automatic QUIC peer save mirroring so any partner can host next without touching solo saves. |
 | 4 | **NAT & Connection** | Serverless encrypted QUIC P2P invite tickets with NAT hole-punching + direct `IP:Port` / LAN / Tailscale fallback + strict mod/catalog hash handshake. |
-| 5 | **Server & Bubbles** | FiveM-style `six_coop_server.exe` coordinator (auto-launched in-game OR 24/7 standalone headless) + OneSync split-bubbles (`220m` bidirectional merge, soft regroup in missions only). |
+| 5 | **Server & Bubbles** | FiveM-style `vickimod_coop_server.exe` coordinator (auto-launched in-game OR 24/7 standalone headless) + OneSync split-bubbles (`220m` bidirectional merge, soft regroup in missions only). |
 | 6 | **Story Mission Sync** | Per-mission `missions_coop.json` catalog mapping all 145 missions across `SoloSpectate`, `TurnBasedSwitch` (default safe fallback, e.g., Hospital Escape), and `SimultaneousCoOp` (e.g., Raul's 3 small banks). |
 | 7 | **Mission Start Transition** | Ready-check prompt + `"Clear Heat First"` gate (blocks if Wanted or mid-score) + safe Mod 02 vehicle auto-park before Spectate/Mission launch. |
 | 8 | **Wanted & Downed State** | Localized per-player Wanted stars (with accomplice contagion) + partner revive bleedout + per-player Hospital/Station respawn (no time skip) + consequential heist bleedout (out of heist). |

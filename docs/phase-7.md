@@ -1,6 +1,6 @@
 # Phase 7 status and validation evidence
 
-Phase 7 adds optional services around Six Core ABI 7. The current source
+Phase 7 adds optional services around VIckiMOD Core ABI 7. The current source
 supports developer testing on Windows x64 with game build 1.0.2.1. The
 [SDK support matrix](sdk-readiness.md) distinguishes player interfaces
 from features that require a validation build. This page records work in
@@ -13,12 +13,12 @@ the contents of a specific distribution.
 | --- | --- | --- |
 | 7A–C, shared runtime and saves | [Game-synchronized state](save-validation.md) and per-slot plugin snapshots | Register before load. Only a committed game save persists new state. |
 | 7D–N, gameplay services | [Native balances](native-economy.md), [container discovery](inventory-api.md), [checkout](payment-api.md) and [loot](world-loot.md) | Reads can be incomplete. Writes require validation. Savings transfers, custom phone labels and payment requests in the phone remain open. |
-| 7O–Q, interactions and testing | [Station prompts](../crates/six-sdk/src/world.rs), [asset catalogs](additive-assets.md), [Playground](playground.md) and the [local MCP bridge](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md) | F11 and preview geometry are developer tools. Use native entities for physical objects. |
+| 7O–Q, interactions and testing | [Station prompts](../crates/vickimod-sdk/src/world.rs), [asset catalogs](additive-assets.md), [Playground](playground.md) and the [local MCP bridge](https://github.com/lugS0/VIcki/blob/main/docs/playground-mcp.md) | F11 and preview geometry are developer tools. Use native entities for physical objects. |
 | 7S–T, checkout and pickup | [Permit example](../examples/payment-permit/) and [persistent physical pickups](world-loot.md) | Verify approval, native receipts, delivery, cooldown and reload independently. |
 | 7U–V, native props | [Registered prop models](native-archetypes.md) and stock controls | The verified adapter supports opt-in prop pairs. A registered model still needs an instance and a collision check. |
 | 7W–X, instances and streaming | [Keyed entities and WorldStream](entities.md) | Track ownership, lease and serial for each prop. Save plans and cooldowns. Rebuild runtime handles after load. |
 | 7Y–Z, named sites | [Configured placements and components](entity-components.md) | Playground exercises free, locked and paid sites. A paid site requires human approval. An uncertain reward stays locked. |
-| 7R, SDK stabilization | [Capability checks](sdk-readiness.md#interpret-capability-flags), [API reference](sdk-reference.md), [migration](sdk-migration.md), build isolation and [Workshop](../examples/six-workshop/) | Build the standalone example with [Getting started](sdk-getting-started.md). Player packages must exclude validation Core and developer plugins. |
+| 7R, SDK stabilization | [Capability checks](sdk-readiness.md#interpret-capability-flags), [API reference](sdk-reference.md), [migration](sdk-migration.md), build isolation and [Workshop](../examples/vickimod-workshop/) | Build the standalone example with [Getting started](sdk-getting-started.md). Player packages must exclude validation Core and developer plugins. |
 
 ## Windows validation results
 
@@ -132,7 +132,7 @@ checks](#phase-7u-native-objects) for physical props.
 
 ## Phase 7R Workshop validation
 
-The [standalone Workshop plugin](../examples/six-workshop/) registered a
+The [standalone Workshop plugin](../examples/vickimod-workshop/) registered a
 custom counter on a managed Windows copy. Cancelling the first review left
 checking unchanged. Approving the next review debited $1 once. The buyer
 claimed one native bag and the equipped inventory reported three Jewelry.
@@ -147,13 +147,13 @@ restored the vehicle. Never issue another reward based on empty slots.
 
 ## Phase 7U native objects
 
-1. Core exposes the optional `six_core_objects_v1` service only to a managed
-   validation session. Use `six_sdk::native_objects::resolve()` and keep the
+1. Core exposes the optional `vickimod_core_objects_v1` service only to a managed
+   validation session. Use `vickimod_sdk::native_objects::resolve()` and keep the
    returned serial for the current process. A queued request still needs
    streaming, an owning script, a completed creation task and a matching
    entity readback.
 2. The original test registers a separate drawable and type store. The
-   [provider interface](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/native-streaming.md)
+   [provider interface](https://github.com/lugS0/VIcki/blob/main/docs/native-streaming.md)
    now accepts multiple pairs. Check the requested model before spawning.
 3. The [authoring example](native-archetypes.md) creates the local test
    fixture. Its physics bounds require a physical contact test in game.
@@ -171,7 +171,7 @@ restored the vehicle. Never issue another reward based on empty slots.
 ### Managed Windows checks on 1.0.2.1
 
 Both the stock and custom suites passed spawn, focus, inspection, transform
-and verified removal. The custom case appeared with its own SIX lettering.
+and verified removal. The custom case appeared with its own VICKIMOD lettering.
 An initial collision filter let the player fall through. With the corrected
 filter the player stood about 0.94 m higher on the 0.93 m case. The stock
 wooden crate provided a control at the same location. This checks support
@@ -219,7 +219,7 @@ For a native interaction, call `Station::interact_with` on the game tick
 with a plain label and an `Interaction` variant. The SDK selects the matching
 control and glyph for loot, pickup, talk, context or secondary context.
 Withdraw the station when leaving the world. Use a distinct channel per
-active station. The optional `six_sdk::interactions::read()` copies up to
+active station. The optional `vickimod_sdk::interactions::read()` copies up to
 eight active channels and up to four actions and four indicators per channel.
 Check the partial flag. This read does not clear input latches. Inspect the
 same submissions through `playground_interactions` during validation.

@@ -10,7 +10,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RUST = ROOT / "target/release" / ("six-catalog.exe" if sys.platform == "win32" else "six-catalog")
+RUST = ROOT / "target/release" / ("vickimod-catalog.exe" if sys.platform == "win32" else "vickimod-catalog")
 
 
 def compare(left, right, path="$"):
@@ -58,7 +58,7 @@ def main():
         ("rust", [args.rust.resolve(strict=True), "generate"]),
     ]
     elapsed = {}
-    with tempfile.TemporaryDirectory(prefix="six-catalog-") as folder:
+    with tempfile.TemporaryDirectory(prefix="vickimod-catalog-") as folder:
         base = Path(folder)
         for name, command in reversed(runs) if args.rust_first else runs:
             command.extend(["--game-dir", args.game_dir.resolve(), "--jobs", str(args.jobs),

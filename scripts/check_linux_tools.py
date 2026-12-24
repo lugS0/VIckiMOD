@@ -13,8 +13,8 @@ def split_tools(folder, expected):
     if hashlib.sha256(inventory).hexdigest() != expected:
         raise ValueError("Unexpected checksum inventory")
     tools = {}
-    for key, tool in (("vehicles", "six-logos"), ("interiors", "six-catalog")):
-        path = folder / f"six-{key}-win64.zip"
+    for key, tool in (("vehicles", "vickimod-logos"), ("interiors", "vickimod-catalog")):
+        path = folder / f"vickimod-{key}-win64.zip"
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if f"{digest}  {path.name}".encode() not in inventory.splitlines():
             raise ValueError(f"Unexpected {key} ZIP checksum")
@@ -34,8 +34,8 @@ def check(package, expected, sums_sha256=None):
         stream.seek(0)
         with zipfile.ZipFile(stream) as archive, tempfile.TemporaryDirectory() as temp:
             for name, arg, code, usage in (
-                ("six-catalog", "--help", 0, b"six-catalog generate"),
-                ("six-logos", "--offline", 1, b"usage: six-logos --offline"),
+                ("vickimod-catalog", "--help", 0, b"vickimod-catalog generate"),
+                ("vickimod-logos", "--offline", 1, b"usage: vickimod-logos --offline"),
             ):
                 tool = Path(temp) / name
                 data = archive.read(f"tools/{name}")

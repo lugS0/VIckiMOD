@@ -1,10 +1,10 @@
-# Additive assets in the Six SDK
+# Additive assets in the VIckiMOD SDK
 
-The [asset catalog](../crates/six-sdk/src/assets.rs) lets a tool or plugin
+The [asset catalog](../crates/vickimod-sdk/src/assets.rs) lets a tool or plugin
 prepare original textures, static meshes and plain labels under its own names.
-Labels can use VODKA's additive label interface. The managed Playground
+Labels can use VIcki's additive label interface. The managed Playground
 also has a validation-only path for drawing a static textured mesh through
-VODKA's Direct3D 12 renderer. The experiment leaves stock resources and
+VIcki's Direct3D 12 renderer. The experiment leaves stock resources and
 game archives intact and has no overlay fallback.
 
 ## World objects belong to the game
@@ -24,20 +24,20 @@ for a failed native spawn.
 
 ## Try the offline example
 
-Run these commands from Six Mods with the workspace dependencies available.
+Run these commands from VIckiMOD with the workspace dependencies available.
 
 ```powershell
-cargo run --locked --offline -p six-sdk --example additive_assets
-cargo test --locked --offline -p six-sdk --lib assets::
-cargo test --locked --offline -p six-playground --lib props::
+cargo run --locked --offline -p vickimod-sdk --example additive_assets
+cargo test --locked --offline -p vickimod-sdk --lib assets::
+cargo test --locked --offline -p vickimod-playground --lib props::
 ```
 
-The [parking sign](../crates/six-sdk/examples/additive_assets.rs) has four
+The [parking sign](../crates/vickimod-sdk/examples/additive_assets.rs) has four
 vertices, two triangles and an original checkerboard. An item uses that
 texture for both the sign and its icon. The example saves a site in memory
 and verifies that the site cannot resolve while the texture provider is
 absent. It then adds that provider, restores the same bytes and resolves
-the item through the Six content record format. No game files are needed.
+the item through the VIckiMOD content record format. No game files are needed.
 
 ## Provider contract
 
@@ -71,10 +71,10 @@ after the renderer confirms removal to release the names, hashes and
 payload budget. A stale handle cannot unload a replacement or a namespace
 in another catalog. Dropping the handle alone keeps the registration.
 An item that uses a missing texture stays dormant until its next successful
-binding. The local catalog cannot revoke data already copied by VODKA.
+binding. The local catalog cannot revoke data already copied by VIcki.
 
 ```rust
-use six_sdk::assets::{Asset, Catalog, Texture};
+use vickimod_sdk::assets::{Asset, Catalog, Texture};
 
 let mut catalog = Catalog::new([]);
 let icon = Texture { width: 1, height: 1, rgba: vec![248, 166, 39, 255] };
@@ -87,19 +87,19 @@ assert!(catalog.texture("port.flag").is_err());
 ## Additive label provider
 
 `label_name("booth.title")` produces `MOD_BOOTH_TITLE`. The SDK limits the
-result to 48 bytes to fit a Six content definition. Use a catalog containing
-only the current plugin's offers when implementing the VODKA export.
+result to 48 bytes to fit a VIckiMOD content definition. Use a catalog containing
+only the current plugin's offers when implementing the VIcki export.
 
 ```rust
-use six_sdk::assets::{Asset, Catalog, Emit, Read, Reader};
+use vickimod_sdk::assets::{Asset, Catalog, Emit, Read, Reader};
 use std::{ffi::c_void, sync::OnceLock};
 
 static LABELS: OnceLock<(Catalog, Reader)> = OnceLock::new();
 
 /// # Safety
-/// VODKA supplies the collector, its context and a resident reader.
+/// VIcki supplies the collector, its context and a resident reader.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn vodka_labels_v1(
+pub unsafe extern "system" fn vicki_labels_v1(
     ctx: *mut c_void, emit: Emit, read: Read,
 ) -> bool {
     let mut catalog = Catalog::new([]);
@@ -125,16 +125,16 @@ tables first. The offline ABI test supplies local collector callbacks.
 
 ## World prop validation
 
-The [Playground scene](../plugins/six-playground/src/props.rs) queries
+The [Playground scene](../plugins/vickimod-playground/src/props.rs) queries
 the optional `world_props` v1 service. Use the managed validation launcher
-with `SIX_PLAYGROUND_AUTOMATION=1`, `SIX_CORE_SAVE_PROFILE=7d` and
-`VODKA_WORLD_PROPS=1`. A missing service disables the test.
+with `VICKIMOD_PLAYGROUND_AUTOMATION=1`, `VICKIMOD_CORE_SAVE_PROFILE=7d` and
+`VICKI_WORLD_PROPS=1`. A missing service disables the test.
 
 1. Stand still outside in free roam facing clear ground. Request
    `spawncrate` for one case or `spawncrates` for a pair. The
-   [original case](../plugins/six-playground/src/props/crate_mesh.rs)
-   uses `six_playground.crate` and a 256 × 256 RGBA8 atlas named
-   `six_playground.crate_skin`. The scene centre is 3.5 m ahead. The pair
+   [original case](../plugins/vickimod-playground/src/props/crate_mesh.rs)
+   uses `vickimod_playground.crate` and a 256 × 256 RGBA8 atlas named
+   `vickimod_playground.crate_skin`. The scene centre is 3.5 m ahead. The pair
    stands 2.08 m apart with separate orientations and surface samples.
    Check `ground` after submission. Only `native` means every base obtained
    a nearby height and upward normal from the game. A missing service, steep
@@ -163,7 +163,7 @@ for this visual probe. The inspection trigger does not block movement.
 
 ### Batching and surface alignment
 
-[Scene transforms](../crates/six-sdk/src/assets/scene.rs) use metres and
+[Scene transforms](../crates/vickimod-sdk/src/assets/scene.rs) use metres and
 Z-up surface normals. `Instance::on_surface` projects the heading onto the
 local surface. `Instance::point` and `distance_to_box` use the same basis
 as the mesh. `batch` bakes several placements of one model into a single
@@ -177,16 +177,16 @@ They do not track the game's lights or shadows.
 
 ### Native streaming boundary
 
-Use [native prop registration](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/native-streaming.md)
-for new physical objects. The existing [replacement hook](https://github.com/lugS0/six-vodka/blob/custom-pack/apps/larp/src/mods/assets/stream.rs)
+Use [native prop registration](https://github.com/lugS0/VIcki/blob/main/docs/native-streaming.md)
+for new physical objects. The existing [replacement hook](https://github.com/lugS0/VIcki/blob/main/apps/larp/src/mods/assets/stream.rs)
 uses a stock collection handle and cannot allocate an independent model.
 The preview renderer draws diagnostic meshes only.
 
 On the supported Windows adapter a trusted provider can supply independent
-`.zdr` and `.ztyp` pairs through `vodka_native_assets_v1` when
-`VODKA_NATIVE_ASSETS=1` is set. Check `vodka_native_asset_status_v1` for
+`.zdr` and `.ztyp` pairs through `vicki_native_assets_v1` when
+`VICKI_NATIVE_ASSETS=1` is set. Check `vicki_native_asset_status_v1` for
 the exact model. The [native archetype experiment](native-archetypes.md)
-and [Workshop recipe](../examples/six-workshop/NATIVE.md) show authoring
+and [Workshop recipe](../examples/vickimod-workshop/NATIVE.md) show authoring
 and verification.
 
 For live instances in a validation profile, resolve

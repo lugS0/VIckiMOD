@@ -4,7 +4,7 @@ In [managed Playground](playground.md#managed-validation), read the latest
 observations on a live frame. Use the same position and actor as the frame.
 
 ```rust
-use six_sdk::{loot::nearby, world::Frame};
+use vickimod_sdk::{loot::nearby, world::Frame};
 
 fn inspect(frame: Frame) {
     if let Some(camera) = nearby::camera() {

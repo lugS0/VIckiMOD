@@ -16,19 +16,19 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tools"))
-import pack_six_mods as pack
+import pack_vickimod as pack
 from setup_mods import BASE_FILES, CATALOG, DATA, GAME, LOGOS_SHA256
 
 TARGET = "x86_64-pc-windows-msvc"
-MOD_MANIFEST = "vodka-mod.json"
-INDEX = "six-mods-index.json"
+MOD_MANIFEST = "vicki-mod.json"
+INDEX = "vickimod-index.json"
 NOTES = "release-notes.md"
 PUBLISHER = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIc3t24dnu7kJFLfics3WJ7yzlMvMOn0xxIjqcqAyLJQ"
 LIMIT = 256 * 1024 * 1024
-LOGOS_TOOL = "tools/six-logos.exe"
-CATALOG_TOOL = "tools/six-catalog.exe"
-LINUX_TOOL = "tools/six-catalog"
-LINUX_LOGOS_TOOL = "tools/six-logos"
+LOGOS_TOOL = "tools/vickimod-logos.exe"
+CATALOG_TOOL = "tools/vickimod-catalog.exe"
+LINUX_TOOL = "tools/vickimod-catalog"
+LINUX_LOGOS_TOOL = "tools/vickimod-logos"
 LINUX_TOOLS = (LINUX_TOOL, LINUX_LOGOS_TOOL)
 # These describe the generated files independently of the ZIP and tool builds.
 # Bump dataVersion for changed output semantics and dataFormat for a changed
@@ -41,11 +41,11 @@ VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:beta|rc)\.{NUMBER})?"
 PLUGINS = ("activities", "coop", "districts", "gps", "interiors", "properties",
            "robberies", "story", "vehicles")
 BINARIES = {
-    "mods/six_core.dll": "six_core.dll",
-    LOGOS_TOOL: "six-logos.exe",
-    CATALOG_TOOL: "six-catalog.exe",
-    "tools/six_coop_server.exe": "six_coop_server.exe",
-    **{f"optional/six_{p}.asi": f"six_{p}.dll" for p in PLUGINS},
+    "mods/vickimod_core.dll": "vickimod_core.dll",
+    LOGOS_TOOL: "vickimod-logos.exe",
+    CATALOG_TOOL: "vickimod-catalog.exe",
+    "tools/vickimod_coop_server.exe": "vickimod_coop_server.exe",
+    **{f"optional/vickimod_{p}.asi": f"vickimod_{p}.dll" for p in PLUGINS},
 }
 STATIC = {
     "LICENSE.txt": "LICENSE",
@@ -145,7 +145,7 @@ def static_files(version, revision):
             raise ValueError(f"Missing or linked package input: {src}")
         files[name] = path.read_text("utf-8").encode()
     guide = (ROOT / "docs/installation.md").read_text("utf-8")
-    files[pack.README] = f"Six Mods {version} | Windows x64 | Game {GAME}\nSource {revision}\n\n{guide}".encode()
+    files[pack.README] = f"VIckiMOD {version} | Windows x64 | Game {GAME}\nSource {revision}\n\n{guide}".encode()
     return files
 
 
@@ -190,7 +190,7 @@ def mod_manifest(version, archive_hash, hashes):
              "to": "real-car-logos-credits.txt"},
         ],
         "install": {
-            "to": DATA, "files": ["vehicle-textures.six", "real-car-logos-credits.txt"],
+            "to": DATA, "files": ["vehicle-textures.vickimod", "real-car-logos-credits.txt"],
             "directories": ["vehicle-assets/"],
             "required": ["vehicle-assets/catalog.json", "vehicle-assets/labels.json",
                          "vehicle-assets/tables.json", "vehicle-assets/vehicles_cars_sport.zmt"],
@@ -198,16 +198,16 @@ def mod_manifest(version, archive_hash, hashes):
         },
     }
     return {
-        "schema": 1, "id": "six-mods", "version": version, "gameBuild": GAME,
-        "package": {"file": pack.SIX, "sha256": archive_hash},
+        "schema": 1, "id": "vickimod", "version": version, "gameBuild": GAME,
+        "package": {"file": pack.VICKIMOD, "sha256": archive_hash},
         "components": [
-            {"id": "core", "name": "Six Core",
+            {"id": "core", "name": "VIckiMOD Core",
              "install": [{"from": path, "to": path} for path in sorted(BASE_FILES)]},
-            {"id": "vehicles", "name": "Six Vehicles", "requires": ["core"],
-             "install": [{"from": "optional/six_vehicles.asi", "to": "mods/six_vehicles.asi"}],
+            {"id": "vehicles", "name": "VIckiMOD Vehicles", "requires": ["core"],
+             "install": [{"from": "optional/vickimod_vehicles.asi", "to": "mods/vickimod_vehicles.asi"}],
              "features": [logos]},
-            {"id": "interiors", "name": "Six Interiors", "requires": ["core"],
-             "install": [{"from": "optional/six_interiors.asi", "to": "mods/six_interiors.asi"}],
+            {"id": "interiors", "name": "VIckiMOD Interiors", "requires": ["core"],
+             "install": [{"from": "optional/vickimod_interiors.asi", "to": "mods/vickimod_interiors.asi"}],
              "features": [interior_catalog(hashes)]},
         ],
     }
@@ -243,7 +243,7 @@ def read_zip(path, expected, inventory=pack.SUMS):
 
 def combined(output, version):
     expected = set(BINARIES) | set(STATIC) | {pack.README, *LINUX_TOOLS}
-    path = output / pack.SIX
+    path = output / pack.VICKIMOD
     if path.stat().st_size > LIMIT:
         raise ValueError("ZIP exceeds launcher size limit")
     with path.open("rb") as stream:
@@ -257,8 +257,8 @@ def combined(output, version):
         if not re.fullmatch("[a-f0-9]{64}", digest) or name in pins:
             raise ValueError("Invalid checksum entry")
         pins[name] = digest
-    if (set(pins) not in ({pack.SIX}, UNSIGNED - {pack.SUMS}) or pack.manifest(pins) != inventory
-            or pins.get(pack.SIX) != sha):
+    if (set(pins) not in ({pack.VICKIMOD}, UNSIGNED - {pack.SUMS}) or pack.manifest(pins) != inventory
+            or pins.get(pack.VICKIMOD) != sha):
         raise ValueError("Public ZIP checksum mismatch")
     files = read_zip(path, expected)
     for name, data in files.items():
@@ -266,7 +266,7 @@ def combined(output, version):
             linux_binary(Path(name), data)
         elif name in BINARIES:
             windows_binary(Path(BINARIES[name]), data)
-    header = f"Six Mods {version} | Windows x64 | Game {GAME}\n".encode()
+    header = f"VIckiMOD {version} | Windows x64 | Game {GAME}\n".encode()
     if not files[pack.README].startswith(header):
         raise ValueError("ZIP and checkout versions differ")
     manifest = mod_manifest(version, sha, {k: pack.digest(v) for k, v in files.items()})
@@ -291,18 +291,18 @@ def write_mod_manifest(output, version):
 # Each plugin adds one ASI and only the tools needed by that plugin.
 PARTS = {"core": (*BASE_FILES, "tools/setup_mods.py", "LICENSE.txt", pack.README)}
 for plugin in PLUGINS:
-    tools = {"coop": ("tools/six_coop_server.exe",),
+    tools = {"coop": ("tools/vickimod_coop_server.exe",),
              "vehicles": (LOGOS_TOOL, LINUX_LOGOS_TOOL),
              "interiors": (CATALOG_TOOL, LINUX_TOOL)}.get(plugin, ())
-    PARTS[plugin] = (f"optional/six_{plugin}.asi", *tools)
-ARCHIVES = {key: f"six-{key}-win64.zip" for key in PARTS}
-UNSIGNED = {pack.SIX, *ARCHIVES.values(), MOD_MANIFEST, INDEX, pack.SUMS}
+    PARTS[plugin] = (f"optional/vickimod_{plugin}.asi", *tools)
+ARCHIVES = {key: f"vickimod-{key}-win64.zip" for key in PARTS}
+UNSIGNED = {pack.VICKIMOD, *ARCHIVES.values(), MOD_MANIFEST, INDEX, pack.SUMS}
 
 
 def part_files(key, files):
     result = {name: files[name] for name in PARTS[key]}
     if key != "core":
-        result[f"licenses/six-{key}.txt"] = files["LICENSE.txt"]
+        result[f"licenses/vickimod-{key}.txt"] = files["LICENSE.txt"]
     return result
 
 
@@ -311,29 +311,29 @@ def index_bytes(output, version, revision, hashes):
         return {"file": name, "bytes": (output / name).stat().st_size, "sha256": hashes[name]}
 
     return json_bytes({
-        "schema": 1, "id": "six-mods", "version": version, "gameBuild": GAME,
+        "schema": 1, "id": "vickimod", "version": version, "gameBuild": GAME,
         "source": revision,
         "packages": [
             {"id": key, "requires": [] if key == "core" else ["core"], **asset(name)}
             for key, name in ARCHIVES.items()
         ],
-        "launcher": {"package": asset(pack.SIX), "manifest": asset(MOD_MANIFEST)},
+        "launcher": {"package": asset(pack.VICKIMOD), "manifest": asset(MOD_MANIFEST)},
     })
 
 
 def release_notes(version, notes):
-    guide = f"https://github.com/lugS0/six-mods/blob/v{version}/docs/installation.md"
-    return (f"{notes}\n\nDownload **six-core-win64.zip** and the plugin ZIPs you want from this release. "
-            f"For the current launcher, use **{pack.SIX}**, **{MOD_MANIFEST}** and **{MOD_MANIFEST}.sig** together. "
+    guide = f"https://github.com/lugS0/VIckiMOD/blob/v{version}/docs/installation.md"
+    return (f"{notes}\n\nDownload **vickimod-core-win64.zip** and the plugin ZIPs you want from this release. "
+            f"For the current launcher, use **{pack.VICKIMOD}**, **{MOD_MANIFEST}** and **{MOD_MANIFEST}.sig** together. "
             f"Verify files against **{pack.SUMS}**. See the [installation guide]({guide}). "
-            "Six VODKA, game files, generated catalogs and vehicle packs are separate.\n")
+            "VIcki, game files, generated catalogs and vehicle packs are separate.\n")
 
 
 def assemble(output, files, version, revision, notes):
     if sorted(name for members in PARTS.values() for name in members) != sorted(files):
         raise ValueError("Every release file must have exactly one package owner")
-    sha = pack.write_archive(output / pack.SIX, sorted(files.items()), 9, reproducible=True)
-    hashes = {pack.SIX: sha}
+    sha = pack.write_archive(output / pack.VICKIMOD, sorted(files.items()), 9, reproducible=True)
+    hashes = {pack.VICKIMOD: sha}
     for key, name in ARCHIVES.items():
         hashes[name] = pack.write_archive(output / name, sorted(part_files(key, files).items()), 9,
                                           inventory=f"checksums/{key}.txt", reproducible=True)
@@ -386,7 +386,7 @@ def build(output, version, revision, notes):
         raise ValueError("Use an isolated release directory")
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
         flags = [f"--remap-path-prefix={Path.home()}=/user",
-                 f"--remap-path-prefix={ROOT}=/six-mods"]
+                 f"--remap-path-prefix={ROOT}=/vickimod"]
         env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags),
                    CARGO_PROFILE_RELEASE_DEBUG="0", CARGO_PROFILE_RELEASE_STRIP="debuginfo")
         # Omit wall-clock linker timestamps from the Windows binaries too.
@@ -394,8 +394,8 @@ def build(output, version, revision, notes):
         subprocess.run(["cargo", "build", "--locked", "--workspace", "--release",
                         "--target", TARGET, "--target-dir", temp], env=windows, cwd=ROOT, check=True)
         # Rust's bundled linker and the self-contained musl target need no Linux SDK.
-        subprocess.run(["cargo", "build", "--locked", "-p", "six-catalog", "-p", "six-vehicles",
-                        "--bin", "six-catalog", "--bin", "six-logos", "--release",
+        subprocess.run(["cargo", "build", "--locked", "-p", "vickimod-catalog", "-p", "vickimod-vehicles",
+                        "--bin", "vickimod-catalog", "--bin", "vickimod-logos", "--release",
                         "--target", LINUX, "--target-dir", temp],
                        env=dict(env, CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld"),
                        cwd=ROOT, check=True)
@@ -405,7 +405,7 @@ def build(output, version, revision, notes):
         # Only the local build has a trusted in-memory payload to compare
         # against. Review of downloaded drafts must never execute their code.
         from check_player_install import check
-        packaged = read_zip(output / pack.SIX, files)
+        packaged = read_zip(output / pack.VICKIMOD, files)
         if packaged != files:
             raise ValueError("Packaged files differ from the local build")
         check(ROOT, packaged)

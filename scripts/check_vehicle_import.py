@@ -12,12 +12,12 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import pack_six_mods as pack
+import pack_vickimod as pack
 
-# Same sorted SHA256SUMS inventories as the reviewed Six VODKA v1.7 recipe.
+# Same sorted SHA256SUMS inventories as the reviewed VIcki v1.7 recipe.
 # Each includes the original credits added by the installer after generation.
-WITH_NAMES = (1152, 3309234393, "2332c99140748bbaeae29e054af54f3425d22b4d927431775663eb88cb917ed1")
-WITHOUT_NAMES = (1151, 3309228550, "272457f63f2c1669d5bdf1e6c8b50f98d81f59b74615e190bb20c5bce1fab06b")
+WITH_NAMES = (1152, 3309234393, "54503d1ca235d604c9b3d9f1c19108b2a777c036d34b8e5b723794fbe8db4a83")
+WITHOUT_NAMES = (1151, 3309228550, "755ff831f7c931fc2d617889e1f9195a063a5ac34fac6c57aa242331224f8f87")
 
 
 def inventory(output, release):
@@ -59,7 +59,7 @@ def verify(output, release, names):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--importer", type=Path, required=True, help="trusted local six-logos executable")
+    parser.add_argument("--importer", type=Path, required=True, help="trusted local vickimod-logos executable")
     parser.add_argument("--game-dir", type=Path, required=True)
     parser.add_argument("--logos-zip", type=Path, required=True)
     parser.add_argument("--names", type=Path, help="optional v1.7 VEHICLES.md")
@@ -67,7 +67,7 @@ def main():
     # A fresh profile on the checkout volume keeps output I/O comparable.
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="six-logos-", dir=target) as temp:
+    with tempfile.TemporaryDirectory(prefix="vickimod-logos-", dir=target) as temp:
         output = Path(temp) / "profile"
         command = [args.importer.resolve(strict=True), "--offline", args.logos_zip, args.game_dir, output]
         if args.names:

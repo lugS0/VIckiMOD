@@ -1,18 +1,18 @@
 use super::*;
-use six_sdk::{
-    abi::{self, DevInspectorInputV1, GameClockSnapshot, PluginVTableV1, SixCoreApiV1},
-    buckme, save_events,
-    world::{Frame, Interaction},
-};
 use std::{
     ffi::{c_char, c_void},
     path::PathBuf,
     sync::Mutex,
 };
-use vodka_mod_api::{Host, HostV1, OK, READY, SHUTDOWN};
+use vicki_mod_api::{Host, HostV1, OK, READY, SHUTDOWN};
+use vickimod_sdk::{
+    abi::{self, DevInspectorInputV1, GameClockSnapshot, PluginVTableV1, VickiModCoreApiV1},
+    buckme, save_events,
+    world::{Frame, Interaction},
+};
 
 struct Game {
-    api: &'static SixCoreApiV1,
+    api: &'static VickiModCoreApiV1,
     booth: Booth,
     marker: Option<Station>,
     failed: bool,
@@ -164,8 +164,8 @@ unsafe extern "system" fn snapshot(emit: save_events::Emit, ctx: *mut c_void) ->
 }
 
 fn validation() -> Option<PathBuf> {
-    let token = std::env::var("SIX_PLAYGROUND_SESSION").ok()?;
-    if std::env::var("SIX_PAYMENT_PERMIT_TEST").as_deref() != Ok("1")
+    let token = std::env::var("VICKIMOD_PLAYGROUND_SESSION").ok()?;
+    if std::env::var("VICKIMOD_PAYMENT_PERMIT_TEST").as_deref() != Ok("1")
         || !save_events::synchronized()
         || save_events::profile() != Some("7d")
         || token.len() != 32
@@ -174,14 +174,14 @@ fn validation() -> Option<PathBuf> {
         return None;
     }
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    if exe.file_name()? != "vodka-playground.exe" {
+    if exe.file_name()? != "vicki-playground.exe" {
         return None;
     }
     let root = exe.parent()?.parent()?.join("validation-7d");
     for (k, sub) in [
-        ("VODKA_VALIDATION_DATA_DIR", "data"),
+        ("VICKI_VALIDATION_DATA_DIR", "data"),
         ("LARP_DATA_DIR", "data"),
-        ("VODKA_VALIDATION_MODS_DIR", "mods"),
+        ("VICKI_VALIDATION_MODS_DIR", "mods"),
         ("LARP_MODS_DIR", "mods"),
     ] {
         if PathBuf::from(std::env::var_os(k)?).canonicalize().ok()? != root.join(sub) {
@@ -189,7 +189,7 @@ fn validation() -> Option<PathBuf> {
         }
     }
     let mods = root.join("mods");
-    (six_sdk::loaded_mods_root("six_permit.asi")?
+    (vickimod_sdk::loaded_mods_root("vickimod_permit.asi")?
         .canonicalize()
         .ok()?
         == mods)
@@ -198,7 +198,7 @@ fn validation() -> Option<PathBuf> {
 
 fn register() -> Option<()> {
     let mods = validation()?;
-    if six_sdk::loaded_mods_root("six_core.dll")?
+    if vickimod_sdk::loaded_mods_root("vickimod_core.dll")?
         .canonicalize()
         .ok()?
         != mods
@@ -209,15 +209,16 @@ fn register() -> Option<()> {
     let api = unsafe { abi::connect_core_from_plugin(tick as *const () as *const c_void) }.ok()?;
     let checkout = Checkout::resolve()?;
     let registry = buckme::transaction_types()?;
-    let ty = buckme::TransactionType::new("six_permit.reserve", "Parking Permit", ICON_GARAGE)?;
+    let ty =
+        buckme::TransactionType::new("vickimod_permit.reserve", "Parking Permit", ICON_GARAGE)?;
     let label = (registry.register)(ty);
     if label == 0 || (registry.lookup)(label) != ty {
         return None;
     }
     let register = save_events::registration()?;
     let vtable = PluginVTableV1 {
-        abi_version: abi::SIX_CORE_ABI_VERSION,
-        name_ptr: c"six_permit".as_ptr(),
+        abi_version: abi::VICKIMOD_CORE_ABI_VERSION,
+        name_ptr: c"vickimod_permit".as_ptr(),
         user_data: std::ptr::null_mut(),
         on_tick: Some(tick),
         on_save_slot_changed: None,
@@ -248,9 +249,9 @@ unsafe extern "system" fn lifecycle(_: *mut c_void, event: u32) {
 }
 
 /// # Safety
-/// VODKA supplies a process-lifetime host table to each resident plugin.
+/// VIcki supplies a process-lifetime host table to each resident plugin.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn vodka_plugin_init_v1(raw: *const HostV1) -> bool {
+pub unsafe extern "system" fn vicki_plugin_init_v1(raw: *const HostV1) -> bool {
     if validation().is_none() {
         return true;
     }

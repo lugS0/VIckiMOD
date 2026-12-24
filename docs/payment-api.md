@@ -1,12 +1,12 @@
 # Checking and cash payments
 
-Use [`six_sdk::payments::Checkout`](../crates/six-sdk/src/payments.rs) on Windows
+Use [`vickimod_sdk::payments::Checkout`](../crates/vickimod-sdk/src/payments.rs) on Windows
 to test purchases, rewards and full refunds in a disposable profile. Keep one
 ledger per plugin from Core startup until shutdown. All amounts are whole game
 dollars. The ledger never approves an order or switches to a different account.
 Live requests require a [validation Core](sdk-readiness.md#build-and-runtime-gates).
 Profile flags, confirmation steps, timeouts and limits still apply. See
-[Workshop](../examples/six-workshop/) for a purchase tied to a saved site.
+[Workshop](../examples/vickimod-workshop/) for a purchase tied to a saved site.
 
 ## Purchase
 
@@ -15,11 +15,11 @@ plugin's game-thread state. A missing service or unavailable account disables
 the corresponding action. This example prepares a $5 purchase from checking.
 
 ```rust
-use six_sdk::{buckme, payments::{Checkout, Method, OrderId, Status}};
+use vickimod_sdk::{buckme, payments::{Checkout, Method, OrderId, Status}};
 
 fn prepare_purchase(ledger: &mut Checkout, actor: u32, key: u64) -> Option<OrderId> {
     let request = buckme::Request::new(
-        key, actor, -5, buckme::SIX_PROPERTIES, "Rental", buckme::ICON_GARAGE,
+        key, actor, -5, buckme::VICKIMOD_PROPERTIES, "Rental", buckme::ICON_GARAGE,
     )?;
     ledger.purchase(Method::Checking, request)
 }
@@ -85,13 +85,13 @@ amounts and native confirmation details see [native economy](native-economy.md).
 
 ## Managed Playground checkout
 
-The [Playground booth](../plugins/six-playground/src/permit.rs) exercises
+The [Playground booth](../plugins/vickimod-playground/src/permit.rs) exercises
 both payment methods in a single validation run. Each protagonist can own a
 curb permit for $1 from personal cash and a garage permit for $1 from shared
 checking. Each permit grants a parking marker where it was purchased. Neither
 changes vehicles, property ownership or the legacy wallet.
 
-Enable `SIX_PLAYGROUND_PERMIT=1` in the copied, automated Playground profile
+Enable `VICKIMOD_PLAYGROUND_PERMIT=1` in the copied, automated Playground profile
 alongside synchronized saves, content tests and the existing native cash and
 BuckMe test gates. Keep the one checking debit allowance for the garage.
 The separate example plugin below is unnecessary for this procedure.
@@ -105,7 +105,7 @@ to cancel the preview. Do not repeat a pending request. Use
 `permitcancel` before opening F11 to withdraw the review.
 
 For a world checkout in a managed Windows Playground session, use the
-matching VODKA and Six Core builds. Keep F11 closed throughout.
+matching VIcki and VIckiMOD Core builds. Keep F11 closed throughout.
 
 1. Stand still outdoors on foot with menus closed. Use `permitcash` or
    `permitbank` to place an offer 1.5 metres ahead. If you already own
@@ -135,7 +135,7 @@ matching VODKA and Six Core builds. Keep F11 closed throughout.
 
 ### Choosing nearby actions
 
-Use [`world::select_station`](../crates/six-sdk/src/world.rs) with enabled
+Use [`world::select_station`](../crates/vickimod-sdk/src/world.rs) with enabled
 pairs of station and priority for the same action. An expired or distant
 station cannot win. Higher priorities win first, followed by shorter
 distance and lower channel number. Call `interact_with` on the winner.
@@ -150,7 +150,7 @@ interaction range or opening F11 cancels an unsubmitted review. If the
 host has no physical input support, use `reviewcash` or `reviewbank` and
 the F11 workflow above.
 
-The [booth tests](../plugins/six-playground/src/permit/tests.rs) exercise
+The [booth tests](../plugins/vickimod-playground/src/permit/tests.rs) exercise
 the SDK ledger with synthetic account and payment services. Verify the
 prompt, player input, balance change and restoration separately in game.
 
@@ -162,7 +162,7 @@ one permit. It has no access to property records and never stores a vehicle
 or changes ownership. The example has its own Cargo workspace and is excluded
 from standard plugin builds and packages.
 
-From the Six Mods repository, run the following commands on Windows.
+From the VIckiMOD repository, run the following commands on Windows.
 
 ```powershell
 cargo test --locked --manifest-path examples/payment-permit/Cargo.toml
@@ -174,9 +174,9 @@ Core tables into the real SDK checkout and pass saved components through
 the SDK's synchronous encoder and decoder. No live session is needed.
 
 For a separate manual validation run, close the game and use only the copied
-7d Playground profile. Put the built `examples/payment-permit/target/debug/six_permit.dll`
-in its validation mods folder as `six_permit.asi`. Set
-`SIX_PAYMENT_PERMIT_TEST=1` for that launch alone. The
+7d Playground profile. Put the built `examples/payment-permit/target/debug/vickimod_permit.dll`
+in its validation mods folder as `vickimod_permit.asi`. Set
+`VICKIMOD_PAYMENT_PERMIT_TEST=1` for that launch alone. The
 [host adapter](../examples/payment-permit/src/host.rs) checks the dedicated
 executable, session, data and mod directories as well as synchronized saves.
 The regular installation cannot activate the example. Keep the BuckMe

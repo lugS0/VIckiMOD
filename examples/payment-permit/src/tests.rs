@@ -1,6 +1,6 @@
 use super::*;
-use six_sdk::{accounts::*, buckme::*, save_events};
 use std::{cell::Cell, ffi::c_void};
+use vickimod_sdk::{accounts::*, buckme::*, save_events};
 
 thread_local! {
     static CASH: Cell<i64> = const { Cell::new(10) };
@@ -62,7 +62,7 @@ fn booth() -> Booth {
         None,
     )
     .unwrap();
-    Booth::new(checkout, SIX_PLAYGROUND)
+    Booth::new(checkout, VICKIMOD_PLAYGROUND)
 }
 
 fn settle() {

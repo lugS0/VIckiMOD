@@ -1,4 +1,4 @@
-# Six Mods documentation
+# VIckiMOD documentation
 
 ## Current guides
 
@@ -11,7 +11,7 @@
 
 ## Write a plugin
 
-- [Getting started with the Six SDK](sdk-getting-started.md) and [Workshop example](../examples/six-workshop/)
+- [Getting started with the VIckiMOD SDK](sdk-getting-started.md) and [Workshop example](../examples/vickimod-workshop/)
 - [Support matrix and offline checks](sdk-readiness.md)
 - [API reference](sdk-reference.md) and [migration guide](sdk-migration.md)
 - [Native asset authoring](native-archetypes.md) and [offline asset catalogs](additive-assets.md)
@@ -30,7 +30,7 @@
 
 ## Design and research archive
 
-The early design documents describe goals. Features, filenames and compatibility claims can differ from current builds. Use the [plugin list](../README.md#choose-your-plugins) for what is packaged today and the [SDK source](../crates/six-sdk/src/abi.rs) for the current interface.
+The early design documents describe goals. Features, filenames and compatibility claims can differ from current builds. Use the [plugin list](../README.md#choose-your-plugins) for what is packaged today and the [SDK source](../crates/vickimod-sdk/src/abi.rs) for the current interface.
 
 - [Feasibility survey](00-feasibility-and-ecosystem.md)
 - [Shared core architecture](01-shared-core-architecture.md)
@@ -40,4 +40,4 @@ The early design documents describe goals. Features, filenames and compatibility
 - [Story co-op](05-mod-04-story-coop.md)
 - [Community mod compatibility research](06-community-mod-compatibility.md)
 
-[Back to Six Mods](../README.md)
+[Back to VIckiMOD](../README.md)

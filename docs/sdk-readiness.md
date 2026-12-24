@@ -1,4 +1,4 @@
-# Six SDK support matrix
+# VIckiMOD SDK support matrix
 
 Use [Getting started](sdk-getting-started.md) to build a first plugin.
 For existing code, see [migration](sdk-migration.md) and the
@@ -19,16 +19,16 @@ formats have their own compatibility rules.
 
 | Interface | Availability | What a plugin should do |
 | --- | --- | --- |
-| [Core and plugin tables](../crates/six-sdk/src/abi.rs) | Windows x64 ABI 7 | Connect through `six_core_api_v1`. Require ABI 7 and preserve callback layouts. |
-| [Capabilities](../crates/six-sdk/src/capabilities.rs), [frame and station helpers](../crates/six-sdk/src/world.rs) | SDK helpers | Probe after connecting to Core. Check fresh frame data before exposing an action. |
-| [Game saves](save-validation.md) | Optional VODKA and Core integration | Register before the first load. Keep changes in memory until the game saves. |
+| [Core and plugin tables](../crates/vickimod-sdk/src/abi.rs) | Windows x64 ABI 7 | Connect through `vickimod_core_api_v1`. Require ABI 7 and preserve callback layouts. |
+| [Capabilities](../crates/vickimod-sdk/src/capabilities.rs), [frame and station helpers](../crates/vickimod-sdk/src/world.rs) | SDK helpers | Probe after connecting to Core. Check fresh frame data before exposing an action. |
+| [Game saves](save-validation.md) | Optional VIcki and Core integration | Register before the first load. Keep changes in memory until the game saves. |
 | [Native map](native-map-areas.md) and [interaction observations](phase-7.md#evidence-rules) | Optional Core services | Check visibility and input separately. |
 | [Accounts](native-economy.md), [inventory](inventory-api.md) and payment observations | Experimental reads | Check ownership and completeness. A resolved service can return unavailable data. |
-| [Native model registration](native-archetypes.md) | Experimental VODKA opt-in | Use trusted, uniquely named prop pairs and `VODKA_NATIVE_ASSETS=1`. Confirm the exact model's status. |
+| [Native model registration](native-archetypes.md) | Experimental VIcki opt-in | Use trusted, uniquely named prop pairs and `VICKI_NATIVE_ASSETS=1`. Confirm the exact model's status. |
 | [Named sites](entity-components.md), placement plans and [asset catalogs](additive-assets.md) | Offline SDK logic | Validate data and model names. Compilation creates a plan without placing a game entity. |
 | [Live prop instances and streaming](entities.md) | Validation Core only | Use stock test or registered models. Match key, serial, model and pose. |
 | [Checkout](payment-api.md), inventory writes and [physical loot](world-loot.md) | Validation Core only | Use a copied profile. Verify the receipt before delivery and retain uncertain outcomes across reloads. |
-| [Playground and MCP](playground.md), [Workshop](../examples/six-workshop/) and [permit example](../examples/payment-permit/) | Developer examples and tools | Exclude from player packages. Use synthetic events or an isolated validation profile. |
+| [Playground and MCP](playground.md), [Workshop](../examples/vickimod-workshop/) and [permit example](../examples/payment-permit/) | Developer examples and tools | Exclude from player packages. Use synthetic events or an isolated validation profile. |
 
 Resolve versioned extensions independently. A successful connection to
 Core v7 does not guarantee that a particular extension is present or that
@@ -54,16 +54,16 @@ Cache the result for diagnostics and resolve the typed service for use.
 ## Build and runtime gates
 
 The normal Core build excludes experimental write access. The separate
-`six-core/validation` Cargo feature enables validation code. The runtime
+`vickimod-core/validation` Cargo feature enables validation code. The runtime
 still checks the profile, supported game adapter, service settings and
-current player state. Use the [managed controller](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md)
+current player state. Use the [managed controller](https://github.com/lugS0/VIcki/blob/main/docs/playground-mcp.md)
 to build and stage the validation copy. A process environment flag cannot
 enable these experiments in a normal Core binary.
 
-In player builds, the getters for `six_core_cash_v1`,
-`six_core_buckme_requests_v1`, `six_core_loot_bags_v3`,
-`six_core_loot_direct_v2`, `six_core_loot_trial_v1` and
-`six_core_loot_world_v1` return null. Use the typed resolver even when
+In player builds, the getters for `vickimod_core_cash_v1`,
+`vickimod_core_buckme_requests_v1`, `vickimod_core_loot_bags_v3`,
+`vickimod_core_loot_direct_v2`, `vickimod_core_loot_trial_v1` and
+`vickimod_core_loot_world_v1` return null. Use the typed resolver even when
 a symbol exists. Account and inventory reads use separate services.
 
 Keep production artifacts separate. Build the player package with
@@ -74,24 +74,24 @@ generated test assets, a local bridge or its credentials with a mod.
 ## Offline checks
 
 With the [build prerequisites](building.md) and cached dependencies, run
-these commands from the Six Mods checkout in PowerShell.
+these commands from the VIckiMOD checkout in PowerShell.
 
 ```powershell
 $env:CARGO_NET_OFFLINE = 'true'
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked -p six-sdk --doc
+cargo test --locked -p vickimod-sdk --doc
 cargo test --locked --manifest-path examples/payment-permit/Cargo.toml
-cargo test --locked --manifest-path examples/six-workshop/Cargo.toml
-cargo run --locked -p six-sdk --example additive_assets
-cargo build --locked -p six-core -p six-interiors -p six-properties
-cargo test --locked -p six-core --test save_events -- --ignored --exact native_handoff
-cargo check --locked --target x86_64-unknown-linux-musl -p six-catalog -p six-vehicles --bins
+cargo test --locked --manifest-path examples/vickimod-workshop/Cargo.toml
+cargo run --locked -p vickimod-sdk --example additive_assets
+cargo build --locked -p vickimod-core -p vickimod-interiors -p vickimod-properties
+cargo test --locked -p vickimod-core --test save_events -- --ignored --exact native_handoff
+cargo check --locked --target x86_64-unknown-linux-musl -p vickimod-catalog -p vickimod-vehicles --bins
 python -I -B tools/test_build_interior_catalog.py
 python -I -B -m unittest discover -s scripts
 ```
 
-The workspace suite checks [v7 offsets and sizes](../crates/six-sdk/tests/abi_v7.rs)
+The workspace suite checks [v7 offsets and sizes](../crates/vickimod-sdk/tests/abi_v7.rs)
 and compiles the Rust examples in the linked SDK guides. The two
 standalone examples have separate Cargo workspaces. The DLL handoff test loads debug
 builds in disposable child processes with synthetic host services.

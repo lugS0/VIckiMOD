@@ -3,25 +3,25 @@
 For multiple physical instances, interactions and saved placements, see
 [Managed native entities](entities.md).
 
-The [example](../crates/six-sdk/examples/native_crate.rs) builds two
-independent props for `six_playground`. The tall black and amber flight case
-has raised SIX lettering. The low blue supply case has a white ribbed lid,
+The [example](../crates/vickimod-sdk/examples/native_crate.rs) builds two
+independent props for `vickimod_playground`. The tall black and amber flight case
+has a raised VI monogram. The low blue supply case has a white ribbed lid,
 carry grips and raised white crosses. Both have a bottom-centre origin.
 RAGE handles their meshes, collision and entities.
 
 | Model stem | Dimensions in metres | JOAAT | 64-bit model key |
 | --- | --- | --- | --- |
-| `six_playground_case` | 1.36 × 0.96 × 0.93 | `0x7e430b72` | `0x340650a609eb6958` |
-| `six_playground_supply` | 1.68 × 0.80 × 0.50 | `0x303378df` | `0x84d7e5e80f73e652` |
+| `vickimod_playground_case` | 1.36 × 0.96 × 0.93 | `0xdf2f0722` | `0xa73f5e1978af7aeb` |
+| `vickimod_playground_kit` | 1.68 × 0.80 × 0.50 | `0x343952cf` | `0x6c97c05652d8fb44` |
 
 ## Build locally
 
-From the Six Mods root, use a fresh directory inside the ignored `target`
+From the VIckiMOD root, use a fresh directory inside the ignored `target`
 tree. The mesh and SDK tests only need the Rust workspace.
 
 ~~~powershell
-cargo test --locked --offline -p six-sdk --lib assets::archetypes
-cargo run --locked --offline -p six-sdk --example native_crate -- mesh target/native-demo
+cargo test --locked --offline -p vickimod-sdk --lib assets::archetypes
+cargo run --locked --offline -p vickimod-sdk --example native_crate -- mesh target/native-demo
 ~~~
 
 The export step also needs Python, the VISE `scripts/stream-prop` tool by
@@ -33,14 +33,14 @@ mode and stock map types are unsupported.
 
 ~~~powershell
 $build = 'target/native-demo'
-python -I -B $streamProp --name six_playground_case --obj "$build/crate.obj" --out $build `
+python -I -B $streamProp --name vickimod_playground_case --obj "$build/crate.obj" --out $build `
     --donor-dr $drawable --donor-typ $mapTypes `
     --palette ink=4,1 gold=1,4 white=2,4 steel=1,1
-python -I -B $streamProp --name six_playground_supply --obj "$build/supply.obj" --out $build `
+python -I -B $streamProp --name vickimod_playground_kit --obj "$build/supply.obj" --out $build `
     --donor-dr $drawable --donor-typ $mapTypes `
     --palette ink=4,1 blue=3,2 white=2,4 steel=1,1
-cargo run --locked --offline -p six-sdk --example native_crate -- fit $build `
-    six_playground six_playground_case six_playground_supply
+cargo run --locked --offline -p vickimod-sdk --example native_crate -- fit $build `
+    vickimod_playground vickimod_playground_case vickimod_playground_kit
 Get-FileHash "$build/native/*" -Algorithm SHA256
 ~~~
 
@@ -63,7 +63,7 @@ Use one invocation of the exporter for each mesh. Then pass the plugin stem
 and all of its full model names to the fitter together.
 
 ~~~powershell
-cargo run --locked --offline -p six-sdk --example native_crate -- fit $build othermod othermod_supply_02
+cargo run --locked --offline -p vickimod-sdk --example native_crate -- fit $build othermod othermod_supply_02
 ~~~
 
 The CLI verifies each prefix and rejects duplicate model keys before writing.
@@ -73,18 +73,27 @@ swapping intermediate drawables can silently assign a mesh to the wrong name.
 
 ## Register the finished pairs
 
-Copy both pairs from `native/` to `mods/six_playground/native/` alongside
-`mods/six_playground.asi`. The [example provider](../plugins/six-playground/src/native_provider.rs)
+Copy both pairs from `native/` to `mods/vickimod_playground/native/` alongside
+`mods/vickimod_playground.asi`. The [example provider](../plugins/vickimod-playground/src/native_provider.rs)
 declares both pairs in one startup callback. It runs only in the automated
-validation profile. The pins in that example must match your trusted
-exports. Use the digest of each complete file, including its RSC8 header.
+validation profile. Review the export, then pin the complete files in the shell
+that builds the plugin. Both models require valid build-time pins. A build
+without them skips registration. Rebuild after changing any of the files.
 
-For another plugin, export `vodka_native_assets_v1` from your own DLL or
-ASI using [the SDK bindings](../crates/six-sdk/src/native_assets.rs).
+~~~powershell
+$env:VICKIMOD_CASE_ZDR_SHA256 = (Get-FileHash "$build/native/vickimod_playground_case.zdr" -Algorithm SHA256).Hash
+$env:VICKIMOD_CASE_ZTYP_SHA256 = (Get-FileHash "$build/native/vickimod_playground_case.ztyp" -Algorithm SHA256).Hash
+$env:VICKIMOD_KIT_ZDR_SHA256 = (Get-FileHash "$build/native/vickimod_playground_kit.zdr" -Algorithm SHA256).Hash
+$env:VICKIMOD_KIT_ZTYP_SHA256 = (Get-FileHash "$build/native/vickimod_playground_kit.ztyp" -Algorithm SHA256).Hash
+cargo build --release --locked --offline -p vickimod-playground
+~~~
+
+For another plugin, export `vicki_native_assets_v1` from your own DLL or
+ASI using [the SDK bindings](../crates/vickimod-sdk/src/native_assets.rs).
 Use your plugin filename stem in both `AssetV1::new` and the directory
-name. Set `VODKA_NATIVE_ASSETS=1` before starting the supported Windows
-runtime. Registration is independent of the Six Core development tools.
-Query `six_sdk::native_assets::status(model)` on later updates. Stop on
+name. Set `VICKI_NATIVE_ASSETS=1` before starting the supported Windows
+runtime. Registration is independent of the VIckiMOD Core development tools.
+Query `vickimod_sdk::native_assets::status(model)` on later updates. Stop on
 rejection or timeout. Never spawn on an unknown status.
 
 In managed Playground check `playground_nativeassets` and run the
@@ -95,7 +104,7 @@ switch to a different crate when reloaded.
 
 ## What the SDK fits
 
-[`assets::archetypes::fit_box`](../crates/six-sdk/src/assets/archetypes.rs)
+[`assets::archetypes::fit_box`](../crates/vickimod-sdk/src/assets/archetypes.rs)
 works on trusted, decoded RSC8 exports of the specified template. It checks
 the resource sizes and versions, follows typed Meta blocks to the sole
 listed base archetype and verifies both model hashes, asset type, ID and
@@ -125,7 +134,7 @@ name already present in a running game.
 
 ## Verify in managed Playground
 
-Follow Six VODKA's `docs/native-streaming.md` for the Windows validation
+Follow VIcki's `docs/native-streaming.md` for the Windows validation
 profile, registration and launch settings. Give each model its own
 `AssetV1` declaration and the SHA-256 digests computed in the trusted build
 directory. The host must see each name free, register the drawable and
@@ -137,10 +146,12 @@ verify entity removal. A successful offline fit, an occupied streaming
 slot or a model request alone cannot prove physical contact. Keep the test
 in the copied profile and record any incomplete step separately.
 
-### Windows 1.0.2.1 validation
+### Earlier Windows 1.0.2.1 validation
 
-The Playground provider registered `six_playground_case` and
-`six_playground_supply` together. At the same spot, the standing player's
+These observations predate the new model IDs and VI monogram. Repeat the checks
+with fresh exports before relying on the renamed models.
+
+The Playground provider registered both cases together. At the same spot, the standing player's
 height rose by about 0.94 m on the tall case and 0.53 m on the low case.
 Both models passed inspection, movement and removal checks.
 

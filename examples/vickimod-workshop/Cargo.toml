@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "vickimod-workshop"
+edition = "2024"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vickimod-sdk = { path = "../../crates/vickimod-sdk" }
+serde = { version = "=1.0.229", features = ["derive"] }
+vicki-mod-api = { path = "../../crates/vicki-mod-api" }

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "placements": [
+    {
+      "name": "playground.supply", "model": "vickimod_playground_kit",
+      "offset": [0, 3.85, 0], "heading": 0, "radius": 5.3,
+      "label": "Inspect supply case", "access": "anyone",
+      "loot": [{"item": 3204155295, "count": 3}, {"item": 242602359, "count": 2}]
+    },
+    {
+      "name": "playground.locked", "model": "vickimod_playground_case",
+      "offset": [-2.8, 3.35, 0], "heading": 20, "radius": 5,
+      "label": "Inspect private case", "access": "actor", "actor": 0
+    },
+    {
+      "name": "playground.pass", "model": "vickimod_playground_case",
+      "offset": [2.8, 3.35, 0], "heading": -20, "radius": 5,
+      "label": "Review $1 BuckMe pass", "access": "owner",
+      "payment": {"method": "checking", "amount": 1}
+    }
+  ]
+}

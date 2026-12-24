@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512">
+  <title>VIckiMOD</title>
+  <defs>
+    <linearGradient id="plum" x2="0" y2="1">
+      <stop stop-color="#45204e"/>
+      <stop offset=".64" stop-color="#200e34"/>
+      <stop offset="1" stop-color="#100919"/>
+    </linearGradient>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#ffb3ce"/>
+      <stop offset=".36" stop-color="#cb77ff"/>
+      <stop offset=".74" stop-color="#9862ff"/>
+      <stop offset="1" stop-color="#ff76b0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="62" fill="url(#plum)" stroke="#8a426d" stroke-width="3"/>
+  <path fill="url(#ink)" d="M128 225C116 196 95 170 70 184Q72 154 40 160Q53 134 18 116Q38 96 19 63Q66 59 95 88L128 166L161 88Q190 59 237 63Q218 96 238 116Q203 134 216 160Q184 154 186 184C161 170 140 196 128 225Z"/>
+  <path fill="#2b113b" d="M39 76Q77 86 100 146Q65 103 39 76M39 116Q67 121 82 154Q61 129 39 116M217 76Q179 86 156 146Q191 103 217 76M217 116Q189 121 174 154Q195 129 217 116"/>
+  <path fill="#ff87bb" d="M107 73L122 89H134L149 73L146 100L128 138L110 100Z"/>
+  <path fill="#ffe1de" d="M128 21C131 43 135 47 153 51C135 54 131 59 128 79C125 59 121 54 103 51C121 47 125 43 128 21Z"/>
+</svg>

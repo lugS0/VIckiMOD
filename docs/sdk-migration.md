@@ -1,4 +1,4 @@
-# Upgrade an existing Six plugin
+# Upgrade an existing VIckiMOD plugin
 
 Upgrade in a disposable profile. Back up the whole game data directory,
 mods, settings and matching runtime before loading a save. Use a new
@@ -8,15 +8,15 @@ old binaries and save formats together for rollback.
 ## Check compatibility first
 
 - **Already on ABI 7** — keep the existing `PluginVTableV1` and
-  `SixCoreApiV1` layouts. The new capabilities helper resolves optional
+  `VickiModCoreApiV1` layouts. The new capabilities helper resolves optional
   services. Adding it requires recompiling the Rust plugin. Existing v7
   binaries can keep using their existing interfaces.
 - **Older binary** — rebuild from source against the [current
-  tables](../crates/six-sdk/src/abi.rs). Check each function signature,
+  tables](../crates/vickimod-sdk/src/abi.rs). Check each function signature,
   ownership rule and callback. Changing only the version field can leave
   the binary calling the wrong function.
-- **VODKA-only provider** — keep the versioned host exports you need.
-  Add Six Core only for a gameplay dependency. A launcher version, game
+- **VIcki-only provider** — keep the versioned host exports you need.
+  Add VIckiMOD Core only for a gameplay dependency. A launcher version, game
   build, Core ABI and save schema answer different compatibility questions.
 
 Test without each optional dependency. Feature detection should disable
@@ -48,7 +48,7 @@ See the [support matrix](sdk-readiness.md) and [API reference](sdk-reference.md)
 | Immediate debit and reward | Use a [checkout ledger](payment-api.md) and a persistent pending state in validation. | Cancel first. Confirm one payment and one delivery. Restart with a pending order and verify it stays locked. |
 | Item selection by display name or bag model | Match [actor, slot, container and item](inventory-api.md). | Test two occupied bags and a refused route. Leave unrelated stacks intact. |
 | Mesh preview as an interaction target | Register a [native model](native-archetypes.md) or select the supported stock crate. Bind behavior to the verified [entity](entities.md). | Test absence, wrong model, collision, cleanup and replacement serial. A renderer preview is useful for diagnosis only. |
-| `six_core_objects_v1` single-instance service | Assign each placement a stable nonzero key under one plugin namespace. Use `native_objects::entities()` and `WorldStream`. | Remove the old live instance first. Confirm the same model and a new serial after returning to the site. |
+| `vickimod_core_objects_v1` single-instance service | Assign each placement a stable nonzero key under one plugin namespace. Use `native_objects::entities()` and `WorldStream`. | Remove the old live instance first. Confirm the same model and a new serial after returning to the site. |
 | Ad hoc ownership or loot flags | Use a [named site](entity-components.md) and keep its component state separate from the streamed placement. | Validate configuration fingerprints. Preserve claims across stream-out, cooldown and restart. |
 
 When changing a scene, map old names, models and ownership explicitly.

@@ -73,11 +73,11 @@ class DraftTests(ReleaseFixture):
                 self.assertFalse(seen.intersection(z.namelist()))
                 seen.update(z.namelist())
                 plugins = [n for n in z.namelist() if n.endswith(".asi")]
-                self.assertEqual(plugins, [] if key == "core" else [f"optional/six_{key}.asi"])
+                self.assertEqual(plugins, [] if key == "core" else [f"optional/vickimod_{key}.asi"])
                 for name in z.namelist():
                     if name in self.files:
                         self.assertEqual(z.read(name), self.files[name])
-                self.assertEqual("mods/six_core.dll" in z.namelist(), key == "core")
+                self.assertEqual("mods/vickimod_core.dll" in z.namelist(), key == "core")
                 for tool in [build.LINUX_TOOL, build.CATALOG_TOOL]:
                     self.assertEqual(tool in z.namelist(), key == "interiors")
                 for tool in [build.LINUX_LOGOS_TOOL, build.LOGOS_TOOL]:
@@ -116,7 +116,7 @@ class DraftTests(ReleaseFixture):
     def test_rehashed_foreign_plugin_is_rejected(self):
         folder = self.draft.folder
         files = build.part_files("gps", self.files)
-        files["optional/six_gps.asi"] += b"other"
+        files["optional/vickimod_gps.asi"] += b"other"
         build.pack.write_archive(folder / build.ARCHIVES["gps"], files.items(), 1,
                                  inventory="checksums/gps.txt")
         hashes = {n: build.pack.digest((folder / n).read_bytes())
@@ -141,9 +141,9 @@ class DraftTests(ReleaseFixture):
         self.assertTrue(self.draft.finished)
         path = self.draft.folder / build.INDEX
         with self.assertRaises(subprocess.CalledProcessError):
-            release.check_signature(path, "six-vodka-mod-v1", signer["publisher"])
+            release.check_signature(path, "vicki-mod-v1", signer["publisher"])
         with self.assertRaises(subprocess.CalledProcessError):
-            release.check_signature(path, "six-mods-index-v1", build.PUBLISHER)
+            release.check_signature(path, "vickimod-index-v1", build.PUBLISHER)
 
     def test_changed_draft_stops_before_upload(self):
         initial = self.draft.inspect()
@@ -160,7 +160,7 @@ class DraftTests(ReleaseFixture):
         data = {name: (self.out / name).read_bytes() for name in sorted(build.UNSIGNED)}
         notes = build.release_notes(self.version, "Notes")
         state = {"tag_name": tag, "draft": True, "prerelease": True, "body": notes,
-                 "name": "Six Mods " + tag, "html_url": "simulated"}
+                 "name": "VIckiMOD " + tag, "html_url": "simulated"}
         downloads = []
 
         def fake(*args):
@@ -168,13 +168,13 @@ class DraftTests(ReleaseFixture):
                 return b'{"databaseId":123}'
             if args[:2] == ("release", "upload"):
                 self.assertTrue(state["draft"])
-                self.assertEqual(args[2:5], (tag, "--repo", "github.com/lugS0/six-mods"))
+                self.assertEqual(args[2:5], (tag, "--repo", "github.com/lugS0/VIckiMOD"))
                 for path in args[5:]:
                     self.assertNotIn(path.name, data)
                     data[path.name] = path.read_bytes()
                 return b""
             self.assertEqual(args[:3], ("api", "--hostname", "github.com"))
-            prefix = "repos/lugS0/six-mods/"
+            prefix = "repos/lugS0/VIckiMOD/"
             self.assertTrue(args[3].startswith(prefix))
             endpoint = args[3][len(prefix):]
             if endpoint == "git/ref/tags/" + tag:

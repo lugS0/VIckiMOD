@@ -6,14 +6,14 @@ to Core. Keep reads independent of the optional write services.
 
 For quantity changes, use a [validation Core](sdk-readiness.md#build-and-runtime-gates)
 and a [disposable Playground profile](playground.md#managed-validation).
-The player getters for `six_core_loot_bags_v3` and `six_core_loot_direct_v2`
+The player getters for `vickimod_core_loot_bags_v3` and `vickimod_core_loot_direct_v2`
 return null. The `bag_trials` capability requires both tables. Check the
 actual slot and route before submitting a change.
 
 ## Read both carry positions
 
 ```rust
-use six_sdk::loot::discovery;
+use vickimod_sdk::loot::discovery;
 
 #[cfg(windows)]
 fn show_equipment() -> Option<()> {
@@ -47,8 +47,8 @@ equipment is discoverable even when its ability to hold loot is unclear.
 ## Select an existing stack
 
 ```rust
-use six_sdk::loot::{WEED, inventory::{Slot, Change}};
-use six_sdk::loot_spawn::trial;
+use vickimod_sdk::loot::{WEED, inventory::{Slot, Change}};
+use vickimod_sdk::loot_spawn::trial;
 
 // Only preview a requested quantity. This queues no award.
 fn preview(actor: u32, delta: i64) -> Option<(Change, u64)> {

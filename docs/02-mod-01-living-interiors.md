@@ -11,7 +11,7 @@
   - **Excludes** the `2` unplaced `CMloArchetypeDef` interiors and broken/cutscene-only shells.
   - Every unlocked interior exists physically in the open world—you can walk through street doors, climb onto roofs, or **parachute onto high-rise balconies/terraces** and enter through exterior balcony doors.
 - **Velocity-Lookahead Pre-Streaming:**
-  - `six_core.dll` projects the player's velocity vector so high-speed approaches (driving, helicopter, or skydiving/parachuting toward a balcony) stream the target MLO, activate its furnished `CMloEntitySet`, and unlock exterior balcony/roof doors *before* touchdown.
+  - `vickimod_core.dll` projects the player's velocity vector so high-speed approaches (driving, helicopter, or skydiving/parachuting toward a balcony) stream the target MLO, activate its furnished `CMloEntitySet`, and unlock exterior balcony/roof doors *before* touchdown.
 
 ---
 
@@ -35,7 +35,7 @@ Traversal across multi-story buildings follows a strict physicality-first fallba
 
 - **Curated Functional Defaults:** Many MLOs load as empty `limbo` shells unless their furnished `CMloEntitySet` hash is toggled on (e.g., `bvh.md` documents MLOs with multiple mutually exclusive entity sets). `interiors.asi` activates a curated, non-conflicting furnished entity set for empty/unlisted shells.
 - **Story-State Respect:** Respects story-altered aftermath states on the active save by default.
-- **Inter-Mod Override Hook:** Registers a per-interior state override hook in `six_core.dll` so future Property (`properties.asi`) and Robbery (`robberies.asi`) mods can claim an interior and swap its `entitySet` cleanly.
+- **Inter-Mod Override Hook:** Registers a per-interior state override hook in `vickimod_core.dll` so future Property (`properties.asi`) and Robbery (`robberies.asi`) mods can claim an interior and swap its `entitySet` cleanly.
 
 ---
 
@@ -79,7 +79,7 @@ Traversal across multi-story buildings follows a strict physicality-first fallba
 
 ## 7. Persistence, Restock Timers & Heat
 
-- **Save-Synced Sidecar (`JSAV` v3):** State is persisted per active save slot (`SARC0000`–`SARC0015`) in a sidecar JSON file managed by `six_core.dll`.
+- **Save-Synced Sidecar (`JSAV` v3):** State is persisted per active save slot (`SARC0000`–`SARC0015`) in a sidecar JSON file managed by `vickimod_core.dll`.
 - **Multi-Day Cooldowns:** Looted containers, cracked safes, and forced locks remain depleted across saves for several in-game days before restocking.
 - **Temporary Heat:** Recently burglarized venues temporarily post heightened security (extra locks or guards) before cooling back down to baseline.
 
@@ -104,7 +104,7 @@ Traversal across multi-story buildings follows a strict physicality-first fallba
 2. **Bespoke JSON Overrides:**
    - Hand-authored overrides layered cleanly on top for flagship landmarks (`*_BESPOKE`, Giorgio's Penthouse, ShoreFront Banks, and the 39 gang compounds/shop fronts).
 3. **Live In-Game Dev Inspector:**
-   - Hotkey-toggled D3D12 inspector inside `six_core.dll` to inspect room/door hashes, flip `CMloEntitySet` flags live, test NPC/loot spawns, and save JSON tweaks directly to disk with instant hot-reload.
+   - Hotkey-toggled D3D12 inspector inside `vickimod_core.dll` to inspect room/door hashes, flip `CMloEntitySet` flags live, test NPC/loot spawns, and save JSON tweaks directly to disk with instant hot-reload.
 
 ---
 
@@ -124,6 +124,6 @@ Traversal across multi-story buildings follows a strict physicality-first fallba
 | 10 | **Persistence & Heat** | Save-synced (`JSAV` sidecar) multi-day in-game restock cooldowns + temporary post-hit security heat. |
 | 11 | **Discovery UX** | Zero default map clutter; silent open doors; close-range prompts; clean HUD names for `349` unlisted MLOs; optional discovered-interiors map toggle. |
 | 12 | **Authoring Pipeline** | Hybrid offline Python 540k-entity auto-generator + bespoke JSON overrides + live hotkey In-Game Dev Inspector. |
-| 13 | **Runtime Architecture** | Zero-dependency standalone Rust (`six_core.dll` + modular `.asi` plugins + hot-reloadable JSON), avoiding VISE/Luau overhead & DirectStorage size-cap limits. |
-| 14 | **Codebase Structure** | Rust workspace with shared `six_core.dll` (hooks, natives, spatial grid, `JSAV` sync, inter-mod registry) + `interiors.asi` (and later `properties.asi`, `robberies.asi`, `coop.asi`). |
+| 13 | **Runtime Architecture** | Zero-dependency standalone Rust (`vickimod_core.dll` + modular `.asi` plugins + hot-reloadable JSON), avoiding VISE/Luau overhead & DirectStorage size-cap limits. |
+| 14 | **Codebase Structure** | Rust workspace with shared `vickimod_core.dll` (hooks, natives, spatial grid, `JSAV` sync, inter-mod registry) + `interiors.asi` (and later `properties.asi`, `robberies.asi`, `coop.asi`). |
 | 15 | **UI Style** | Native GTA VI context prompts (matching PC/controller glyphs), native lockpick/safe minigames, and HUD banners; custom D3D12 overlay reserved for Dev Inspector & temporary fallbacks. |

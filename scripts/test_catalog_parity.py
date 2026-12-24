@@ -50,7 +50,7 @@ class CatalogParity(unittest.TestCase):
                     actual = root / f"actual-{index}.json"
                     subprocess.run([sys.executable, "-I", "-B", check.ROOT / "tools/build_interior_catalog.py",
                                     *args, "--out", expected], check=True)
-                    subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "six-catalog", "--",
+                    subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "vickimod-catalog", "--",
                                     "generate", *args, "--out", actual], cwd=check.ROOT, check=True)
                     check.verify(expected, actual)
                     self.assertEqual(len(json.loads(actual.read_bytes())["interiors"]), 3)

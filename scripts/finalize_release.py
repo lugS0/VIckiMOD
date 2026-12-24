@@ -1,4 +1,4 @@
-"""Verify a Six Mods draft locally. Only the explicit publish command can change GitHub."""
+"""Verify a VIckiMOD draft locally. Only the explicit publish command can change GitHub."""
 
 import argparse
 import json
@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_public as build
 from build_public import INDEX, MOD_MANIFEST, NOTES, PUBLISHER, UNSIGNED, pack
 
-REPO = "lugS0/six-mods"
-NAMESPACES = {MOD_MANIFEST: "six-vodka-mod-v1", INDEX: "six-mods-index-v1"}
+REPO = "lugS0/VIckiMOD"
+NAMESPACES = {MOD_MANIFEST: "vicki-mod-v1", INDEX: "vickimod-index-v1"}
 SIGNATURES = {name + ".sig" for name in NAMESPACES}
 
 
@@ -38,7 +38,7 @@ def verify_downloads(folder, version, plugins, publisher=PUBLISHER):
     path = folder / INDEX
     require(path.stat().st_size <= 256 * 1024, "Index exceeds size limit")
     index = json.loads(check_signature(path, NAMESPACES[INDEX], publisher))
-    require(index["schema"] == 1 and index["id"] == "six-mods" and index["version"] == version
+    require(index["schema"] == 1 and index["id"] == "vickimod" and index["version"] == version
             and index["gameBuild"] == build.GAME, "Wrong release or game build")
     packages = {item["id"]: item for item in index["packages"]}
     require(len(packages) == len(index["packages"]), "Duplicate package")
@@ -50,7 +50,7 @@ def verify_downloads(folder, version, plugins, publisher=PUBLISHER):
         file = folder / name
         require(file.is_file() and file.stat().st_size == item["bytes"] <= build.LIMIT
                 and pack.digest(file.read_bytes()) == item["sha256"], f"Wrong package: {name}")
-        print(f"Verified {name} for Six Mods {version}")
+        print(f"Verified {name} for VIckiMOD {version}")
 
 
 def sign(path, namespace, key, publisher):
@@ -82,7 +82,7 @@ class GitHubDraft:
         require(ref["object"]["sha"] == self.tag_id and ref["object"]["type"] == "tag",
                 "Remote tag changed")
         info = json.loads(api(self.release))
-        require(info["draft"] and info["tag_name"] == self.tag and info["name"] == "Six Mods " + self.tag
+        require(info["draft"] and info["tag_name"] == self.tag and info["name"] == "VIckiMOD " + self.tag
                 and info["prerelease"] == ("-" in self.tag), "Unexpected draft or release channel")
         require((info["body"] or "").replace("\r\n", "\n").strip() == self.notes.strip(),
                 "Draft notes differ from the tagged changelog")
@@ -154,7 +154,7 @@ def review(draft, folder, version, revision, expected, publisher):
         if signature in assets:
             draft.download(assets[signature], folder / signature)
             check_signature(folder / name, namespace, publisher)
-    print(f"Verified Six Mods {version}, source {revision}, checksum file {expected}")
+    print(f"Verified VIckiMOD {version}, source {revision}, checksum file {expected}")
     return assets
 
 
@@ -209,7 +209,7 @@ def main():
     commands.add_parser("rehearse").add_argument("directory", type=Path)
     verify = commands.add_parser("verify")
     verify.add_argument("directory", type=Path)
-    verify.add_argument("version", help="expected Six Mods version without v")
+    verify.add_argument("version", help="expected VIckiMOD version without v")
     verify.add_argument("plugins", nargs="*", help="plugin ids, e.g. gps vehicles (Core is always checked)")
     for action in ("review", "publish"):
         command = commands.add_parser(action)

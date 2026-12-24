@@ -7,7 +7,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import check_vehicle_import as check
-import pack_six_mods as pack
+import pack_vickimod as pack
 
 
 class ImportParity(unittest.TestCase):
@@ -23,11 +23,11 @@ class ImportParity(unittest.TestCase):
         self.assets.mkdir(parents=True)
         self.catalog = self.assets / "catalog.json"
         self.catalog.write_bytes(b"{}")
-        self.textures = self.output / "vehicle-textures.six"
+        self.textures = self.output / "vehicle-textures.vickimod"
         self.textures.write_bytes(b"test")
         hashes = {
             "vehicle-assets/catalog.json": pack.digest(b"{}"),
-            "vehicle-textures.six": pack.digest(b"test"),
+            "vehicle-textures.vickimod": pack.digest(b"test"),
             "real-car-logos-credits.txt": pack.digest(b"credits"),
         }
         for override in (
@@ -47,7 +47,7 @@ class ImportParity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory"):
             check.verify(self.output, self.release, False)
         self.catalog.write_bytes(b"{}")
-        self.textures.rename(self.output / "renamed.six")
+        self.textures.rename(self.output / "renamed.vickimod")
         with self.assertRaisesRegex(ValueError, "inventory"):
             check.verify(self.output, self.release, False)
 

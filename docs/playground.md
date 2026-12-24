@@ -1,9 +1,9 @@
-# Six Playground
+# VIckiMOD Playground
 
-Six Playground is an optional Windows validation plugin. It uses the Six
-Core v7 tick callback, the VODKA v1 lifecycle and optional host services.
+VIckiMOD Playground is an optional Windows validation plugin. It uses the VIckiMOD
+Core v7 tick callback, the VIcki v1 lifecycle and optional host services.
 Use it on a copied profile. Leave it out of player packages. See
-[Phase 7 status](phase-7.md) for test results and [Workshop](../examples/six-workshop/)
+[Phase 7 status](phase-7.md) for test results and [Workshop](../examples/vickimod-workshop/)
 for a separate gameplay plugin that uses the public interfaces.
 
 ## Try one session
@@ -29,7 +29,7 @@ snapshot may omit items. Never use a shared display name to target a write.
 
 Only installed tools appear. Select **Testing → Playground** for these checks.
 
-1. Look for **Six Playground online**. Switch characters, enter a vehicle and exit it. Check the character, clock, wanted level and travel mode.
+1. Look for **VIckiMOD Playground online**. Switch characters, enter a vehicle and exit it. Check the character, clock, wanted level and travel mode.
 2. Choose **Place station**, close F11 and walk to the marker six metres ahead. When within 2.5 metres, press the displayed loot control (default **E** or controller **Y**). Expect a HUD notification. Reopen F11 to move or clear the marker. The blue map area depends on native map support. Placement projects the current heading at the player's height, so use flat, clear ground.
 3. Use **Capture sample** to mark a point in the event history. **Show notification** exercises the label and HUD independently.
 4. Optional vehicle test on a disposable profile only. Enter and exit an ordinary vehicle. Stand outdoors with ten metres clear ahead, select **Spawn last vehicle** and press **Enter** twice within six seconds. This invokes the existing Core cheat-based spawn path. Leave the vehicle and select **Remove demo vehicle** before switching characters or loading another save. Requests are asynchronous. A queued removal still needs a visual check. Changing world or actor discards the demo handle.
@@ -43,7 +43,7 @@ Inventory and World Loot tabs. With content testing enabled, Playground
 participates in synchronized game saves. The [entity](entities.md) and
 [named placement](entity-components.md) tests exercise multiple sites.
 
-- In **Payments**, choose Six Delivery or Six Garage with Up or Down. Use
+- In **Payments**, choose VIckiMOD Delivery or VIckiMOD Garage with Up or Down. Use
   Left or Right for the amount. Enter requests a preview. Press Page Up to
   reach **BuckMe**, release the keys and check the name, amount and projected
   balance. A new Enter confirms. Check the phone notification, history and
@@ -78,35 +78,35 @@ participates in synchronized game saves. The [entity](entities.md) and
 
 ## Reuse the interfaces
 
-- [Frame and Station](../crates/six-sdk/src/world.rs) use a validated character sample, clock, velocity, heading, interior, vehicle and wanted level. Compare frames only within a continuous world. Give each plugin its own UI channel and reuse the area key when moving a marker. Clear input when the player leaves range.
-- [Host integration](../plugins/six-playground/src/host.rs) discovers the optional `game_state` poller at READY. The local layout keeps the pinned SDK compatible. A missing or stale update disables bridge actions. The independent `vodka_labels_v1` export submits `MOD_SIX_PLAYGROUND` for fallback on missing stock keys.
-- [Playground](../plugins/six-playground/src/lib.rs) also polls the optional route and [economy APIs](native-economy.md). The bridge exposes cash, checking and savings in that order, the last observed debit and available bag item IDs and counts. Missing data is inconclusive. Check transaction names in the native app.
+- [Frame and Station](../crates/vickimod-sdk/src/world.rs) use a validated character sample, clock, velocity, heading, interior, vehicle and wanted level. Compare frames only within a continuous world. Give each plugin its own UI channel and reuse the area key when moving a marker. Clear input when the player leaves range.
+- [Host integration](../plugins/vickimod-playground/src/host.rs) discovers the optional `game_state` poller at READY. The plugin checks the version and size of the host table. A missing or stale update disables bridge actions. The independent `vicki_labels_v1` export submits `MOD_VICKIMOD_PLAYGROUND` for fallback on missing stock keys.
+- [Playground](../plugins/vickimod-playground/src/lib.rs) also polls the optional route and [economy APIs](native-economy.md). The bridge exposes cash, checking and savings in that order, the last observed debit and available bag item IDs and counts. Missing data is inconclusive. Check transaction names in the native app.
 
 ## Validation and tooling
 
-Use the [managed Windows controller](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md#managed-windows-validation)
+Use the [managed Windows controller](https://github.com/lugS0/VIcki/blob/main/docs/playground-mcp.md#managed-windows-validation)
 to build, check and update the disposable copy. It enables
-`six-core/validation` in a separate `target/playground` directory. The
+`vickimod-core/validation` in a separate `target/playground` directory. The
 [normal Core build](sdk-readiness.md#build-and-runtime-gates) omits
 experimental write access. Runtime profile and session checks still apply.
 
-For an offline test of the validation code from the Six Mods root, use
+For an offline test of the validation code from the VIckiMOD root, use
 
 ```powershell
-cargo test --offline --locked --target-dir target/playground -p six-core -p six-playground -p six-sdk --features six-core/validation --lib
+cargo test --offline --locked --target-dir target/playground -p vickimod-core -p vickimod-playground -p vickimod-sdk --features vickimod-core/validation --lib
 ```
 
-Install the Playground DLL as `six_playground.asi` beside the validation
-`six_core.dll`. The executable's parent directory and `validation-7d`
+Install the Playground DLL as `vickimod_playground.asi` beside the validation
+`vickimod_core.dll`. The executable's parent directory and `validation-7d`
 must be siblings. The launcher must set both data variables
-(`LARP_DATA_DIR`, `VODKA_VALIDATION_DATA_DIR`) to that profile's `data`
-folder and both mods variables (`LARP_MODS_DIR`, `VODKA_VALIDATION_MODS_DIR`)
-to its `mods` folder. Set `SIX_CORE_SAVE_PROFILE=7d`, `VODKA_MOD_SAVES=1`
-and `VODKA_EXPERIMENTAL_SAVE_EVENTS=1`. Create an ordinary private
+(`LARP_DATA_DIR`, `VICKI_VALIDATION_DATA_DIR`) to that profile's `data`
+folder and both mods variables (`LARP_MODS_DIR`, `VICKI_VALIDATION_MODS_DIR`)
+to its `mods` folder. Set `VICKIMOD_CORE_SAVE_PROFILE=7d`, `VICKI_MOD_SAVES=1`
+and `VICKI_EXPERIMENTAL_SAVE_EVENTS=1`. Create an ordinary private
 `playground` directory under the profile and generate a fresh 32-digit
-hexadecimal `SIX_PLAYGROUND_SESSION` for each launch.
+hexadecimal `VICKIMOD_PLAYGROUND_SESSION` for each launch.
 
-The [MCP server and CLI](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md)
+The [MCP server and CLI](https://github.com/lugS0/VIcki/blob/main/docs/playground-mcp.md)
 read a snapshot and bounded event history. File I/O runs off the game
 thread. The session ID prevents accidental cross-session commands. Local
 readers can see it, so keep the directory private. The bridge has no
@@ -114,7 +114,7 @@ direct save editor, script interpreter or arbitrary native call interface.
 
 ## Managed validation
 
-Use a disposable profile with backups. Setting `SIX_PLAYGROUND_AUTOMATION=1`
+Use a disposable profile with backups. Setting `VICKIMOD_PLAYGROUND_AUTOMATION=1`
 in a dedicated validation launch allows a trusted local agent to run the
 following named operations **without F11 input**. Anyone able to write
 commands to this directory can request the same operations. The game can

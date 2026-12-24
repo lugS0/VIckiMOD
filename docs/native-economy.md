@@ -1,7 +1,7 @@
 # Native economy validation
 
-On Windows with game build 1.0.2.1, set `SIX_ECONOMY_TRACE=1` to enable
-the **Economy** and **Evidence** tabs in F11 and the Six Core trace. This switch alone
+On Windows with game build 1.0.2.1, set `VICKIMOD_ECONOMY_TRACE=1` to enable
+the **Economy** and **Evidence** tabs in F11 and the VIckiMOD Core trace. This switch alone
 enables observation only. Leave it unset for ordinary play.
 
 Cash and checking writes below require a [validation Core](sdk-readiness.md#build-and-runtime-gates)
@@ -10,8 +10,8 @@ resolve independently of the cash and checking request tables.
 
 ## Economy SDK
 
-Use [six_sdk::economy::Economy](../crates/six-sdk/src/economy.rs) in
-Windows plugins after Six Core loads. The Core v7 table and the existing
+Use [vickimod_sdk::economy::Economy](../crates/vickimod-sdk/src/economy.rs) in
+Windows plugins after VIckiMOD Core loads. The Core v7 table and the existing
 account, loot and cash v1 layouts stay unchanged. The optional payments
 v1 extension supplies single-debit observations. Older plugins can keep
 resolving the original exports separately.
@@ -19,7 +19,7 @@ resolving the original exports separately.
 ```rust
 #[cfg(windows)]
 fn inspect() -> Option<()> {
-    let api = six_sdk::economy::Economy::resolve()?;
+    let api = vickimod_sdk::economy::Economy::resolve()?;
     let view = api.snapshot()?;
     if view.accounts.chequing.balance >= 0 {
         println!("Shared BuckMe {}", view.accounts.chequing.balance);
@@ -47,7 +47,7 @@ Never use a view or a repeated settlement as a payment receipt.
 | Inspect money | `snapshot()?.accounts` | Negative fields are unknown. Cash belongs to the current actor. |
 | Identify loot | `item(id)`, `reference_total(&bag)` | Unknown prices, invalid stacks or overflow return no total. |
 | Carry or sell | `snapshot()?.bag`, `.settlement` | Validation observations only. A repeated read can show the same settlement. |
-| Adjust cash | `cash_quote()`, `request_cash(quote, delta)`, `poll_cash(ticket)` | Restricted validation profile, fresh quote, explicit confirmation and the [cash rules](#optional-cash-api-for-six-plugins) below. |
+| Adjust cash | `cash_quote()`, `request_cash(quote, delta)`, `poll_cash(ticket)` | Restricted validation profile, fresh quote, explicit confirmation and the [cash rules](#optional-cash-api-for-vickimod-plugins) below. |
 | Request a checking payment | `buckme::requests` | The player confirms in Core. The [opt-in agent](playground.md#managed-validation) has a separate request table. |
 | Collect one item at a marker | `loot_spawn::trial` | Playground only. Requires one visibly held bag and separate input. |
 | Place a site or try a temporary pickup | [World loot](world-loot.md) | The native visual requires independent confirmation. |
@@ -56,7 +56,7 @@ Never use a view or a repeated settlement as a payment receipt.
 ## BuckMe payment investigation
 
 Use `Economy::last_debit()` or the optional
-[payments v1 export](../crates/six-sdk/src/payments.rs) during validation.
+[payments v1 export](../crates/vickimod-sdk/src/payments.rs) during validation.
 One observed purchase can subtract funds from two internal stacks. The
 extension returns positive parts in report order and a single transaction
 ID. `Debit::amount()` verifies that they sum to the observed decrease.
@@ -65,9 +65,9 @@ an item or retry a charge based on this evidence.
 
 ```rust
 #[cfg(windows)]
-fn inspect_payment(api: &six_sdk::economy::Economy) -> Option<()> {
+fn inspect_payment(api: &vickimod_sdk::economy::Economy) -> Option<()> {
     let d = api.last_debit()?;
-    if d.method == six_sdk::payments::CHEQUING {
+    if d.method == vickimod_sdk::payments::CHEQUING {
         println!("BuckMe {} deducted {} in {} parts", d.transaction, d.amount()?, d.stacks);
     }
     Some(())
@@ -88,9 +88,9 @@ multiple purchases. It can also represent an NPC sale.
 | Motorcycle registration | The Balsero registration debited 10,150 and 350 in one transaction with reason `0881C14E`. Chequing ended at 483,464. BuckMe displayed **Unknown**. |
 
 The phone recorded the $1 and $5 credits and debits as **Unknown**.
-Six Delivery credited $5 and Six Garage debited $5. Both had matching
+VIckiMOD Delivery credited $5 and VIckiMOD Garage debited $5. Both had matching
 native reports, and checking returned to its starting balance. The phone
-provides the amount notification. Six keeps receipt metadata for SDK
+provides the amount notification. VIckiMOD keeps receipt metadata for SDK
 consumers and the inspector without showing a duplicate popup.
 The reason `0881C14E` also appeared in a named vehicle sale. A reason alone
 cannot establish the merchant. No verified phone target registry has been
@@ -98,7 +98,7 @@ identified. Avoid repurposing a real merchant or replacing the generic label.
 
 ## Checking and phone history
 
-The optional [BuckMe extension](../crates/six-sdk/src/buckme.rs) exposes
+The optional [BuckMe extension](../crates/vickimod-sdk/src/buckme.rs) exposes
 `Economy::last_posting()` and `Economy::bank_trial()`. Use `Posting::delta()`
 for the signed net movement. Keep the actor, transaction and companion ID
 when comparing reports. A repeated snapshot can refer to the same event.
@@ -115,7 +115,7 @@ against the current chapter capacity without creating a transaction.
 ### Local one-dollar trial
 
 Only a disposable [Playground](playground.md) session with the cash validation
-conditions below and `SIX_BUCKME_UNIT_TEST=1` can enable the **BuckMe** tab.
+conditions below and `VICKIMOD_BUCKME_UNIT_TEST=1` can enable the **BuckMe** tab.
 Enable the extra flag only for the child game process. The native 1.0.2.1
 inventory calls and planners are fingerprinted. PengVIn and VISE provided
 reference points for examining the credit path. The debit uses the title's
@@ -150,18 +150,18 @@ while confirmation is pending locks further submissions. An already
 matched trial survives a subsequent autosave in the F11 inspector.
 ### Requesting a checking payment
 
-The [type registry](../crates/six-sdk/src/buckme/types.rs) supplies the name
-and icon metadata for Six receipts. The phone chooses its own presentation. Core
+The [type registry](../crates/vickimod-sdk/src/buckme/types.rs) supplies the name
+and icon metadata for VIckiMOD receipts. The phone chooses its own presentation. Core
 accepts up to 32 immutable, namespaced records per process. Re-registering an
 identical record returns the same label. Zero indicates a conflict, invalid
 fields or a full registry. The label identifies a display type, never a caller.
 Choose a built-in default, storefront, payment or garage glyph.
 
 ```rust
-use six_sdk::buckme::*;
+use vickimod_sdk::buckme::*;
 
 fn delivery(key: u64, actor: u32) -> Option<u64> {
-    let kind = TransactionType::new("six_playground.delivery", "Six Delivery", ICON_PAYMENT)?;
+    let kind = TransactionType::new("vickimod_playground.delivery", "VIckiMOD Delivery", ICON_PAYMENT)?;
     let label = (transaction_types()?.register)(kind);
     let request = Request::new(key, actor, 5, label, "Delivery payment", ICON_PAYMENT)?;
     let token = (requests()?.request)(request);
@@ -172,8 +172,8 @@ fn delivery(key: u64, actor: u32) -> Option<u64> {
 Use a distinct nonzero key for each logical payment under a label. The same
 key and payload yield the original token even after cancellation. Changed
 payloads are rejected. Positive whole dollars credit checking and negative
-amounts debit it. The [request table](../crates/six-sdk/src/buckme/service.rs)
-accepts $1 and, with `SIX_BUCKME_PRESETS=1` in the validation child, $5 and $25.
+amounts debit it. The [request table](../crates/vickimod-sdk/src/buckme/service.rs)
+accepts $1 and, with `VICKIMOD_BUCKME_PRESETS=1` in the validation child, $5 and $25.
 It shares the one-submission limit per direction with the manual shortcuts.
 Core validates the current actor, account capacity, world and native route.
 
@@ -193,8 +193,8 @@ table to read receipts. Both paths share the same payment limits.
 
 ### Adding or removing items
 
-Enable `SIX_LOOT_UNIT_TEST=1` in the validation child. [Loot Lab](../plugins/six-playground/src/collection.rs)
-uses the [optional direct API](../crates/six-sdk/src/loot_spawn/trial.rs).
+Enable `VICKIMOD_LOOT_UNIT_TEST=1` in the validation child. [Loot Lab](../plugins/vickimod-playground/src/collection.rs)
+uses the [optional direct API](../crates/vickimod-sdk/src/loot_spawn/trial.rs).
 Up and Down select an item. Left and Right cycle through +1, +2, +5, +10,
 -1, -2, -5, -10 and the optional +1 station. Enter previews the destination.
 Wait until both quantities appear, release Enter, then press it again within
@@ -227,13 +227,13 @@ The game can save changes to the copied profile.
 
 ## Planning lootable props and filled bags
 
-[Six Interiors](../plugins/six-interiors/src/gameplay.rs) uses authored
+[VIckiMOD Interiors](../plugins/vickimod-interiors/src/gameplay.rs) uses authored
 locations, a looted-slot mask and its own counters. Generated loot anchors
 have `prop_hash = 0`. Reuse a position with `Plan::at_interior` and choose
 an explicit catalog item. A model, a loot configuration and an inventory
 item are separate identities. A cash value cannot select a model or count.
 
-The [loot plan helper](../crates/six-sdk/src/loot_spawn.rs) validates input
+The [loot plan helper](../crates/vickimod-sdk/src/loot_spawn.rs) validates input
 only. No plan submits a native call. A mod can describe one prop, an empty
 bag or a bag with exact contents. It can also copy a confirmed manifest
 with `Plan::from_bag` without copying the original entity or inventory ID.
@@ -244,9 +244,9 @@ The resulting scalar evidence cannot recreate an object. Ownership, pickup,
 inventory attachment and failed-spawn cleanup still require verification.
 
 ```rust
-use six_sdk::{loot::{Stack, WEED}, loot_spawn::Plan, math::Vec3};
-fn prepare(api: &six_sdk::economy::Economy, at: Vec3)
-    -> Result<Plan, six_sdk::loot_spawn::Error> {
+use vickimod_sdk::{loot::{Stack, WEED}, loot_spawn::Plan, math::Vec3};
+fn prepare(api: &vickimod_sdk::economy::Economy, at: Vec3)
+    -> Result<Plan, vickimod_sdk::loot_spawn::Error> {
     let plan = Plan::filled(at, &[
         Stack { item: WEED, count: 10 },
         Stack { item: 0x961EDE90, count: 2 },
@@ -274,13 +274,13 @@ operations without manual confirmation. Property trades and synthetic payouts st
 
 Cash controls require all of the following when the bridge starts.
 
-- Set `SIX_ECONOMY_CASH_TEST=1` in addition to the trace switch.
-- Use `VODKA_EXPERIMENTAL_SAVE_EVENTS=1`, `VODKA_MOD_SAVES=1` and
-  `SIX_CORE_SAVE_PROFILE=7d`.
+- Set `VICKIMOD_ECONOMY_CASH_TEST=1` in addition to the trace switch.
+- Use `VICKI_EXPERIMENTAL_SAVE_EVENTS=1`, `VICKI_MOD_SAVES=1` and
+  `VICKIMOD_CORE_SAVE_PROFILE=7d`.
 - The validation folder must be named `validation-7d` alongside the runtime
-  directory. Both `VODKA_VALIDATION_DATA_DIR` and `LARP_DATA_DIR` must resolve
+  directory. Both `VICKI_VALIDATION_DATA_DIR` and `LARP_DATA_DIR` must resolve
   to its `data` folder. Both corresponding `MODS_DIR` variables and the
-  loaded `six_core.dll` must resolve to its `mods` folder. No redirected
+  loaded `vickimod_core.dll` must resolve to its `mods` folder. No redirected
   directories. Check the launcher's Play plan before starting.
 
 1. In free roam, compare **Cash** with the character's HUD. Use F11 and
@@ -341,8 +341,8 @@ trace keeps separate samples for each character.
 
 ## Read-only account API
 
-The optional [accounts interface](../crates/six-sdk/src/accounts.rs)
-exports `six_core_accounts_v1` without changing the existing v7 tables.
+The optional [accounts interface](../crates/vickimod-sdk/src/accounts.rs)
+exports `vickimod_core_accounts_v1` without changing the existing v7 tables.
 A first read requests game-thread samples even with diagnostics off.
 Poll on later ticks. Reads use cached data and do not enable cash testing,
 inventory observers or F11. No game pointers are returned.
@@ -350,7 +350,7 @@ inventory observers or F11. No game pointers are returned.
 ```rust
 #[cfg(windows)]
 fn chequing_balance() -> Option<i64> {
-    let api = six_sdk::accounts::resolve()?;
+    let api = vickimod_sdk::accounts::resolve()?;
     let sample = (api.read)();
     (sample.inventory != 0 && sample.chequing.balance >= 0)
         .then_some(sample.chequing.balance)
@@ -369,7 +369,7 @@ fn chequing_balance() -> Option<i64> {
 
 ## Loot and settlement API
 
-On Windows, Six Core reads a localized item table and a separate value table
+On Windows, VIckiMOD Core reads a localized item table and a separate value table
 from the installed 1.0.2.1 `data.rpf` on its watcher thread. Set
 `LARP_GAME_DIR` or use the launcher's configured game directory. An explicit
 `LARP_GAME_LANGUAGE` takes priority over the launcher setting. Auto and
@@ -378,7 +378,7 @@ the corresponding names or values unavailable. The catalog does not write
 any files. In F11, **Loot** lists the catalog and **Evidence** shows live
 observations. Use Up/Down to page.
 
-Resolve [the SDK interface](../crates/six-sdk/src/loot.rs) separately from
+Resolve [the SDK interface](../crates/vickimod-sdk/src/loot.rs) separately from
 the existing Core v7 tables. Catalog access works independently of F11.
 The live bag and payment observations are experimental. Use the isolated
 validation configuration described above for inventory reports.
@@ -386,7 +386,7 @@ validation configuration described above for inventory reports.
 ```rust
 #[cfg(windows)]
 fn carried_items() -> Option<Vec<(u32, i64)>> {
-    let api = six_sdk::loot::resolve()?;
+    let api = vickimod_sdk::loot::resolve()?;
     let bag = (api.carried)();
     Some(bag.contents()?.iter().map(|s| (s.item, s.count)).collect())
 }
@@ -394,7 +394,7 @@ fn carried_items() -> Option<Vec<(u32, i64)>> {
 
 - `(api.at)(index)` enumerates 47 entries starting at zero. A zero ID
   means unavailable or end. Retry later if Core is still starting.
-  `(api.lookup)(id)` returns a copy with the localized label, a broad Six
+  `(api.lookup)(id)` returns a copy with the localized label, a broad VIckiMOD
   category and a reference value. Use IDs for identity. Different items
   can share a label. A negative reference means unknown.
 - `(api.carried)()` requires one recognized bag and a confirmed actor.
@@ -459,9 +459,9 @@ The app displayed one Yasmani credit. Earlier, a 3,650 store debit
 used two currency stacks and appeared as one Prestige Firearms entry.
 These observations do not establish how to create a named history entry.
 
-## Optional cash API for Six plugins
+## Optional cash API for VIckiMOD plugins
 
-[The SDK](../crates/six-sdk/src/cash.rs) resolves `six_core_cash_v1`
+[The SDK](../crates/vickimod-sdk/src/cash.rs) resolves `vickimod_core_cash_v1`
 separately so plugins using the original Core ABI need no rebuild.
 This experimental service is available for requests only in the isolated
 validation setup with the Economy tab active and a verified wallet.
@@ -471,8 +471,8 @@ confirmation in the foreground and submits at most one native request.
 
 ```rust
 #[cfg(windows)]
-fn request_debit(actor: six_sdk::state::OwnerId, cost: i64) -> Option<u64> {
-    let api = six_sdk::cash::resolve()?;
+fn request_debit(actor: vickimod_sdk::state::OwnerId, cost: i64) -> Option<u64> {
+    let api = vickimod_sdk::cash::resolve()?;
     let quote = (api.quote)();
     if cost <= 0 || quote.actor != actor as u32 { return None; }
     let delta = cost.checked_neg()?;
@@ -499,8 +499,8 @@ fn request_debit(actor: six_sdk::state::OwnerId, cost: i64) -> Option<u64> {
 ## Tracing loot creation and payments
 
 In the isolated validation profile, the existing two inventory observers
-run first. Nineteen [script observers](../crates/six-core/src/economy/events/routes.rs)
-check hashes, offsets and entry fingerprints. Four [lower-level observers](../crates/six-core/src/economy/events/paths.rs)
+run first. Nineteen [script observers](../crates/vickimod-core/src/economy/events/routes.rs)
+check hashes, offsets and entry fingerprints. Four [lower-level observers](../crates/vickimod-core/src/economy/events/paths.rs)
 check collection metadata, submission, lootable registration and the
 nested application of entity flags. A failed check skips its group and
 leaves earlier groups usable. Normal play does not enable these groups.
@@ -526,7 +526,7 @@ addresses, object handles or request buffers are saved by these observers.
 
 ## Reading the log
 
-See `six_mods/logs/six_core.log` next to the loaded DLL. `native_economy`
+See `vickimod/logs/vickimod_core.log` next to the loaded DLL. `native_economy`
 records changed samples and a 30-second heartbeat. `utc_ms` is Unix time in
 milliseconds. `native_cash_test` records arming, cancellation, requests and
 observed results. A half-second sample interval can miss short transitions.
@@ -561,7 +561,7 @@ loot classifications and sale values.
 
 ## Offline checks
 
-The [reader](../crates/six-core/src/economy.rs) verifies the hashes and
+The [reader](../crates/vickimod-core/src/economy.rs) verifies the hashes and
 locations of ten queries, nineteen script handlers and the transaction metadata handler. It checks
 two inventory manager references and the entry bytes of private 1.0.2.1
 helpers. The title thread resolves the player inventory and
@@ -570,7 +570,7 @@ route before using the game's add or remove operation. The inspector only
 accepts the exact requested change with the other observed quantities and
 limits unchanged. It never writes a balance address.
 
-Run `cargo test --locked -p six-core --lib economy` for synthetic checks.
+Run `cargo test --locked -p vickimod-core --lib economy` for synthetic checks.
 With a local `../GTA6.Xbox.v1.0.2.1/game_scarlett_master.exe`, add
 `-- --include-ignored` to verify the image signatures and constants.
 Offline tests do not execute title functions or establish their live effects.

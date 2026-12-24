@@ -1,6 +1,6 @@
 # Versioning and releases
 
-Six Mods has its own version. The source of truth is `workspace.package.version` in [Cargo.toml](../Cargo.toml). The game build, Six core ABI and Six VODKA version describe compatibility and can change independently.
+VIckiMOD has its own version. The source of truth is `workspace.package.version` in [Cargo.toml](../Cargo.toml). The game build, VIckiMOD Core ABI and VIcki version describe compatibility and can change independently.
 
 ## Prepare
 
@@ -26,27 +26,27 @@ On Windows the public build checks the combined ZIP byte for byte against
 the fresh build before running its tools. In a temporary folder it checks
 both native tool entry points, prepares Core alone, verifies the installed
 files and confirms a second setup refuses to overwrite them. The
-[save handoff test](../crates/six-core/tests/save_events.rs) loads the
+[save handoff test](../crates/vickimod-core/tests/save_events.rs) loads the
 packaged Core, Interiors and Properties with synthetic host callbacks.
 Draft review and download verification never run binaries from a download.
 
-With a sibling Six VODKA checkout, run the
-[launcher preview tests](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/mod-manifest.md#test-an-unsigned-six-mods-preview)
+With a sibling VIcki checkout, run the
+[launcher preview tests](https://github.com/lugS0/VIcki/blob/main/docs/mod-manifest.md#test-an-unsigned-vickimod-preview)
 against the same folder. Before publishing, check the actual signed
 release separately. Preview results do not cover in-game rendering,
 real game saves or co-op sessions.
 
 ## Release assets
 
-All packages use the same Six Mods version and target the same game build. Download Core once per release. Every plugin lists `core` in `requires`. Use matching versions even if an older plugin seems to work.
+All packages use the same VIckiMOD version and target the same game build. Download Core once per release. Every plugin lists `core` in `requires`. Use matching versions even if an older plugin seems to work.
 
 | Files | Purpose |
 | --- | --- |
-| `six-core-win64.zip` | Shared DLL, data, example settings, notices, setup script and guide |
-| `six-<plugin>-win64.zip` | One optional ASI per ZIP, its license and any dedicated tools |
-| `six-mods-index.json` and `.sig` | Signed list of components, dependencies, file sizes and SHA-256 digests, including the combined ZIP and launcher manifest |
-| `six-mods-win64.zip` | Compatibility download for the current launcher and complete manual installations |
-| `vodka-mod.json` and `.sig` | Schema 1 launcher recipe for Core, Vehicles and Interiors |
+| `vickimod-core-win64.zip` | Shared DLL, data, example settings, notices, setup script and guide |
+| `vickimod-<plugin>-win64.zip` | One optional ASI per ZIP, its license and any dedicated tools |
+| `vickimod-index.json` and `.sig` | Signed list of components, dependencies, file sizes and SHA-256 digests, including the combined ZIP and launcher manifest |
+| `vickimod-win64.zip` | Compatibility download for the current launcher and complete manual installations |
+| `vicki-mod.json` and `.sig` | Schema 1 launcher recipe for Core, Vehicles and Interiors |
 | `SHA256SUMS.txt` | Checksums for the eleven ZIPs and both unsigned JSON documents |
 
 Each individual archive includes `checksums/<id>.txt`. Extracting any combination of packages into a new folder produces no overlapping paths. The combined ZIP contains the same built files, with its own inventory. Vehicle assets, game files, generated catalogs and private distributions stay outside the release.
@@ -55,7 +55,7 @@ The launcher compares individual ZIP hashes across releases. The public build us
 
 ## Verify downloads
 
-For manual installation, get `six-mods-index.json`, `six-mods-index.json.sig`, Core and the plugin ZIPs you want from one release. From a trusted checkout of this project, verify the index with the pinned publisher key and check the selected ZIPs. For example, to check Core, GPS and Vehicles for version 0.1.0, run
+For manual installation, get `vickimod-index.json`, `vickimod-index.json.sig`, Core and the plugin ZIPs you want from one release. From a trusted checkout of this project, verify the index with the pinned publisher key and check the selected ZIPs. For example, to check Core, GPS and Vehicles for version 0.1.0, run
 
 ```powershell
 python -I -B scripts/finalize_release.py verify .\downloads 0.1.0 gps vehicles
@@ -69,7 +69,7 @@ Use the release's actual version without `v`. The verifier always checks Core. I
 
 ```powershell
 $tag = python -I -B -c "import tomllib; print('v' + tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])"
-git tag -s $tag -m "Six Mods $tag"
+git tag -s $tag -m "VIckiMOD $tag"
 git verify-tag $tag
 ```
 
@@ -96,7 +96,7 @@ Only when ready to make the draft public, run
 python -I -B scripts/finalize_release.py publish $tag --sums-sha256 $pin
 ```
 
-The command repeats review, then requests SSH signatures through the local agent. The index uses `six-mods-index-v1` and the launcher uses `six-vodka-mod-v1`. It uploads only missing signatures, then retrieves and verifies the entire signed set again before publishing the same draft by ID. Beta and RC builds remain prereleases and stay out of Latest. After a partial upload, rerun review first. A valid signature is reused. Changed or invalid assets stop publication. After publication, verify the downloads and run the [installation checks](installation.md).
+The command repeats review, then requests SSH signatures through the local agent. The index uses `vickimod-index-v1` and the launcher uses `vicki-mod-v1`. It uploads only missing signatures, then retrieves and verifies the entire signed set again before publishing the same draft by ID. Beta and RC builds remain prereleases and stay out of Latest. After a partial upload, rerun review first. A valid signature is reused. Changed or invalid assets stop publication. After publication, verify the downloads and run the [installation checks](installation.md).
 
 ## Launcher manifest and optional signing
 
@@ -104,14 +104,14 @@ The combined manifest pins the exact ZIP and all four tool digests. For an older
 
 ## Interior catalog compatibility
 
-Test [catalog reuse and generation](installation.md#install-six-interiors-with-the-launcher) separately. Catalog schema 1 targets game build 1.0.2.1. The launcher selects `tools/six-catalog.exe` on Windows x64 or `tools/six-catalog` on Linux x64. Both executables include the reviewed placement corrections. Generated data stays local.
+Test [catalog reuse and generation](installation.md#install-vickimod-interiors-with-the-launcher) separately. Catalog schema 1 targets game build 1.0.2.1. The launcher selects `tools/vickimod-catalog.exe` on Windows x64 or `tools/vickimod-catalog` on Linux x64. Both executables include the reviewed placement corrections. Generated data stays local.
 
 For a scanner or placement correction change, [compare the output](building.md#compare-the-native-and-reference-generators) before signing. A compatible signed build can change the release version, ZIP digest and four tool digests. Changes to destinations, inputs or commands require a launcher recipe update.
 
 ## Vehicle data compatibility
 
-The public build runs independently of Real Car Logos. A first full import needs the [original v1.7 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) and stock game files. The pack supplies differences against specific resources. The [offline importer](../plugins/six-vehicles/src/assets/offline.rs) reconstructs model bodies and saves some stock metadata alongside the changed files. Keep these inputs and outputs on the player's machine, out of Git, CI caches and release artifacts.
+The public build runs independently of Real Car Logos. A first full import needs the [original v1.7 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) and stock game files. The pack supplies differences against specific resources. The [offline importer](../plugins/vickimod-vehicles/src/assets/offline.rs) reconstructs model bodies and saves some stock metadata alongside the changed files. Keep these inputs and outputs on the player's machine, out of Git, CI caches and release artifacts.
 
-For ordinary Six Mods updates, test [reuse of an existing import](installation.md#reuse-a-vehicle-import-on-update). For a new pack version, review the upstream [credits](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/paquet/CREDITS.txt), validate the new resources and model list locally and update the ZIP and pack checksums, importer checks and private packer fixtures together. Record any required reimport in the changelog.
+For ordinary VIckiMOD updates, test [reuse of an existing import](installation.md#reuse-a-vehicle-import-on-update). For a new pack version, review the upstream [credits](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/paquet/CREDITS.txt), validate the new resources and model list locally and update the ZIP and pack checksums, importer checks and private packer fixtures together. Record any required reimport in the changelog.
 
-[Back to Six Mods](../README.md)
+[Back to VIckiMOD](../README.md)

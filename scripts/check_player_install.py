@@ -12,7 +12,7 @@ def save_handoff(repo, root, package):
     # The existing Windows harness looks beside its deps directory. Give
     # it only the packaged binaries, never the developer target's DLLs.
     result = subprocess.run([
-        "cargo", "test", "--locked", "-p", "six-core", "--test", "save_events",
+        "cargo", "test", "--locked", "-p", "vickimod-core", "--test", "save_events",
         "--no-run", "--message-format=json",
     ], cwd=repo, check=True, stdout=subprocess.PIPE, timeout=900)
     artifacts = (json.loads(line) for line in result.stdout.splitlines())
@@ -23,7 +23,7 @@ def save_handoff(repo, root, package):
     deps.mkdir()
     harness = deps / Path(exe).name
     shutil.copyfile(exe, harness)
-    for name in ("mods/six_core.dll", "optional/six_interiors.asi", "optional/six_properties.asi"):
+    for name in ("mods/vickimod_core.dll", "optional/vickimod_interiors.asi", "optional/vickimod_properties.asi"):
         shutil.copyfile(package / name, root / Path(name).with_suffix(".dll").name)
     test = subprocess.run([harness, "--ignored", "--exact", "native_handoff"],
                           cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
@@ -33,7 +33,7 @@ def save_handoff(repo, root, package):
 
 def check(repo, files):
     """Called by build_public only after matching the ZIP to fresh compiler outputs."""
-    with tempfile.TemporaryDirectory(dir=repo / "target", prefix="Six install ") as temp:
+    with tempfile.TemporaryDirectory(dir=repo / "target", prefix="VIckiMOD install ") as temp:
         root = Path(temp)
         package = root / "package"
         for name, data in files.items():
@@ -41,8 +41,8 @@ def check(repo, files):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
         for tool, arg, code, usage in (
-            ("six-catalog.exe", "--help", 0, b"six-catalog generate"),
-            ("six-logos.exe", "--offline", 1, b"usage: six-logos --offline"),
+            ("vickimod-catalog.exe", "--help", 0, b"vickimod-catalog generate"),
+            ("vickimod-logos.exe", "--offline", 1, b"usage: vickimod-logos --offline"),
         ):
             run = subprocess.run([package / "tools" / tool, arg], cwd=root,
                                  capture_output=True, timeout=15)

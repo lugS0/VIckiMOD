@@ -1,19 +1,19 @@
 # Named prop sites
 
-Use [Six SDK components](../crates/six-sdk/src/entities/components.rs) to
+Use [VIckiMOD SDK components](../crates/vickimod-sdk/src/entities/components.rs) to
 describe a group of registered props and attach access, payment and loot
 rules to their persistent names. The plugin chooses which models it trusts,
 where the group belongs and how players interact with it. The JSON cannot
 run code or request a payment by itself.
 
-The [Workshop example](../examples/six-workshop/) builds a standalone
+The [Workshop example](../examples/vickimod-workshop/) builds a standalone
 plugin from a one-site scene. You can test planning and settlement
 offline. Live props, charges and bag claims require a
 [validation Core](sdk-readiness.md#build-and-runtime-gates).
 
 ## Define a scene
 
-[Playground's world.json](../plugins/six-playground/world.json) contains
+[Playground's world.json](../plugins/vickimod-playground/world.json) contains
 three examples. Playground embeds this fixture at build time. Mods can
 pass their own JSON bytes to `compile` when loading a world. The MCP
 interface accepts only the three pinned names.
@@ -65,7 +65,7 @@ Compilation validates the entire scene before returning any placements.
 | `radius` | Interaction distance in metres, greater than 0 and at most 8 |
 | `respawn_ms` | Optional prop cooldown, 0 through 86,400,000 ms. Omitting it makes prop consumption permanent |
 | `label` | 1–48 bytes of plain ASCII letters, digits, spaces or simple punctuation. No markup, leading or trailing spaces |
-| `loot` | Optional nonempty array of unique numeric `item` IDs and positive integer `count` values. Use [supported item IDs](../crates/six-sdk/src/loot_spawn/trial.rs) and at most 12 total units |
+| `loot` | Optional nonempty array of unique numeric `item` IDs and positive integer `count` values. Use [supported item IDs](../crates/vickimod-sdk/src/loot_spawn/trial.rs) and at most 12 total units |
 
 The SDK derives each key from its name. Treat names as stable across
 versions. Use one plugin namespace per scene with [WorldStream](entities.md)
@@ -107,7 +107,7 @@ owner even when the checking account is shared. Treat `Locked` and
 3. Recheck the same live serial, actor and range before requesting
    confirmation with `checkout.submit(purchase.id())`. Cancel an abandoned
    preview with `checkout.cancel`. Poll submitted orders on the same
-   [Checkout](../crates/six-sdk/src/payments.rs). Never automate approval.
+   [Checkout](../crates/vickimod-sdk/src/payments.rs). Never automate approval.
 4. Call `site.settle(&mut state, purchase, &mut checkout)` under the save
    lock. A matching single-use settlement grants ownership. A confirmed
    cancellation or rejection unlocks the offer. A balance change, an old

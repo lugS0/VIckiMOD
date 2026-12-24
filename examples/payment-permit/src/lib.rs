@@ -2,7 +2,7 @@
 mod host;
 
 use serde::{Deserialize, Serialize};
-use six_sdk::{
+use vickimod_sdk::{
     buckme::{ICON_GARAGE, Request},
     math::Vec3,
     payments::{Checkout, Method, OrderId, Status},

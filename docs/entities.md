@@ -4,7 +4,7 @@ For JSON scenes with per-character access, purchases and a one-shot
 bag, see [Named prop sites](entity-components.md).
 
 Use the [native asset provider](native-archetypes.md) to register a prop model.
-Use Six Core's separate `six_core_entities_v1` service to create physical
+Use VIckiMOD Core's separate `vickimod_core_entities_v1` service to create physical
 instances. The first adapter requires a [validation Core](sdk-readiness.md#build-and-runtime-gates)
 in a managed Windows profile on the tested game version. It can create the stock test crate and registered
 prop models. It does not manage vehicles, pedestrians or arbitrary world
@@ -19,7 +19,7 @@ Eight keyed slots are shared across plugins. The original object service
 has a separate slot.
 
 ```rust
-use six_sdk::{entities::{Entity, Placement, nearest}, math::Vec3, native_objects};
+use vickimod_sdk::{entities::{Entity, Placement, nearest}, math::Vec3, native_objects};
 use std::time::Duration;
 
 const OWNER: u64 = 0x676172616765;
@@ -54,7 +54,7 @@ Use the selected key to choose a label and action. Pass the verified
 position to `world::Station` and call `interact_with` only on the selected
 station. Clear the old station when the winner changes or input becomes
 unavailable. Distance ties favor the lower key. A radius of zero disables
-interaction. [Playground's example](../plugins/six-playground/src/entities.rs)
+interaction. [Playground's example](../plugins/vickimod-playground/src/entities.rs)
 binds two case models to separate inspection counters.
 
 ## Save and restore
@@ -93,7 +93,7 @@ eligible ones, including consumed props whose cooldowns have finished.
 The plugin still owns the interaction and any rewards.
 
 ```rust
-use six_sdk::{entities::{WorldStream, Placement, nearest}, math::Vec3, native_objects};
+use vickimod_sdk::{entities::{WorldStream, Placement, nearest}, math::Vec3, native_objects};
 use std::time::Duration;
 
 fn load(plans: Vec<Placement>) -> Option<WorldStream> {

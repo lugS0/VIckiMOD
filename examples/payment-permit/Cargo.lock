@@ -144,26 +144,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
-name = "six-permit"
-version = "0.1.0"
-dependencies = [
- "serde",
- "six-sdk",
- "vodka-mod-api",
-]
-
-[[package]]
-name = "six-sdk"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "serde_json",
- "thiserror",
- "windows-sys",
-]
-
-[[package]]
 name = "syn"
 version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -201,9 +181,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
-name = "vodka-mod-api"
+name = "vicki-mod-api"
 version = "0.1.0"
-source = "git+https://github.com/lugS0/six-vodka.git?rev=bfc4a30a33be3ca5cde66ddd679c055275373c7b#bfc4a30a33be3ca5cde66ddd679c055275373c7b"
+
+[[package]]
+name = "vickimod-permit"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "vicki-mod-api",
+ "vickimod-sdk",
+]
+
+[[package]]
+name = "vickimod-sdk"
+version = "0.1.0-rc.1"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "windows-sys",
+]
 
 [[package]]
 name = "windows-link"

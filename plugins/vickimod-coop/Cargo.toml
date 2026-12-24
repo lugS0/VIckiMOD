@@ -1,0 +1,21 @@
+[package]
+name = "vickimod-coop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vickimod_coop"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vickimod-sdk.workspace = true
+blake3.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true
