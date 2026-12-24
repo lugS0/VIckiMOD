@@ -3,7 +3,10 @@
 //! `WantedSet`, `CLEAR_PLAYER_WANTED_LEVEL`, `ClockSet`, and ad-hoc native probes
 //! on the title's own update thread.
 
+mod ground;
 pub(crate) mod indicators;
+pub(crate) mod interaction;
+mod playground;
 pub(crate) mod prompts;
 mod waypoint;
 use std::collections::{BTreeMap, VecDeque};
@@ -641,6 +644,15 @@ use six_sdk::loot_spawn::trial::LOOT_TRIAL_CHANNEL;
 const PERMIT_CHANNEL: u32 = 0xec00_0011;
 
 fn pickup_conflict(ui: &UiBridgeState, channel: u32) -> bool {
+    if interaction::enabled()
+        && interaction::CHANNELS.contains(&channel)
+        && ui
+            .channels
+            .get(&channel)
+            .is_some_and(|ch| ch.watched.iter().any(|w| w.action_hash == 0x41ac83d1))
+    {
+        return interaction::selected(ui) != Some(channel);
+    }
     matches!(channel, LOOT_TRIAL_CHANNEL | 0xec00_0007 | PERMIT_CHANNEL)
         && ui.channels.get(&channel).is_some_and(|pickup| {
             pickup.watched.iter().any(|action| {
@@ -981,6 +993,8 @@ fn run_deferred_body() {
         }
         *LIVE_PLAYER_VEHICLE.lock() = pveh;
         waypoint::sample(&addrs, sampled_ped, pveh.in_vehicle);
+        playground::sample(&addrs, pveh.in_vehicle);
+        ground::sample(&addrs, sampled_pos, pveh.in_vehicle);
         if let Some(pos) = sampled_pos {
             crate::features::sample(addrs.base, addrs.image_size, pveh.in_vehicle, pos);
         }
@@ -993,7 +1007,9 @@ fn run_deferred_body() {
         if let Some(line) = crate::economy::loot_spawn::world::take_log() {
             crate::host::with_host(|h| h.log(2, &line));
         }
-        if let Some(line) = prompts::sample(cur_seq) {
+        if !interaction::enabled()
+            && let Some(line) = prompts::sample(cur_seq)
+        {
             crate::host::with_host(|h| h.log(2, &line));
         }
         run_per_frame_ui_and_input(&addrs);
@@ -1284,6 +1300,7 @@ fn run_vehicle_spawn_tick(addrs: &CachedBridgeAddrs) {
         }) => {
             place_vehicle_pose(addrs, entity_id, job.pos, job.heading_deg);
             if frames_left <= 1 {
+                playground::spawned(addrs, &job, entity_id);
                 push_spawn_result(job.tag, Ok(entity_id));
             } else {
                 *active = Some(VehicleSpawnPhase::SettlingPose {
@@ -1334,7 +1351,7 @@ fn place_vehicle_pose(addrs: &CachedBridgeAddrs, entity_id: u32, pos: Vec3, head
 }
 
 fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
-    let (watched_union, indicators_snap) = {
+    let (watched_union, indicators_snap, owner) = {
         let ui = UI_STATE.lock();
         let mut merged: Vec<(u32, bool, bool)> = Vec::new();
         for (&id, ch) in &ui.channels {
@@ -1360,7 +1377,13 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
             }
         }
 
-        (merged, indicators::frame(&ui))
+        (
+            merged,
+            indicators::frame(&ui),
+            interaction::enabled()
+                .then(|| interaction::owner(&ui))
+                .flatten(),
+        )
     };
 
     // 1. Poll watched PAD::* actions (and suppress vanilla actions when prompted).
@@ -1387,7 +1410,11 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
         let permit = pickup_conflict(&ui, PERMIT_CHANNEL);
         for (&id, ch) in &mut ui.channels {
             for &(hash, now_pressed, jp, jr) in &updates {
-                if prompts::owns(id, hash) {
+                if (interaction::enabled()
+                    && interaction::CHANNELS.contains(&id)
+                    && hash == 0x41ac83d1)
+                    || prompts::owns(id, hash)
+                {
                     continue;
                 }
                 if let Some(entry) = ch.watched.iter_mut().find(|w| w.action_hash == hash) {
@@ -1402,7 +1429,10 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
         }
     }
 
-    indicators::draw(addrs.project_fn, &indicators_snap);
+    let displayed = indicators::draw(addrs.project_fn, &indicators_snap);
+    if interaction::enabled() {
+        interaction::route(&mut UI_STATE.lock(), owner.filter(|_| displayed));
+    }
 }
 
 #[cfg(test)]

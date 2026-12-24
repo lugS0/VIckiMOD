@@ -32,6 +32,8 @@ struct Saved {
     site: Option<Site>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     physical: Option<persistent::Placement>,
+    #[serde(default, skip_serializing_if = "persistent::extras_empty")]
+    extra_sites: persistent::Extras,
     #[serde(default, skip_serializing_if = "Collection::idle")]
     collection: Collection,
 }
@@ -47,7 +49,7 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
         return false;
     };
     if !value.permits.valid()
-        || value.physical.as_ref().is_some_and(|s| !s.valid())
+        || !value.placements_valid()
         || value.site.as_ref().is_some_and(|v| !v.valid())
         || (!value.collection.idle() && value.site.is_none())
     {
@@ -311,7 +313,8 @@ fn approach_point(player: Vec3, point: Vec3) -> Option<Vec3> {
 #[derive(Default)]
 pub(super) struct Lab {
     physical: Option<physical::Object>,
-    materialize: bool,
+    selected_site: usize,
+    materialize: [bool; persistent::SLOTS],
     stationary: Option<(u8, Vec3, Instant)>,
     temporary: Option<Temporary>,
     minute: Option<u64>,
@@ -366,7 +369,8 @@ impl Lab {
             return None;
         }
         match site {
-            PhysicalSite => Some(saved.physical.as_ref()?.plan.position),
+            DemoVehicle => None,
+            PhysicalSite => Some(saved.placement(self.selected_site)?.plan.position),
             LootPlan => Some(
                 self.temporary
                     .as_ref()
@@ -591,7 +595,8 @@ impl Lab {
         }
         let restored = RESTORED.swap(false, AcqRel);
         if restored {
-            self.materialize = true;
+            self.selected_site = 0;
+            self.materialize.fill(true);
             self.detach_physical(api);
             self.loaded = true
         }
@@ -613,8 +618,10 @@ impl Lab {
             let mut saved = SAVED.lock();
             // Track departures and cooldowns even while moving, in a
             // vehicle or busy. Only spawning requires stable free roam.
-            if let Some(placement) = &saved.physical {
-                self.materialize |= placement.rearm(frame.map(|p| p.position), minute);
+            for (i, armed) in self.materialize.iter_mut().enumerate() {
+                if let Some(placement) = saved.placement(i) {
+                    *armed |= placement.rearm(frame.map(|p| p.position), minute);
+                }
             }
             let Saved {
                 site, collection, ..

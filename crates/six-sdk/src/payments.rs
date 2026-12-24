@@ -120,6 +120,22 @@ pub struct Proof {
     pub after: i64,
 }
 
+/// Intent tied to the original order. A compensating credit is never a reward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Purchase,
+    Reward,
+    Refund { purchase: OrderId },
+}
+
+/// Historical evidence only. Use Checkout::take_settlement for one-time delivery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub order: OrderId,
+    pub operation: Operation,
+    pub proof: Proof,
+}
+
 struct Order {
     method: Method,
     request: buckme::Request,
@@ -171,6 +187,22 @@ impl Checkout {
             cash,
             orders: BTreeMap::new(),
         })
+    }
+
+    /// Prepare a debit only. The request must already carry a negative delta.
+    pub fn purchase(&mut self, method: Method, request: buckme::Request) -> Option<OrderId> {
+        if request.delta >= 0 {
+            return None;
+        }
+        self.prepare(method, request)
+    }
+
+    /// Prepare a credit only. Use refund for a linked purchase reversal.
+    pub fn reward(&mut self, method: Method, request: buckme::Request) -> Option<OrderId> {
+        if request.delta <= 0 {
+            return None;
+        }
+        self.prepare(method, request)
     }
 
     /// Preview a signed amount. Debits are negative, rewards are positive.
@@ -274,9 +306,32 @@ impl Checkout {
         self.orders.get(&id).map(|o| o.status)
     }
 
+    /// Correlate the currently pending confirmation with the provider.
+    /// A ticket only identifies the request. Never deliver without settlement.
+    pub fn pending_ticket(&self, id: OrderId) -> Option<u64> {
+        let order = self.orders.get(&id)?;
+        (order.status == Status::Pending && order.token != 0).then_some(order.token)
+    }
+
     /// Diagnostic copy only. Repeated reads cannot consume a purchase.
     pub fn proof(&self, id: OrderId) -> Option<Proof> {
         self.orders.get(&id)?.proof
+    }
+
+    /// Read a verified receipt, including the original order for a refund.
+    /// A historical receipt grants no new claim, including after a world change.
+    pub fn receipt(&self, id: OrderId) -> Option<Receipt> {
+        let order = self.orders.get(&id)?;
+        let operation = match order.original {
+            Some(purchase) => Operation::Refund { purchase },
+            None if order.request.delta < 0 => Operation::Purchase,
+            None => Operation::Reward,
+        };
+        Some(Receipt {
+            order: id,
+            operation,
+            proof: order.proof?,
+        })
     }
 
     /// Queue Core's confirmation once. A ticket alone cannot deliver goods.
@@ -584,6 +639,29 @@ mod tests {
         r
     }
     #[test]
+    fn intent_and_ticket_are_separate_from_settlement() {
+        let mut c = checkout();
+        let charge = buy(1);
+        let mut reward = charge;
+        reward.delta = 5;
+        assert_eq!(c.purchase(Method::Checking, reward), None);
+        assert_eq!(c.reward(Method::Checking, charge), None);
+        let id = c.reward(Method::Checking, reward).unwrap();
+        assert_eq!(c.pending_ticket(id), None);
+        assert_eq!(c.submit(id), Some(Status::Pending));
+        assert_eq!(c.pending_ticket(id), Some(BANK.get().token));
+        assert!(c.receipt(id).is_none());
+        BANK.set(paid());
+        assert_eq!(c.poll(id), Some(Status::Matched));
+        assert_eq!(c.pending_ticket(id), None);
+        let receipt = c.receipt(id).unwrap();
+        assert_eq!(receipt.operation, Operation::Reward);
+        assert_eq!(c.take_settlement(id), Some(receipt.proof));
+        assert_eq!(c.receipt(id), Some(receipt));
+        assert_eq!(c.take_settlement(id), None);
+        assert_eq!(c.refund(id, 2), None);
+    }
+    #[test]
     fn checking_claims_once_and_never_reissues() {
         let mut c = checkout();
         let id = c.prepare(Method::Checking, buy(1)).unwrap();
@@ -608,7 +686,7 @@ mod tests {
     #[test]
     fn refund_reserves_original_and_requires_separate_proof() {
         let mut c = checkout();
-        let id = c.prepare(Method::Checking, buy(1)).unwrap();
+        let id = c.purchase(Method::Checking, buy(1)).unwrap();
         c.submit(id);
         BANK.set(paid());
         assert_eq!(c.poll(id), Some(Status::Matched));
@@ -629,6 +707,11 @@ mod tests {
         BANK.set(r);
         assert_eq!(c.poll(f), Some(Status::Matched));
         assert_eq!(c.status(id), Some(Status::Refunded(f)));
+        assert_eq!(c.receipt(id).unwrap().operation, Operation::Purchase);
+        assert_eq!(
+            c.receipt(f).unwrap().operation,
+            Operation::Refund { purchase: id }
+        );
         assert!(c.take_settlement(f).is_none() && c.take_settlement(id).is_none());
         assert_eq!(CALLS.get(), 2);
     }

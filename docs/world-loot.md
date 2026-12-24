@@ -245,10 +245,19 @@ a 24-second timeout can withdraw the object.
 ## Persistent physical sites and whole bags
 
 The previous commands create temporary objects. Managed Playground also
-provides one optional physical placement per game save, separate from the
-ordinary site. Use `keepbag` or `keepprop` to place it. The in-memory plan
-joins the next game save through the existing save component. No action
-forces a save. Old components without the new field still load.
+provides four optional physical placements per game save, separate from the
+ordinary site. Select an idle slot with `site1` through `site4`, then use
+`keepprop` for a loose pickup, `keepbag` for three Weed and two Marked Bills
+or `keepjewels` for one of each of three jewelry items. The jewelry recipe
+still needs in-game verification. Changes join the next game save. An old
+single placement becomes slot 1 with its cooldown and lock intact.
+
+Each placement needs more than 12 metres of separation. There is one live
+native pickup at a time. Withdraw it before switching slots. Automatic
+respawn can select a nearby site in any slot. Check `physical.selected`
+and `physical.site` before acting. The four entries in `physical.sites`
+retain their independent positions, recipes and cooldowns. Forgetting one
+placement leaves the others in their original slots.
 
 Use `keeppropa` or `keeppropb` to restrict a new loose pickup to an
 equipped position. These variants prefer an existing Weed or Marked
@@ -285,7 +294,7 @@ and press loot again within five seconds to request pickup, or use
 Core checks the actual object and its game-selected carry configuration.
 Once control passes to the game, explicit and timed deletion are disabled.
 A carry animation or a vanished prop cannot prove an award. Wait for the
-same object and inventory, the player as carrier, the exact five units
+same object and inventory, the player as carrier, the exact recipe counts
 under the equipped bag and an empty detached inventory on repeat reads.
 The ground model selector and equipped item can differ. The equipped
 slot, container item, owner and child identities must stay consistent

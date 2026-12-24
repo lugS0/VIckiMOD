@@ -19,7 +19,8 @@ impl Play {
         if self.sites.physical_active()
             && !matches!(
                 act,
-                Action::Inspectprop
+                Action::Focus
+                    | Action::Inspectprop
                     | Action::Takebag
                     | Action::Collectprop
                     | Action::Lookleft
@@ -39,12 +40,33 @@ impl Play {
             return self.sites.remove_test(self.api);
         }
         if self.busy()
-            || !experiments::safe(f)
+            || !experiments::safe(if matches!(act, Action::Exitvehicle) {
+                Frame { vehicle: None, ..f }
+            } else {
+                f
+            })
             || self.observer.as_ref().and_then(|s| s.read()).is_none()
         {
             return "Wait for idle outdoor free roam";
         }
         match act {
+            Action::Spawncrates => self.props.spawn_pair(f),
+            Action::Permitentry => self.permit.entry(f),
+            Action::Site1 => self.sites.select_physical(1),
+            Action::Site2 => self.sites.select_physical(2),
+            Action::Site3 => self.sites.select_physical(3),
+            Action::Site4 => self.sites.select_physical(4),
+            Action::Focus => self.focus_object(f),
+            Action::Spawnvehicle
+            | Action::Removevehicle
+            | Action::Entervehicle
+            | Action::Exitvehicle => self.demo.managed(self.api, f, act),
+            // Validate the exact carried trial before the bridge watches
+            // the player's inventory wheel action. Send no game input.
+            Action::Watchdrop => match self.sites.equipped_demo(f.actor) {
+                Some(_) => "Watching equipped trial bag",
+                None => "No unchanged equipped demo bag",
+            },
             Action::Spawncrate => self.props.spawn(f),
             Action::Inspectcrate => self.props.inspect(),
             Action::Reviewcash | Action::Reviewbank => {
@@ -55,7 +77,8 @@ impl Play {
             }
             Action::Forgetprop => self.sites.forget_physical(),
             Action::Takebag => self.sites.take_bag(self.api, f),
-            Action::Keepbag
+            Action::Keepjewels
+            | Action::Keepbag
             | Action::Keepprop
             | Action::Keeppropa
             | Action::Keeppropb

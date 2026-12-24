@@ -21,6 +21,9 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    pub(super) fn manual_review(&self) -> bool {
+        self.automation.is_none()
+    }
     pub(super) fn active(&self) -> Option<Receipt> {
         self.receipts.last().filter(|_| self.active).copied()
     }

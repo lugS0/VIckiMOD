@@ -104,6 +104,26 @@ impl Target {
             bags,
         })
     }
+    fn same_equipment(
+        &self,
+        actor: u32,
+        inventory: u32,
+        proof: &(u32, u32, storage::BagKeys),
+        manifest: six_sdk::loot_spawn::world::physical::Manifest,
+    ) -> bool {
+        let (slot, container, keys) = proof;
+        self.actor == actor
+            && self.inventory == inventory
+            && self.bags.len() == 1
+            && manifest.model_item == loot::FILLABLE_BAG
+            && manifest.valid()
+            && self.bags.get(slot).is_some_and(|bag| {
+                bag.container == *container
+                    && bag.keys == *keys
+                    && bag.items.len() == manifest.counts.iter().filter(|&&n| n > 0).count()
+                    && ITEMS.map(|(item, _)| bag.quantity(item)) == manifest.counts.map(i64::from)
+            })
+    }
     fn counts(&self, item: u32) -> [i64; 2] {
         POSITIONS.map(|slot| self.bags.get(&slot).map_or(-1, |b| b.quantity(item)))
     }
@@ -582,6 +602,23 @@ impl Service {
         d
     }
 }
+pub(super) fn equipped_demo(
+    actor: u32,
+    inventory: u32,
+    proof: &(u32, u32, storage::BagKeys),
+    manifest: six_sdk::loot_spawn::world::physical::Manifest,
+    epoch: u64,
+) -> Option<u32> {
+    let s = SERVICE.lock();
+    let t = s.target.as_ref()?;
+    (s.fresh(Instant::now())
+        && t.current()
+        && t.epoch == epoch
+        && matches!(s.view.status, READY | CONFIRMED | REFUSED | NO_ROUTE)
+        && t.same_equipment(actor, inventory, proof, manifest))
+    .then_some(proof.1)
+}
+
 extern "system" fn inspect() -> BagView {
     let s = SERVICE.lock();
     let trial = status_of(&s);
@@ -741,6 +778,30 @@ mod tests {
     }
     fn target() -> Target {
         Target::new(&observation(), 1, 2).unwrap()
+    }
+    #[test]
+    fn demo_bag_requires_exact_identity_and_unchanged_contents() {
+        let mut t = target();
+        let b = first(&mut t);
+        b.items.insert(WEED, 1);
+        b.keys.stacks.insert(WEED, [123, 456]);
+        let p = (POSITIONS[0], b.container, b.keys.clone());
+        let m = six_sdk::loot_spawn::world::physical::Manifest {
+            model_item: FILLABLE_BAG,
+            counts: [1, 0, 0, 0, 0, 0],
+        };
+        assert!(t.same_equipment(t.actor, t.inventory, &p, m));
+        assert!(!t.same_equipment(1 - t.actor, t.inventory, &p, m));
+        assert!(!t.same_equipment(t.actor, 0, &p, m));
+        let duplicate = first(&mut t).clone();
+        t.bags.insert(POSITIONS[1], duplicate);
+        assert!(!t.same_equipment(t.actor, t.inventory, &p, m));
+        t.bags.remove(&POSITIONS[1]);
+        first(&mut t).items.insert(WEED, 2);
+        assert!(!t.same_equipment(t.actor, t.inventory, &p, m));
+        first(&mut t).items.insert(WEED, 1);
+        first(&mut t).keys.owner = [3, 4];
+        assert!(!t.same_equipment(t.actor, t.inventory, &p, m));
     }
     fn never(_: &Target, _: u32, _: bool) -> Option<Outcome> {
         panic!("must not enter title")

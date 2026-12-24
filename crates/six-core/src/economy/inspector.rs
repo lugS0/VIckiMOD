@@ -264,6 +264,20 @@ impl Inspector {
         };
         let target = obs.and_then(|o| Target::from_sample(o, revision));
         let ready = target.is_some();
+        use crate::game_thread::interaction::{Decision, decision};
+        let (ticket, delta) = service::BROKER.lock().active_request().unwrap_or((0, -1));
+        let (active, key) = match decision(
+            1,
+            target.as_ref().map(|t| t.actor as u32),
+            ticket,
+            delta,
+            matches!(self.stage, Stage::Armed { .. }),
+        ) {
+            Some(Decision::Cancel) => (None, Key::Cancel),
+            Some(Decision::Wait) => (Some(epoch), Key::None),
+            Some(Decision::Confirm) => (Some(epoch), Key::Confirm),
+            None => (active, key),
+        };
         let key = service::BROKER
             .lock()
             .begin(now, target.as_ref(), active, key);

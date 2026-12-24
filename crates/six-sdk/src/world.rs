@@ -162,6 +162,27 @@ pub struct Station {
     radius: f32,
     expires: Option<std::time::Instant>,
 }
+/// Choose a single in-range station for an action. Pass enabled candidates
+/// only. Higher priority wins, then closer distance, then lower channel ID.
+/// Submit inactive stations with enabled=false or clear their old prompts.
+pub fn select_station<'a>(
+    player: Vec3,
+    candidates: impl IntoIterator<Item = (&'a Station, i16)>,
+) -> Option<&'a Station> {
+    let now = std::time::Instant::now();
+    candidates
+        .into_iter()
+        .filter_map(|(s, p)| {
+            let d = s.distance(player);
+            (d <= s.radius && s.expires.is_none_or(|end| now < end)).then_some((s, p, d))
+        })
+        .min_by(|(a, p, d), (b, q, e)| {
+            q.cmp(p)
+                .then_with(|| d.total_cmp(e))
+                .then_with(|| a.channel.cmp(&b.channel))
+        })
+        .map(|(s, _, _)| s)
+}
 impl Station {
     pub fn new(channel: u32, key: u32, position: Vec3) -> Option<Self> {
         let Vec3 { x, y, z } = position;
@@ -304,6 +325,23 @@ impl Station {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn priority_ties_and_expiry_are_deterministic() {
+        let p = Vec3::new(1., 2., 3.);
+        let a = Station::new(2, 1, p).unwrap();
+        let b = Station::new(1, 1, p).unwrap();
+        let mut c = Station::new(3, 1, Vec3::new(2., 2., 3.)).unwrap();
+        assert_eq!(
+            select_station(p, [(&a, 1), (&b, 1), (&c, 1)])
+                .unwrap()
+                .channel,
+            1
+        );
+        assert_eq!(select_station(p, [(&a, 1), (&c, 2)]).unwrap().channel, 3);
+        c.expires = Some(std::time::Instant::now());
+        assert_eq!(select_station(p, [(&c, 2), (&a, 1)]).unwrap().channel, 2);
+        assert!(select_station(Vec3::new(1., 2., 8.), [(&a, 3)]).is_none());
+    }
     #[test]
     fn native_actions_keep_the_matching_glyph_and_reject_markup() {
         for action in [

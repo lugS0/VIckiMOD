@@ -1,9 +1,18 @@
-//! One managed, visual-only prop. The render service copies meshes on submit.
+//! Managed props with inspection volumes. The render service copies meshes on submit.
 //! No stock model IDs, permanent registrations, HUD sprites or game objects.
 mod crate_mesh;
 
 use super::{Frame, HostV1, OK, Value, Vec3, bridge, experiments, json};
-use six_sdk::assets::{Catalog, Material, Provider, Vertex};
+use six_sdk::{
+    abi::SixCoreApiV1,
+    assets::{
+        Catalog, Material, Prop, Provider, Vertex,
+        scene::{Instance, batch},
+    },
+    world::{Interaction, Station},
+};
+mod placement;
+use placement::Layout;
 use std::{
     ffi::c_void,
     ptr,
@@ -93,7 +102,7 @@ impl Renderer {
         let data = Submission {
             serial,
             position: [x, y, z],
-            heading: place.heading,
+            heading: 0.,
             vertices: m.prop.vertices.as_ptr(),
             vertex_count: m.prop.vertices.len(),
             indices: m.prop.indices.as_ptr(),
@@ -123,6 +132,8 @@ struct Placement {
     actor: u8,
     point: Vec3,
     heading: f32,
+    layout: Layout,
+    mesh: Option<Prop>,
     since: Instant,
 }
 
@@ -134,6 +145,9 @@ pub(super) struct Scene {
     stats: Stats,
     inspections: u32,
     failed: bool,
+    station: Option<(usize, Station)>,
+    nearest: Option<(usize, f32)>,
+    selected: Option<usize>,
 }
 
 impl Scene {
@@ -149,23 +163,41 @@ impl Scene {
             stats: Stats::default(),
             inspections: 0,
             failed: false,
+            station: None,
+            nearest: None,
+            selected: None,
         }
     }
     fn submit(&self) -> bool {
         let (Some(r), Some(p), Some(c)) = (&self.renderer, &self.active, &self.catalog) else {
             return false;
         };
-        c.model(ASSET).is_ok_and(|m| r.submit(self.serial, p, m))
+        let Some(mesh) = &p.mesh else { return false };
+        c.model(ASSET).is_ok_and(|m| {
+            r.submit(
+                self.serial,
+                p,
+                Material {
+                    prop: mesh,
+                    texture: m.texture,
+                },
+            )
+        })
     }
     pub(super) fn spawn(&mut self, f: Frame) -> &'static str {
+        self.spawn_scene(f, 1)
+    }
+    pub(super) fn spawn_pair(&mut self, f: Frame) -> &'static str {
+        self.spawn_scene(f, 2)
+    }
+    fn spawn_scene(&mut self, f: Frame, count: usize) -> &'static str {
         let Some(r) = &self.renderer else {
             return "World prop renderer unavailable";
         };
         if self.active.is_some() || r.read().is_none_or(|s| s.serial != 0 || s.status != 0) {
             return "World prop service busy";
         }
-        // The actor transform is near the hips. Approximate foot height on
-        // level pavement until the host supplies a ground query.
+        // Use the estimated foot height to bound native ground samples.
         let mut point = f.ahead(3.5);
         point.z -= 0.95;
         if !experiments::safe(f)
@@ -188,17 +220,98 @@ impl Scene {
             actor: f.actor,
             point,
             heading: (f.heading + 16.).rem_euclid(360.),
+            layout: Layout::request(point, f.heading, count, next),
+            mesh: None,
             since: Instant::now(),
         });
         self.serial = next;
         self.stats = Stats::default();
         self.inspections = 0;
         self.failed = false;
-        if !self.submit() {
+        self.nearest = None;
+        self.selected = None;
+        if !self.prepare() {
             self.stop(true);
             return "Crate submission failed";
         }
-        "Crate submitted"
+        if count == 1 {
+            "Crate submitted"
+        } else {
+            "Crates submitted"
+        }
+    }
+    fn prepare(&mut self) -> bool {
+        let (Some(p), Some(c)) = (&mut self.active, &self.catalog) else {
+            return false;
+        };
+        if !p.layout.resolve(self.serial) {
+            return true;
+        }
+        let Ok(m) = c.model(ASSET) else { return false };
+        p.mesh = batch(m.prop, p.point, &p.layout.objects).ok();
+        self.submit()
+    }
+    pub(super) fn interact(
+        &mut self,
+        api: &SixCoreApiV1,
+        current: Option<Frame>,
+        enabled: bool,
+    ) -> bool {
+        let focus = self
+            .nearest
+            .filter(|(_, d)| *d <= 1.6 && self.stage() == "drawn" && enabled)
+            .and_then(|(i, _)| {
+                Some((
+                    i,
+                    self.active
+                        .as_ref()?
+                        .layout
+                        .objects
+                        .get(i)?
+                        .point([0., 0., 0.93]),
+                    current?,
+                ))
+            })
+            .filter(|(_, _, f)| experiments::safe(*f));
+        if self
+            .station
+            .as_ref()
+            .is_some_and(|(i, _)| focus.is_none_or(|(target, _, _)| *i != target))
+            && let Some((_, old)) = self.station.take()
+        {
+            old.clear(api)
+        }
+        let Some((index, at, f)) = focus else {
+            return false;
+        };
+        if self.station.is_none() {
+            self.station = Station::new(0xec00_0016, 1 + index as u32, at)
+                .and_then(|s| s.styled(2, 12, 0.22, 3., TTL))
+                .map(|s| (index, s));
+        }
+        if self.station.as_ref().is_some_and(|(_, s)| {
+            s.interact_with(
+                api,
+                f.position,
+                true,
+                Interaction::Loot,
+                "Inspect flight case",
+            )
+        }) {
+            self.selected = Some(index);
+            self.inspect();
+            let msg = if index == 0 {
+                "Flight case A - empty"
+            } else {
+                "Flight case B - empty"
+            };
+            // SAFETY: Core copies the message synchronously.
+            unsafe {
+                (api.post_hud_notification)(msg.as_ptr().cast(), msg.len());
+            }
+            return true;
+        }
+        false
     }
     fn stage(&self) -> &'static str {
         if self.failed {
@@ -243,6 +356,7 @@ impl Scene {
         if let (Some(p), Some(c)) = (self.active.take(), &mut self.catalog) {
             c.unmount(&p.provider);
         }
+        self.nearest = None;
         if !failed {
             self.stats = Stats::default();
         }
@@ -266,6 +380,14 @@ impl Scene {
             self.stop(false);
             return true;
         }
+        if p.mesh.is_none() {
+            if p.since.elapsed() >= Duration::from_secs(2) || !self.prepare() {
+                self.stop(true);
+                return true;
+            }
+            return false;
+        }
+        self.nearest = frame.and_then(|f| p.layout.nearest(f.position));
         let before = self.stage();
         let Some(stats) = self.renderer.as_ref().and_then(Renderer::read) else {
             self.stop(true);
@@ -281,6 +403,12 @@ impl Scene {
     pub(super) fn evidence(&self) -> Value {
         let p = self.active.as_ref();
         json!({
+            "count": p.map_or(0,|v|v.layout.objects.len()),
+            "instances":p.map(|v|v.layout.evidence()).unwrap_or_default(),
+            "ground":p.map(|v|v.layout.status),
+            "nearest":self.nearest.map(|(i,_)|i),
+            "overlap":self.nearest.is_some_and(|(_,d)|d==0.),
+            "selected":self.selected, "distance_m":self.nearest.map(|(_,d)|d),
             "enabled": self.renderer.is_some(), "serial": self.serial, "stage": self.stage(),
             "asset": ASSET, "texture": ATLAS, "position": p.map(|v| v.point),
             "heading": p.map_or(0., |v| v.heading), "inspections": self.inspections,

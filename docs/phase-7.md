@@ -39,6 +39,24 @@ keeps checkout testing separate from existing properties. See the
    supported and experimental features, rerun platform and package checks,
    and keep developer tools out of normal player installations.
 
+## Combined Playground checks before release stabilization
+
+- **7S** — Place a $1 offer and cancel it. Then review a fresh offer with
+  the configured Loot key or Y/Triangle. Require a second press to pay.
+  Compare the receipt and balance. A BuckMe statement name needs its own
+  check in the phone app.
+- **7T** — Check that the original physical pickup appears in slot 1.
+  Use an empty slot for the jewelry recipe. Inspect its manifest, remove
+  the test object and verify the original placement and timer still match.
+  Only a game save persists edits.
+- **7U** — Place two meshes on clear ground. Compare their ground samples,
+  orientation, proximity and rendered pixels. Clear both and check that the
+  renderer returns to idle. Physical collision remains separate work.
+- **7V** — Run the named scene and vehicle scenarios in the managed copy.
+  Record camera projection and entity evidence. Exercise entering, exiting
+  and dropping a newly equipped trial bag separately. Compare archived
+  results after a subsequent run.
+
 ## Current Windows validation results
 
 - The managed camera responded in all four directions. The game created
@@ -111,14 +129,39 @@ keeps checkout testing separate from existing properties. See the
   cash, checking and ownership. In a later run the player confirmed each
   purchase through F11. Both one-dollar debits settled and both permits
   survived reload and restart. The checking entry still showed Unknown.
-  Direct interaction with the loot key remains unverified.
+  In a subsequent run, the player used the world prompt to review and
+  confirm a one-time $1 checking fee without F11. One native receipt
+  matched the debit. Cash and both existing permits stayed unchanged.
+  Checking and both permits survived restart without a second debit.
+  The controller path and the new fee's phone label need separate checks.
+- The original loose site stayed available in slot 1 while slot 2 held a
+  native bag with one each of Jewelry 961E, Jewelry C7E5 and Precious
+  Jewelry. The game equipped it in A and started the second site's
+  60-minute cooldown. The player dropped it from the second wheel page.
+  Both slots were empty afterward. A single Drop press had no effect.
+  Use the standalone `watchdrop` observation for subsequent runs.
+  After a restart the second slot had 29 game minutes remaining.
+  At expiry it was selected automatically. The game created a bag at
+  the stored position with all three jewelry items. Inspection and timed
+  removal passed without another pickup. Slot 1 remained available.
+- MCP exited the initial parked car, spawned a replica of the observed
+  model, entered the exact new entity and exited it. The original ID
+  stopped resolving after removal, but a car was still visible there.
+  Treat release of an ID and visual removal as separate checks. Avoid
+  driving a replica on a profile you intend to keep. A separate unoccupied
+  replica disappeared from the scene and its ID stayed absent. A 3.5 m
+  approach point kept the player off the trunk.
 - The local archive rehearsal passed with developer tools excluded. The
   additive asset example resolves plugin data offline. The managed
   renderer accepts a namespaced textured mesh on DLSS and FSR. Software
   rendering tests check normal and reversed depth. Live captures on the
   reversed-depth path showed the textured case from two angles, partial
   occlusion by a column and a pedestrian, and successful removal. The
-  material looked too dark in daylight. Placement assumes flat ground.
+  early material looked too dark in daylight. A subsequent run with
+  revised shading showed two crates with independent orientations and
+  surface normals. Focus, inspection and withdrawal passed. The scene
+  detected the player's lower body inside a crate and cleared the overlap
+  on departure. Blocking collision and native streaming remain open.
 
 ## Combined validation session
 

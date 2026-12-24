@@ -7,6 +7,21 @@ also has a validation-only path for drawing a static textured mesh through
 VODKA's Direct3D 12 renderer. The experiment leaves stock resources and
 game archives intact and has no overlay fallback.
 
+## World objects belong to the game
+
+Use the game's native creation and streaming paths for objects, vehicles,
+props and pickups. For a stock model, request the model, create the entity
+and verify its identity before attaching gameplay behavior. For a new model,
+first register a distinct streaming entry and archetype as described
+[below](#native-streaming-boundary). Let the game handle visibility, lighting,
+collision and entity lifetime. Report an unsupported asset if registration
+or creation fails.
+
+Reserve direct DX12 drawing for UI and developer visualization. The
+Playground crate is a mesh preview. A successful draw or overlap query
+cannot establish that a game entity exists. Never substitute a preview
+for a failed native spawn.
+
 ## Try the offline example
 
 Run these commands from Six Mods with the workspace dependencies available.
@@ -115,24 +130,59 @@ the optional `world_props` v1 service. Use the managed validation launcher
 with `SIX_PLAYGROUND_AUTOMATION=1`, `SIX_CORE_SAVE_PROFILE=7d` and
 `VODKA_WORLD_PROPS=1`. A missing service disables the test.
 
-1. Stand still outside in free roam facing level ground. Request
-   `spawncrate`. The [original case](../plugins/six-playground/src/props/crate_mesh.rs)
+1. Stand still outside in free roam facing clear ground. Request
+   `spawncrate` for one case or `spawncrates` for a pair. The
+   [original case](../plugins/six-playground/src/props/crate_mesh.rs)
    uses `six_playground.crate` and a 256 × 256 RGBA8 atlas named
-   `six_playground.crate_skin`. Its base sits 3.5 m ahead at an estimated foot
-   height (0.95 m below the player origin) with a 16° heading offset. There
-   is no terrain snapping.
+   `six_playground.crate_skin`. The scene centre is 3.5 m ahead. The pair
+   stands 2.08 m apart with separate orientations and surface samples.
+   Check `ground` after submission. Only `native` means every base obtained
+   a nearby height and upward normal from the game. A missing service, steep
+   slope, distant level or failed query uses `estimated` for the whole scene,
+   0.95 m below the player origin. Ground sampling checks the base centre
+   and cannot detect obstructions, steps or overhangs across its footprint.
 2. Read `diagnostics.props`. The `drawn` state requires a matching serial,
    at least one recorded dispatch and a depth mode of 1 or 2. Request
    `inspectcrate` to record that observation. A dispatch does not prove
    any pixels passed depth. Compare captures from two angles and with a
    nearer object between camera and case to check position and occlusion.
-3. Request `clearcrate`. Verify `removed` and take another capture. The
+3. Compare `instances` with the capture. Approach within 1.6 m of a case
+   and use Loot to inspect the nearest one. The `nearest` and `selected`
+   fields use zero-based indices. Inspecting the whole batch over MCP
+   leaves `selected` alone. Check `distance_m` and `overlap` to distinguish
+   a point inside the oriented volume from one outside it.
+4. Request `clearcrate`. Verify `removed` and take another capture. The
    client checks that the host slot is empty before unloading the catalog.
    A failed cleanup blocks further spawns until removal is confirmed.
 
 One scene lasts at most 60 seconds. A world reset, change of actor,
 mission, interior, vehicle, loss of frame data or travel beyond 30 m
 ends the preview. A short host timeout protects against missed updates.
-There are no save records, collision, inventory contents or physical
-pickup handles for this visual probe. A true game object still needs a
-streaming identity, collision and gameplay bindings.
+There are no save records, inventory contents or physical pickup handles
+for this visual probe. The inspection trigger does not block movement.
+
+### Batching and surface alignment
+
+[Scene transforms](../crates/six-sdk/src/assets/scene.rs) use metres and
+Z-up surface normals. `Instance::on_surface` projects the heading onto the
+local surface. `Instance::point` and `distance_to_box` use the same basis
+as the mesh. `batch` bakes several placements of one model into a single
+local mesh. Submit it at the chosen origin with zero heading. The managed
+pass accepts up to 1,024 vertices and 512 triangles within 5 m of the
+origin on each axis, UVs in [0,1], and one opaque atlas up to 256 × 256.
+Each pixel competes against both the game depth buffer and other faces
+in this batch. Crossing the near plane with any vertex can hide the whole
+batch. The fixed directional light and sky fill approximate daylight.
+They do not track the game's lights or shadows.
+
+### Native streaming boundary
+
+The existing [VODKA streaming hook](https://github.com/lugS0/six-vodka/blob/custom-pack/apps/larp/src/mods/assets/stream.rs)
+receives a stock collection handle and forwards the original registration
+once, optionally substituting a compatible loose file. Its output index
+belongs to that existing registration. It cannot allocate an independent
+archetype for a new Six model. The renderer therefore never feeds these
+catalog entries to that hook. A future native provider must establish an
+independent collection entry, register a unique archetype, bind its model,
+textures and collision, then verify unload with stock IDs and requests
+unchanged. Reusing a stock handle would invalidate that check.

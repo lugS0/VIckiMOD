@@ -111,6 +111,32 @@ pub fn handoff_status(serial: u64) -> u32 {
     }
 }
 
+/// Return the verified container ID only while this exact Playground
+/// bag remains equipped by the same actor, alone, with all contents intact.
+#[cfg(windows)]
+pub fn equipped_demo(serial: u64, actor: u32) -> Option<u32> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
+    // SAFETY: Optional named read-only extension of the resident Core.
+    let id = unsafe {
+        let m = GetModuleHandleW(name.as_ptr());
+        if m.is_null() {
+            return None;
+        }
+        let p = GetProcAddress(m, c"six_core_physical_equipped_v1".as_ptr().cast())?;
+        let check = std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            unsafe extern "system" fn(u64, u32) -> u32,
+        >(p);
+        check(serial, actor)
+    };
+    (!matches!(id, 0 | u32::MAX)).then_some(id)
+}
+#[cfg(not(windows))]
+pub fn equipped_demo(_: u64, _: u32) -> Option<u32> {
+    None
+}
+
 #[cfg(windows)]
 fn transfer(serial: u64, request: bool) -> u32 {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};

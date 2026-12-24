@@ -2,6 +2,7 @@
 mod automation;
 mod bridge;
 mod collection;
+mod controls;
 mod experiments;
 mod host;
 mod lab;
@@ -78,6 +79,7 @@ struct Play {
     next: Instant,
     selected: usize,
     station: Option<Station>,
+    focus: controls::Focus,
     demo: vehicle::Demo,
     lab: lab::Lab,
     payments: payment::Payments,
@@ -167,7 +169,20 @@ impl Play {
                 }
                 self.tests.act(act, f)
             }
-            Action::Spawncrate
+            Action::Spawncrates
+            | Action::Permitentry
+            | Action::Keepjewels
+            | Action::Site1
+            | Action::Site2
+            | Action::Site3
+            | Action::Site4
+            | Action::Spawnvehicle
+            | Action::Removevehicle
+            | Action::Entervehicle
+            | Action::Exitvehicle
+            | Action::Watchdrop
+            | Action::Focus
+            | Action::Spawncrate
             | Action::Inspectcrate
             | Action::Clearcrate
             | Action::Reviewcash
@@ -249,7 +264,8 @@ impl Play {
         }
     }
     fn busy(&self) -> bool {
-        self.travel.busy()
+        self.focus.active()
+            || self.travel.busy()
             || self.menus_open
             || self.permit.active()
             || self.collection.active_pickup()
@@ -321,6 +337,18 @@ impl Play {
                 .is_some_and(|(a, b)| a.actor != b.actor);
         changed |= self.travel.tick(current, invalid, self.menus_open, now);
         changed |= self.props.tick(current, invalid);
+        changed |= self.props.interact(
+            self.api,
+            current,
+            !self.busy() && !self.sites.physical_active() && !invalid,
+        );
+        changed |= self.focus.tick(
+            !invalid
+                && !self.menus_open
+                && !self.permit.active()
+                && current.is_some_and(experiments::safe),
+            now,
+        );
         changed |= self.tests.tick(
             self.api,
             current,
@@ -381,6 +409,11 @@ impl Play {
             if let Some(cmd) = self.worker.request(self.seq) {
                 let result = if cmd.seq <= self.reset_seq {
                     "World changed"
+                } else if cmd
+                    .placement
+                    .is_some_and(|n| n != self.sites.selected_physical())
+                {
+                    "Placement changed"
                 } else if cmd.actor.is_some() {
                     self.request_travel(&cmd, f)
                 } else {
@@ -493,6 +526,11 @@ impl Play {
         let mut diagnostics =
             self.tests
                 .evidence(self.busy(), self.payments.merchants(), self.automation);
+        if self.automation {
+            diagnostics["vehicle_demo"] = self.demo.evidence();
+            diagnostics["gesture"] = json!(controls::gesture(0));
+            diagnostics["focus"] = self.focus.evidence();
+        }
         diagnostics["travel"] = self.travel.evidence();
         diagnostics["props"] = self.props.evidence();
         diagnostics["permit"] = self.permit.evidence();
@@ -663,6 +701,7 @@ unsafe extern "system" fn lifecycle(raw: *mut c_void, event: u32) {
         next: Instant::now(),
         selected: 0,
         station: None,
+        focus: controls::Focus::default(),
         demo: Default::default(),
         lab: Default::default(),
         payments: payment::Payments::new(),

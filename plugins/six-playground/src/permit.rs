@@ -18,6 +18,35 @@ const CHANNEL: u32 = 0xec00_0011;
 const PRICE: i64 = 1;
 
 #[cfg(windows)]
+fn checkout(method: u32, actor: u8, token: u64) -> u32 {
+    use std::sync::LazyLock;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Review = unsafe extern "system" fn(u32, u32, u64) -> u32;
+    static SERVICE: LazyLock<Option<Review>> = LazyLock::new(|| {
+        let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
+        // SAFETY: Core stays resident for all callbacks. The extension only
+        // refreshes a ticket. It cannot generate physical input.
+        unsafe {
+            let module = GetModuleHandleW(name.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            let sym = GetProcAddress(module, c"six_core_playground_checkout_v1".as_ptr().cast())?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                Review,
+            >(sym))
+        }
+    });
+    // SAFETY: versioned extension above, all inputs passed by value.
+    SERVICE.map_or(0, |f| unsafe { f(method, actor.into(), token) })
+}
+#[cfg(not(windows))]
+fn checkout(_: u32, _: u8, _: u64) -> u32 {
+    0
+}
+
+#[cfg(windows)]
 fn review_tab(page: u32) -> bool {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
@@ -159,6 +188,7 @@ struct Order {
     method: Method,
     point: Vec3,
     since: Instant,
+    entry: bool,
 }
 
 impl Order {
@@ -173,8 +203,9 @@ impl Order {
     }
     fn prompt(self) -> &'static str {
         match self.method {
-            Method::Cash => "Curb permit $1 cash | Loot (default E/Y) then F11 Economy",
-            Method::Checking => "Garage permit $1 | Loot (default E/Y) then F11 BuckMe",
+            Method::Cash => "Review curb permit $1 cash",
+            Method::Checking if self.entry => "Review entry fee $1 BuckMe",
+            Method::Checking => "Review garage permit $1 BuckMe",
         }
     }
 }
@@ -188,6 +219,10 @@ pub(super) struct Booth {
     stage: Stage,
     order: Option<Order>,
     marker: Option<Station>,
+    direct: bool,
+    confirm: bool,
+    // A disposable checking debit, independent of the saved permits.
+    entry_slot: Permit,
 }
 
 impl Booth {
@@ -223,6 +258,7 @@ impl Booth {
             Stage::Unavailable
         };
         self.order = None;
+        self.end_direct();
     }
 
     pub(super) fn place(&mut self, f: Frame, cash: bool) -> &'static str {
@@ -237,6 +273,17 @@ impl Booth {
         }
     }
 
+    pub(super) fn entry(&mut self, f: Frame) -> &'static str {
+        if experiments::safe(f)
+            && sites::with_permits(|s| {
+                self.prepare_order(s, f.actor, Method::Checking, f.ahead(1.5), true)
+            }) == Some(true)
+        {
+            "Permit offer placed"
+        } else {
+            "Permit unavailable. Check holder, balance and save"
+        }
+    }
     pub(super) fn review(&mut self, f: Frame, cash: bool) -> &'static str {
         let method = if cash { Method::Cash } else { Method::Checking };
         if experiments::safe(f)
@@ -277,18 +324,35 @@ impl Booth {
     }
 
     fn prepare(&mut self, saved: &Saved, actor: u8, method: Method, point: Vec3) -> bool {
+        self.prepare_order(saved, actor, method, point, false)
+    }
+
+    fn prepare_order(
+        &mut self,
+        saved: &Saved,
+        actor: u8,
+        method: Method,
+        point: Vec3,
+        entry: bool,
+    ) -> bool {
         if self.active()
             || self.generation == 0
             || self.generation != saved.generation
             || actor > 1
-            || saved.holders[actor as usize][usize::from(method == Method::Checking)]
-                != Permit::Available
+            || if entry {
+                method != Method::Checking || self.entry_slot != Permit::Available
+            } else {
+                saved.holders[actor as usize][usize::from(method == Method::Checking)]
+                    != Permit::Available
+            }
             || station(point).is_none()
         {
             return false;
         }
         self.next = self.next.saturating_add(1);
-        let memo = if method == Method::Cash {
+        let memo = if entry {
+            "Entry fee"
+        } else if method == Method::Cash {
             "Curb permit"
         } else {
             "Garage permit"
@@ -310,6 +374,7 @@ impl Booth {
             method,
             point,
             since: Instant::now(),
+            entry,
         });
         self.stage = Stage::Offered;
         true
@@ -350,7 +415,11 @@ impl Booth {
             self.reset(saved.generation);
             return;
         }
-        let slot = order.slot(saved);
+        let slot = if order.entry {
+            &mut self.entry_slot
+        } else {
+            order.slot(saved)
+        };
         let elapsed = now.saturating_duration_since(order.since);
         match self.stage {
             Stage::Offered if elapsed >= Duration::from_secs(60) => {
@@ -361,7 +430,7 @@ impl Booth {
                 order.since = now;
                 self.order = Some(order);
                 if order.method == Method::Cash {
-                    // Core publishes one-use quotes only on its Economy tab.
+                    // Core publishes fresh quotes during manual review.
                     self.stage = Stage::Waiting;
                     return;
                 }
@@ -442,6 +511,50 @@ impl Booth {
         })
     }
 
+    fn end_direct(&mut self) {
+        if self.direct {
+            checkout(0, 0, 0);
+        }
+        self.direct = false;
+        self.confirm = false;
+    }
+
+    fn direct_review(&mut self, api: &SixCoreApiV1, frame: Option<Frame>, blocked: bool) {
+        let Some(o) = self.order else { return };
+        let ticket = self
+            .ledger
+            .as_ref()
+            .and_then(|l| l.pending_ticket(o.id))
+            .unwrap_or(0);
+        let Some(f) = frame.filter(|f| {
+            !blocked
+                && f.actor == o.actor
+                && experiments::safe(*f)
+                && f.position.distance(o.point) <= 2.5
+                && o.since.elapsed() < Duration::from_secs(12)
+        }) else {
+            checkout(3, 0, 0);
+            self.abandon();
+            self.withdraw(api);
+            return;
+        };
+        let method = if o.method == Method::Cash { 1 } else { 2 };
+        let state = checkout(method, o.actor, ticket);
+        if !matches!(state, 1 | 2) {
+            self.abandon();
+            self.withdraw(api);
+            return;
+        }
+        self.confirm = state == 2;
+        let label = match (self.confirm, method, o.entry) {
+            (false, _, _) => "Checking $1 payment",
+            (true, 1, _) => "Confirm $1 cash curb | Back cancels",
+            (true, _, true) => "Confirm $1 BuckMe entry | Back cancels",
+            _ => "Confirm $1 BuckMe garage | Back cancels",
+        };
+        self.prompt(api, f, o.point, true, label);
+    }
+
     pub(super) fn tick(
         &mut self,
         api: &SixCoreApiV1,
@@ -499,6 +612,16 @@ impl Booth {
             ) && (f.position - order.point).length() <= 2.5
             {
                 pressed = self.prompt(api, f, order.point, true, order.prompt());
+                self.direct = pressed && checkout(4, 0, 0) == 1;
+                // Own the review before a checking request can enter Core.
+                // A moving player or lost focus must never queue a debit.
+                if self.direct {
+                    let method = if order.method == Method::Cash { 1 } else { 2 };
+                    if !experiments::safe(f) || checkout(method, order.actor, 0) != 1 {
+                        self.abandon();
+                        pressed = false;
+                    }
+                }
             } else {
                 self.abandon();
             }
@@ -518,6 +641,21 @@ impl Booth {
         }
         if self.active() {
             sites::with_permits(|s| self.advance(s, Instant::now(), pressed));
+        }
+        if self.direct && self.active() {
+            self.direct_review(api, frame, blocked || inspector);
+            return self.stage != previous;
+        }
+        if self.direct {
+            self.end_direct();
+            let result = match self.stage {
+                Stage::Delivered => "Payment verified",
+                Stage::Cancelled => "Payment cancelled",
+                Stage::Locked => "Uncertain payment. Do not retry",
+                _ => "Payment refused",
+            };
+            // SAFETY: Core synchronously copies this fixed status.
+            unsafe { (api.post_hud_notification)(result.as_ptr().cast(), result.len()) };
         }
         if self.stage != Stage::Offered {
             if !self.active()
@@ -559,6 +697,9 @@ impl Booth {
                 "Review the $1 cash debit on Economy"
             }
             Stage::Pending => "Review the $1 garage debit on F11 BuckMe",
+            Stage::Delivered if order.is_some_and(|o| o.entry) => {
+                "Entry fee paid. Permits unchanged"
+            }
             Stage::Delivered => "Permit granted. Save in game to keep it",
             Stage::Cancelled => "Offer cancelled",
             Stage::Rejected => "Payment rejected",
@@ -570,7 +711,22 @@ impl Booth {
         let holders = saved
             .holders
             .map(|[cash, checking]| json!({"cash":cash.state(),"checking":checking.state()}));
+        let stage = if ready && self.direct && self.confirm {
+            json!("confirm")
+        } else {
+            json!(stage)
+        };
+        let message = if self.direct {
+            if self.confirm {
+                "Use Loot again to confirm $1 or Backspace / B to cancel"
+            } else {
+                "Checking $1 payment"
+            }
+        } else {
+            message
+        };
         json!({"enabled":self.ledger.is_some(),"ready":ready,"stage":stage,"message":message,
+            "entry":order.is_some_and(|o|o.entry),"direct":self.direct,
             "actor":order.map(|o|o.actor),"method":order.map(Order::name),"position":order.map(|o|o.point),
             "price":PRICE,"holders":holders,"receipt":proof})
     }

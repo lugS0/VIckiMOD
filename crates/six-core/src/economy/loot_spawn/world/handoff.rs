@@ -98,6 +98,7 @@ pub(super) struct Handoff {
     object: Handle,
     object_id: u32,
     proof: Option<(u32, u32, storage::BagKeys)>,
+    equipment_epoch: u64,
     diagnostics: usize,
 }
 impl Handoff {
@@ -136,10 +137,18 @@ impl Handoff {
         if self.status == OFFERED {
             self.status = DECLINED;
         }
-        // Retain just the result, including when a new preview starts.
+        // Retain the terminal result and its equipment identity for the
+        // validation drop check. Never retain a native object or player handle.
         *self = Self {
             serial: self.serial,
             status: self.status,
+            actor_id: self.actor_id,
+            equipment_epoch: self.equipment_epoch,
+            proof: if self.status == EQUIPPED {
+                self.proof.take()
+            } else {
+                None
+            },
             ..Default::default()
         };
     }
@@ -168,6 +177,31 @@ pub extern "system" fn six_core_physical_handoff_v1(serial: u64, request: bool) 
     } else {
         0
     }
+}
+
+/// Read-only check of the original validation bag against fresh player data.
+/// Never infer identity from the model, container type or quantities alone.
+#[unsafe(no_mangle)]
+pub extern "system" fn six_core_physical_equipped_v1(serial: u64, actor: u32) -> u32 {
+    if serial == 0 || actor > 1 || !enabled() {
+        return 0;
+    }
+    let (inventory, proof, manifest, epoch) = {
+        let s = STATE.lock();
+        let h = &s.handoff;
+        if h.status != EQUIPPED
+            || h.serial != serial
+            || s.physical.serial != serial
+            || s.stage != READY
+        {
+            return 0;
+        }
+        let Some(proof) = h.proof.clone() else {
+            return 0;
+        };
+        (h.actor_id, proof, s.physical.manifest, h.equipment_epoch)
+    };
+    super::super::trial::equipped_demo(actor, inventory, &proof, manifest, epoch).unwrap_or(0)
 }
 
 pub(super) fn near(p: Vec3, q: Vec3) -> bool {
@@ -424,6 +458,7 @@ pub(super) fn poll(ctx: &Context, s: &mut State, now: Instant) {
             .and_then(|(a, o)| proof(&a, &o, s.physical.manifest));
         if exact.is_some() && exact == h.proof {
             h.status = EQUIPPED;
+            h.equipment_epoch = accounts::epoch();
             s.change(READY, "whole bag equipped, exact player contents verified");
         } else {
             h.proof = exact;

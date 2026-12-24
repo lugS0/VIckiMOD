@@ -19,7 +19,7 @@ fn prepare_purchase(ledger: &mut Checkout, actor: u32, key: u64) -> Option<Order
     let request = buckme::Request::new(
         key, actor, -5, buckme::SIX_PROPERTIES, "Rental", buckme::ICON_GARAGE,
     )?;
-    ledger.prepare(Method::Checking, request)
+    ledger.purchase(Method::Checking, request)
 }
 
 fn ready_for_delivery(ledger: &mut Checkout, order: OrderId) -> bool {
@@ -43,7 +43,13 @@ fn ready_for_delivery(ledger: &mut Checkout, order: OrderId) -> bool {
    once. The caller owns the item or property change and its persistence.
    Prepare any fallible work before consuming the settlement.
 
-For character cash, use `Method::Cash`. For a reward, pass a positive delta.
+For character cash, use `Method::Cash`. A purchase requires a negative
+delta. Use `ledger.reward(method, request)` for a positive delta.
+`ledger.pending_ticket(order)` identifies a pending confirmation. After a
+match, `ledger.receipt(order)` returns the operation and transaction proof,
+including the original purchase ID for refunds. Reading this history
+never consumes a settlement. Only `take_settlement` gates delivery.
+
 Core checks the actor and a fresh one-use wallet quote for cash. The SDK
 requires an observed wallet change and a native transaction. Checking also
 requires Core's matched submission and report for that order. A standalone
@@ -96,29 +102,51 @@ preview. Press Enter once within eight seconds to approve, or close F11
 to cancel the preview. Do not repeat a pending request. Use
 `permitcancel` before opening F11 to withdraw the review.
 
-To exercise the physical control instead, follow these steps.
+For a world checkout in a managed Windows Playground session, use the
+matching VODKA and Six Core builds. Keep F11 closed throughout.
 
 1. Stand still outdoors on foot with menus closed. Use `permitcash` or
-   `permitbank` to place an offer 1.5 metres ahead. The MCP action only
-   prepares a quote. Walk away or use `permitcancel` to withdraw it.
-   Unused offers expire after 60 seconds.
-2. Press the game's **Loot** control at the offer. Within 30 seconds open
-   **F11 → Money → Economy** for cash or **F11 → Money → BuckMe** for
-   checking. Cash waits for the Economy tab to supply a fresh wallet quote.
-   Wait for a **−1** preview marked **Mod** or **Six Playground**. Use
-   **Enter** to approve it, or leave the preview to cancel. Do not use the
-   arrow keys to initiate a separate transaction.
-3. Check `diagnostics.permit` for `delivered`, the receipt and the new
-   holder. A cash receipt includes a native transaction and matching wallet
+   `permitbank` to place an offer 1.5 metres ahead. If you already own
+   both permits, use `permitentry` to review a one-time $1 BuckMe entry fee.
+   The entry test uses the same checking debit allowance and grants no
+   permanent marker. MCP can place an offer or withdraw it with `permitcancel`.
+   An unused offer expires after 60 seconds.
+2. Keep the marker on screen. Tap and release **Loot** at the review prompt.
+   Both configured keyboard bindings work. The controller shortcuts are
+   **Y** on Xbox and **Triangle** on PlayStation. Wait for **Confirm $1**
+   with the intended payment method and purpose. Tap Loot again to approve.
+   To decline the preview use **Backspace**, **B** or **Circle**. If Loot
+   uses Backspace, that key only activates Loot. Walk away to leave the
+   interaction before confirmation. A hold cannot confirm a new prompt.
+3. Check `diagnostics.permit` for `delivered` and the receipt. A permit
+   changes the holder list. The entry fee leaves that list unchanged.
+   A cash receipt includes a native transaction and matching wallet
    change. Checking also requires a matching native report. A pending
    request must finish in Core. Do not retry a locked purchase.
-4. Close F11. Use the displayed context control near the marker to check
+4. For a permit, use the displayed context control near the marker to check
    ownership. The nearest permit within 20 metres is shown to its owner.
    If both locations are in interaction range, one prompt covers both.
 5. Save in game and reload that slot. Check `holders` in Lucia, Jason order,
    then switch characters and check the marker again. A save taken during
    payment records a lock for that permit. Restoring it never replays the
    order. Old saves without permits still load.
+
+### Choosing nearby actions
+
+Use [`world::select_station`](../crates/six-sdk/src/world.rs) with enabled
+pairs of station and priority for the same action. An expired or distant
+station cannot win. Higher priorities win first, followed by shorter
+distance and lower channel number. Call `interact_with` on the winner.
+Submit other markers with input disabled or clear their channels.
+
+Core's managed Loot path yields to external plugins watching Loot and
+prioritizes permit reviews over nearby collection points. It requires
+a projected DX12 prompt and a fresh physical input edge. Scripted MCP
+gestures cannot activate the prompt. A successful draw submission cannot
+prove the player saw the text. Changing character or save, leaving
+interaction range or opening F11 cancels an unsubmitted review. If the
+host has no physical input support, use `reviewcash` or `reviewbank` and
+the F11 workflow above.
 
 The [booth tests](../plugins/six-playground/src/permit/tests.rs) exercise
 the SDK ledger with synthetic account and payment services. Verify the

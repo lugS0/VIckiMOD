@@ -250,7 +250,26 @@ pub(in crate::economy) fn update(
         None
     };
     let mut diagnostic = None;
-    let (ctx, key) = s.review_input(ctx, key, input, keys.inspector_open || keys.f10_menu_open);
+    let (mut ctx, mut key) =
+        s.review_input(ctx, key, input, keys.inspector_open || keys.f10_menu_open);
+    use crate::game_thread::interaction::{Decision, decision};
+    if let Some(r) = active
+        && s.queue.manual_review()
+        && let Some(d) = decision(
+            2,
+            target.as_ref().map(|t| t.actor as u32),
+            r.token,
+            r.request.delta,
+            s.trial.status == PREVIEW,
+        )
+    {
+        ctx.focus = Some(input);
+        key = match d {
+            Decision::Wait => Input::Wait,
+            Decision::Confirm => Input::Confirm,
+            Decision::Cancel => Input::Cancel,
+        };
+    }
     s.step(ctx, target, key, |t, d, slot| {
         crate::host::with_economy_permit(revision, || {
             if !usable

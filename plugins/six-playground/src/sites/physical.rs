@@ -237,21 +237,32 @@ fn targeted_item(d: six_sdk::loot_spawn::trial::BagView, actor: u8, slot: Slot) 
         .filter(|&i| d.select(slot, ITEMS[i].0, 1).is_some())
         .min_by_key(|&i| d.quantity(other, ITEMS[i].0).unwrap_or(0) > 0)
 }
-fn plan(point: Vec3, bag: bool, actor: u8, destination: Option<Slot>) -> Option<(Site, Manifest)> {
+fn plan(
+    point: Vec3,
+    action: Action,
+    actor: u8,
+    destination: Option<Slot>,
+) -> Option<(Site, Manifest)> {
+    let bag = matches!(
+        action,
+        Action::Spawnbag | Action::Keepbag | Action::Keepjewels
+    );
     let plan = if bag {
-        Plan::filled(
-            point,
-            &[
-                Stack {
-                    item: ITEMS[0].0,
-                    count: 3,
-                },
-                Stack {
-                    item: ITEMS[1].0,
-                    count: 2,
-                },
-            ],
-        )
+        let counts = if matches!(action, Action::Keepjewels) {
+            persistent::JEWELS
+        } else {
+            persistent::MIXED
+        };
+        let stacks: Vec<_> = ITEMS
+            .into_iter()
+            .zip(counts)
+            .filter(|(_, count)| *count > 0)
+            .map(|((item, _), count)| Stack {
+                item,
+                count: count.into(),
+            })
+            .collect();
+        Plan::filled(point, &stacks)
     } else {
         let view = managed::view();
         let i = if let Some(slot) = destination {
@@ -287,6 +298,20 @@ impl Lab {
                 (a.remove)(o.serial, false);
             }
         }
+    }
+    pub(crate) fn equipped_demo(&self, actor: u8) -> Option<(u64, u32)> {
+        let o = self.physical.as_ref()?;
+        if !handoff_enabled()
+            || RESTORED.load(Acquire)
+            || o.stage != Stage::Equipped
+            || !o.bag()
+            || o.temp.actor != actor
+            || o.handoff != world::physical::EQUIPPED
+        {
+            return None;
+        }
+        let id = world::physical::equipped_demo(o.serial, u32::from(actor))?;
+        Some((o.serial, id))
     }
     pub(crate) fn take_bag(&mut self, api: &SixCoreApiV1, f: Frame) -> &'static str {
         let (Some(o), Some(native), Some(minute)) = (&mut self.physical, resolve(), self.minute)
@@ -328,14 +353,17 @@ impl Lab {
             Action::Keeppropb => Some(Slot::B),
             _ => None,
         };
-        let keep = destination.is_some() || matches!(action, Action::Keepbag | Action::Keepprop);
+        let keep = destination.is_some()
+            || matches!(
+                action,
+                Action::Keepbag | Action::Keepprop | Action::Keepjewels
+            );
         let show = matches!(action, Action::Showprop);
         let persistent = keep || show;
         let (mut site, manifest) = if show {
             let saved = SAVED.lock();
             let Some(s) = saved
-                .physical
-                .as_ref()
+                .placement(self.selected_site)
                 .filter(|v| self.minute.is_some_and(|m| v.available(m)))
             else {
                 return "No available persistent site";
@@ -348,11 +376,17 @@ impl Lab {
                 .find(|slot| Some(slot.id()) == s.destination);
             (s.plan.clone(), m)
         } else {
-            if keep && (SAVED.lock().physical.is_some() || self.minute.is_none()) {
-                return "Persistent placement occupied or clock unavailable";
+            let point = f.ahead(2.25);
+            if keep {
+                let saved = SAVED.lock();
+                if saved.placement(self.selected_site).is_some() || self.minute.is_none() {
+                    return "Persistent placement occupied or clock unavailable";
+                }
+                if !saved.clear_of_others(self.selected_site, point) {
+                    return "Place sites more than 12 m apart";
+                }
             }
-            let bag = matches!(action, Action::Spawnbag | Action::Keepbag);
-            let Some((mut site, m)) = plan(f.ahead(2.25), bag, f.actor, destination) else {
+            let Some((mut site, m)) = plan(point, action, f.actor, destination) else {
                 return "No compatible stack or invalid manifest";
             };
             if keep {
@@ -379,9 +413,11 @@ impl Lab {
         if persistent {
             let mut saved = SAVED.lock();
             if RESTORED.load(Acquire)
-                || (keep && saved.physical.is_some())
+                || (keep
+                    && (saved.placement(self.selected_site).is_some()
+                        || !saved.clear_of_others(self.selected_site, point)))
                 || (show
-                    && saved.physical.as_ref().is_none_or(|s| {
+                    && saved.placement(self.selected_site).is_none_or(|s| {
                         s.plan != site
                             || s.destination != destination.map(Slot::id)
                             || !self.minute.is_some_and(|m| s.available(m))
@@ -394,9 +430,9 @@ impl Lab {
             if keep {
                 let mut p = persistent::Placement::new(site.clone());
                 p.destination = destination.map(Slot::id);
-                saved.physical = Some(p);
+                saved.set_placement(self.selected_site, Some(p));
             }
-            self.materialize = false;
+            self.materialize[self.selected_site] = false;
         }
         site.collected_at = None;
         self.hide(api);
@@ -471,7 +507,7 @@ impl Lab {
         let s = (native.read)();
         if o.stage == Stage::Handoff {
             o.poll_bag(self.minute);
-            self.materialize |= o.persistent && o.stage == Stage::Equipped;
+            self.materialize[self.selected_site] |= o.persistent && o.stage == Stage::Equipped;
             o.station.clear(api);
             return;
         }
@@ -563,7 +599,7 @@ impl Lab {
             match o.stage {
                 Stage::Confirmed => {
                     persistent::settle(&o.temp.plan, self.minute, true);
-                    self.materialize = true;
+                    self.materialize[self.selected_site] = true;
                 }
                 Stage::Failed => persistent::settle(&o.temp.plan, None, false),
                 Stage::Locked => persistent::lock(&o.temp.plan),
@@ -577,16 +613,17 @@ impl Lab {
     }
     pub(crate) fn physical_evidence(&self, automation: bool) -> Value {
         let enabled = automation && collection_enabled() && resolve().is_some();
-        let site = SAVED
-            .lock()
-            .physical
-            .as_ref()
-            .map(|s| s.evidence(self.minute));
+        let sites: [Option<Value>; persistent::SLOTS] = {
+            let saved = SAVED.lock();
+            std::array::from_fn(|i| saved.placement(i).map(|p| p.evidence(self.minute)))
+        };
+        let selected = self.selected_physical();
+        let site = &sites[self.selected_site];
         let handoff_enabled = enabled && handoff_enabled();
         let Some(o) = &self.physical else {
-            return json!({"enabled":enabled,"targeting":true,"stage":"idle","serial":0,"persistent":false,"site":site,"handoff_enabled":handoff_enabled,"handoff":0});
+            return json!({"enabled":enabled,"selected":selected,"sites":sites,"targeting":true,"stage":"idle","serial":0,"persistent":false,"site":site,"handoff_enabled":handoff_enabled,"handoff":0});
         };
-        json!({"enabled":enabled,"targeting":true,"site":site,"persistent":o.persistent,"handoff":o.handoff,"handoff_enabled":handoff_enabled,"stage":o.stage,"kind":if o.bag(){"bag"}else{"loose"},
+        json!({"enabled":enabled,"selected":selected,"sites":sites,"targeting":true,"site":site,"persistent":o.persistent,"handoff":o.handoff,"handoff_enabled":handoff_enabled,"stage":o.stage,"kind":if o.bag(){"bag"}else{"loose"},
             "destination":o.destination.map(Slot::id),"review":o.review.is_some_and(|at| at.elapsed() < Duration::from_secs(5)),
             "serial":o.serial,"item":o.manifest.model_item,"quantity":o.manifest.counts.iter().sum::<u32>(),
             "contents":o.temp.plan.contents,"inspections":o.inspections,"description":describe(&o.temp.plan),
@@ -620,8 +657,18 @@ mod tests {
         assert_eq!(targeted_item(d, 1, Slot::A), None);
     }
     #[test]
+    fn jewelry_recipe_is_distinct_and_restores_exactly() {
+        let (mut s, m) = plan(Vec3::new(1., 2., 3.), Action::Keepjewels, 1, None).unwrap();
+        assert_eq!(m.counts, [0, 0, 1, 1, 1, 0]);
+        s.respawn = Some(60);
+        let mut p = persistent::Placement::new(s);
+        assert_eq!(p.manifest(), Some(m));
+        p.plan.contents.insert(item(ITEMS[4].0), 2);
+        assert!(!p.valid());
+    }
+    #[test]
     fn bag_manifest_and_presented_items_are_identical() {
-        let (site, m) = plan(Vec3::new(4., 5., 6.), true, 1, None).unwrap();
+        let (site, m) = plan(Vec3::new(4., 5., 6.), Action::Keepbag, 1, None).unwrap();
         assert_eq!(m.model_item, FILLABLE_BAG);
         assert_eq!(m.counts, [3, 2, 0, 0, 0, 0]);
         assert_eq!(site.contents.len(), 2);

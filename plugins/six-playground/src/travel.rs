@@ -11,6 +11,7 @@ pub(crate) enum Destination {
     Interaction,
     CurbPermit,
     GaragePermit,
+    DemoVehicle,
 }
 
 impl Request {
@@ -40,14 +41,17 @@ fn valid(p: Vec3) -> bool {
     p != Vec3::ZERO && p.x.abs() <= 15000. && p.y.abs() <= 15000. && (-200.0..=2000.).contains(&p.z)
 }
 
-fn landing(player: Vec3, site: Vec3) -> Option<Vec3> {
+fn landing(player: Vec3, site: Vec3, vehicle: bool) -> Option<Vec3> {
     // Stay on the approach side, within both the 2-6 m spawn and 1-2.5 m inspection ranges.
     let delta = player - site;
     let d = delta.x.hypot(delta.y);
     if !valid(site) || d < 0.1 {
         return None;
     }
-    Some(site + Vec3::new(delta.x, delta.y, 0.).scale(2.25 / d))
+    // A 2.25 m rear approach landed on the trunk of the validation car.
+    // Stay outside the body, within the 4.5 m entry range.
+    let distance = if vehicle { 3.5 } else { 2.25 };
+    Some(site + Vec3::new(delta.x, delta.y, 0.).scale(distance / d))
 }
 
 const POLL: u32 = 0;
@@ -116,7 +120,10 @@ impl Play {
         {
             return "Wait for idle outdoor free roam with the same actor";
         }
-        let site = r.site.and_then(|s| self.sites.destination(s, f));
+        let site = match r.site {
+            Some(Destination::DemoVehicle) => self.demo.target(),
+            _ => r.site.and_then(|s| self.sites.destination(s, f)),
+        };
         self.travel.begin(r, f, site, self.seq, native)
     }
 }
@@ -148,7 +155,16 @@ impl Travel {
             return "Travel cooling down";
         }
         let (op, point) = match r.action {
-            Action::ToSite => (MOVE, site.and_then(|p| landing(f.position, p))),
+            Action::ToSite => (
+                MOVE,
+                site.and_then(|p| {
+                    landing(
+                        f.position,
+                        p,
+                        matches!(r.site, Some(Destination::DemoVehicle)),
+                    )
+                }),
+            ),
             Action::Return => (MOVE, self.previous),
             Action::ToCoordinates => (MOVE, r.point()),
             Action::ToWaypoint => (READ, Some(Vec3::ZERO)),
@@ -355,6 +371,12 @@ mod tests {
         }
         assert!(!valid(Vec3::new(f32::NAN, 2., 0.)));
         assert!(!valid(Vec3::ZERO));
+    }
+    #[test]
+    fn vehicle_approach_clears_the_rear_of_the_test_car() {
+        let site = player(60.).position;
+        let target = landing(player(1.).position, site, true).unwrap();
+        assert!((target.distance(site) - 3.5).abs() < 0.01);
     }
     #[test]
     fn site_move_stays_in_spawn_annulus_and_return_is_consumed_only_after_landing() {

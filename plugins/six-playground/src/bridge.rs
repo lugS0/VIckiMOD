@@ -50,6 +50,19 @@ pub enum Action {
     Collectsite,
     Spawnprop,
     Spawnbag,
+    Spawncrates,
+    Permitentry,
+    Site1,
+    Site2,
+    Site3,
+    Site4,
+    Keepjewels,
+    Spawnvehicle,
+    Removevehicle,
+    Entervehicle,
+    Exitvehicle,
+    Watchdrop,
+    Focus,
     Spawncrate,
     Inspectcrate,
     Clearcrate,
@@ -86,6 +99,8 @@ pub struct Request {
     utc_ms: u64,
     pub id: String,
     pub action: Action,
+    #[serde(default, deserialize_with = "present")]
+    pub placement: Option<u8>,
     #[serde(default, deserialize_with = "present")]
     pub actor: Option<u8>,
     #[serde(default, deserialize_with = "present")]
@@ -151,7 +166,8 @@ pub fn profile() -> Option<(PathBuf, String)> {
 
 impl Request {
     fn fresh(&self, session: &str, seq: u64, now: u64) -> bool {
-        self.valid_arguments()
+        self.placement.is_none_or(|n| (1..=4).contains(&n))
+            && self.valid_arguments()
             && self.session == session
             && hex(&self.id)
             && self.seq > 0
@@ -354,6 +370,8 @@ impl Sink {
             s.diagnostics["interactions"],
             s.diagnostics["merchants"],
             s.diagnostics["registry"],
+            s.diagnostics["vehicle_demo"]["state"],
+            s.diagnostics["focus"],
             s.diagnostics["travel"],
             s.diagnostics["visual"]
         ]);

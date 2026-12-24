@@ -172,3 +172,39 @@ fn no_fallback_on_missing_renderer_unsafe_frame_or_foreign_serial() {
     drop(s);
     assert_eq!(mock.clears, 0);
 }
+
+#[test]
+fn pair_uses_one_atlas_and_independent_oriented_volumes() {
+    let mut mock = Mock::default();
+    let mut s = scene(&raw mut mock);
+    let mut f = frame();
+    assert_eq!(s.spawn_pair(f), "Crates submitted");
+    let p = s.active.as_ref().unwrap();
+    let mesh = p.mesh.as_ref().unwrap();
+    assert_eq!(mesh.vertices.len(), 768);
+    assert_eq!(mesh.indices.len(), 1152);
+    assert!(mesh.indices[576..].iter().all(|&i| i >= 384));
+    assert_eq!(s.evidence()["count"], 2);
+    assert_eq!(s.evidence()["ground"], "estimated");
+    let points: [Vec3; 2] = [0, 1].map(|i| p.layout.objects[i].point([0., 0., 0.8]));
+    assert!((points[1].distance(points[0]) - 2.08).abs() < 0.001);
+    mock.stats.draws = 1;
+    mock.stats.depth = 2;
+    mock.stats.status = 2;
+    for (id, position) in points.into_iter().enumerate() {
+        f.position = position;
+        s.tick(Some(f), false);
+        assert_eq!(s.evidence()["nearest"], id);
+        assert_eq!(s.evidence()["overlap"], true);
+        f.position.z += 0.23;
+        s.tick(Some(f), false);
+        assert_eq!(s.evidence()["overlap"], true);
+        f.position.z += 1.;
+        s.tick(Some(f), false);
+        assert_eq!(s.evidence()["overlap"], false);
+    }
+    assert_eq!(s.inspect(), "Crate inspected");
+    assert_eq!(s.remove(), "Crate removed");
+    assert_eq!(s.evidence()["count"], 0);
+    assert_eq!(mock.clears, 1);
+}

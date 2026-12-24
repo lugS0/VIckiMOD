@@ -22,6 +22,9 @@ pub(super) struct Broker {
     history: VecDeque<Receipt>,
 }
 impl Broker {
+    pub(super) fn active_request(&self) -> Option<(u64, i64)> {
+        self.active.map(|r| (r.ticket, r.delta))
+    }
     fn quote(&self, now: Instant) -> Quote {
         let Some(o) = &self.offer else {
             return Quote::default();

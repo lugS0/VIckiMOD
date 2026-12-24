@@ -99,19 +99,45 @@ pub(super) fn frame(ui: &UiBridgeState) -> Vec<(DoorIndicatorV1, String)> {
 
 fn stations(ui: &UiBridgeState) -> Vec<(DoorIndicatorV1, String)> {
     // Prioritize an active interaction over a nearby owned permit.
-    let mut rows = [0xec00_0007, 0xec00_0006, PERMIT_CHANNEL, 0x53495850]
+    let selected = interaction::selected(ui);
+    let key = if interaction::enabled() {
+        interaction::caption()
+    } else {
+        "Loot".into()
+    };
+    let mut rows = interaction::CHANNELS
         .into_iter()
         .filter_map(|id| {
             let ch = ui.channels.get(&id)?;
             let ind = *ch.indicators.first()?;
-            let label = [("~INPUT_LOOT~ ", "Loot"), ("~INPUT_CONTEXT~ ", "Context")]
-                .into_iter()
-                .find_map(|(prefix, control)| {
-                    let text = ch.prompt.strip_prefix(prefix)?.trim();
-                    (!text.is_empty() && text.len() <= 96 && !text.chars().any(char::is_control))
-                        .then(|| format!("{control}  /  {text}"))
-                })
-                .unwrap_or_default();
+            let label = [
+                ("~INPUT_LOOT~ ", key.as_str()),
+                ("~INPUT_CONTEXT~ ", "Context"),
+            ]
+            .into_iter()
+            .find_map(|(prefix, control)| {
+                if interaction::enabled()
+                    && (selected.is_some() || prefix == "~INPUT_LOOT~ ")
+                    && Some(id) != selected
+                {
+                    return None;
+                }
+                let text = ch.prompt.strip_prefix(prefix)?.trim();
+                (!text.is_empty() && text.len() <= 96 && !text.chars().any(char::is_control)).then(
+                    || {
+                        let label = format!("{control}  /  {text}");
+                        if id == PERMIT_CHANNEL && interaction::enabled() {
+                            label.replace(
+                                "Back cancels",
+                                &format!("{} cancels", interaction::cancel_label()),
+                            )
+                        } else {
+                            label
+                        }
+                    },
+                )
+            })
+            .unwrap_or_default();
             Some((ind, label))
         })
         .collect::<Vec<_>>();
@@ -120,16 +146,19 @@ fn stations(ui: &UiBridgeState) -> Vec<(DoorIndicatorV1, String)> {
     rows
 }
 
-pub(super) fn draw(handler: Option<usize>, frame: &[(DoorIndicatorV1, String)]) {
-    let Some(service) = SERVICE.get() else { return };
-    let Some(handler) = handler else { return };
+pub(super) fn draw(handler: Option<usize>, frame: &[(DoorIndicatorV1, String)]) -> bool {
+    let mut first = false;
+    let Some(service) = SERVICE.get() else {
+        return false;
+    };
+    let Some(handler) = handler else { return false };
     let mut rows = [Anchor::default(); 3];
     let mut label = "";
     let mut count = 0;
     // A preview is exclusive with stations. Never invite collection
     // of a zero-quantity model. Keep the title call outside both locks.
     let preview;
-    let frame = if !crate::dev_overlay::is_inspector_blocking_game_pad()
+    let frame = if !crate::dev_overlay::menu_open()
         && let Some((point, name)) = crate::economy::loot_spawn::world::display_anchor()
     {
         preview = [(
@@ -145,19 +174,20 @@ pub(super) fn draw(handler: Option<usize>, frame: &[(DoorIndicatorV1, String)]) 
     } else {
         frame
     };
-    for (ind, text) in frame.iter().take(rows.len()) {
+    for (i, (ind, text)) in frame.iter().take(rows.len()).enumerate() {
         // SAFETY: version-checked GET_SCREEN_COORD_FROM_WORLD_COORD. The two
         // independent f32 outputs remain live until the handler returns.
         if let Some(anchor) = project(*ind, |args| unsafe { call_native(handler, args)[0] }) {
             if count == 0 {
                 label = text;
+                first = i == 0 && !text.is_empty() && !text.ends_with("Stay back");
             }
             rows[count] = anchor;
             count += 1;
         }
     }
     if count == 0 && RESULT.load(Ordering::Relaxed) == 0 {
-        return;
+        return false;
     }
     // SAFETY: validated fixed table, synchronous spans, no retained pointers.
     let accepted = unsafe {
@@ -170,6 +200,7 @@ pub(super) fn draw(handler: Option<usize>, frame: &[(DoorIndicatorV1, String)]) 
         )
     } == OK;
     RESULT.store(if accepted { count as u32 } else { 255 }, Ordering::Release);
+    first && accepted
 }
 
 /// Debug status only. A successful submission does not prove visibility.

@@ -10,6 +10,7 @@ use std::{
     ffi::c_void,
     sync::Arc,
 };
+pub mod scene;
 
 const MAX_ENTRIES: usize = 1024;
 const MAX_BYTES: usize = 64 * 1024 * 1024;

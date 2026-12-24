@@ -178,6 +178,22 @@ fn cash_waits_for_quote_and_both_permits_follow_the_purchaser() {
 }
 
 #[test]
+fn entry_debit_keeps_both_existing_permits_without_replay() {
+    let (mut b, mut s) = start();
+    s.holders[1] = [Permit::Owned(CURB), Permit::Owned(GARAGE)];
+    let prior = s.holders;
+    assert!(b.prepare_order(&s, 1, Method::Checking, CURB, true));
+    let now = Instant::now();
+    b.advance(&mut s, now, true);
+    assert_eq!(b.stage, Stage::Pending);
+    pay_bank();
+    b.advance(&mut s, now, false);
+    assert_eq!(b.stage, Stage::Delivered);
+    assert_eq!(s.holders, prior);
+    assert!(!b.prepare_order(&s, 1, Method::Checking, CURB, true));
+    assert_eq!((REQUESTS.get(), BANK.get()), (1, 799));
+}
+#[test]
 fn previews_cancel_and_expire_without_charging() {
     let (mut b, mut s) = start();
     for method in [Method::Cash, Method::Checking] {
