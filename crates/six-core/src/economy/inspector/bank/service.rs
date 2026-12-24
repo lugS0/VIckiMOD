@@ -283,7 +283,7 @@ pub extern "system" fn six_core_buckme_requests_v1() -> *const RequestsV1 {
         poll,
         latest,
     };
-    &API
+    crate::validation_api(&API)
 }
 
 #[cfg(test)]
@@ -320,6 +320,11 @@ mod tests {
     fn sdk_callbacks_are_nonblocking_under_contention() {
         let _held = STATE.lock();
         let raw = six_core_buckme_requests_v1();
+        if !cfg!(feature = "validation") {
+            assert!(raw.is_null());
+            return;
+        }
+        assert!(!raw.is_null());
         // SAFETY: the getter returns the static service table.
         let api = unsafe { &*raw };
         assert_eq!((api.size, api.version), (size_of::<RequestsV1>() as u32, 1));

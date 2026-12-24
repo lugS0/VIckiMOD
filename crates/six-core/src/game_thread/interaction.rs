@@ -4,9 +4,10 @@ use super::*;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 const LOOT: u32 = 0x41ac83d1;
-pub(super) const CHANNELS: [u32; 6] = [
+pub(super) const CHANNELS: [u32; 7] = [
     PERMIT_CHANNEL,
     0xec00_0030, // Named placement inspection, without checkout privileges.
+    0xec00_0031, // Standalone workshop example. Only the player confirms in Core.
     0xec00_0007,
     LOOT_TRIAL_CHANNEL,
     0xec00_0016,

@@ -93,14 +93,9 @@ pub extern "system" fn six_core_physical_loot_v1() -> *const physical::ApiV1 {
         spawn,
         remove,
     };
-    if [
-        "SIX_PLAYGROUND_AUTOMATION",
-        "SIX_SITE_COLLECTION_TEST",
-        "SIX_LOOT_MODEL_PREVIEWS",
-    ]
-    .iter()
-    .all(|k| std::env::var(k).as_deref() == Ok("1"))
-        && std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
+    if crate::economy::managed_playground()
+        && std::env::var("SIX_SITE_COLLECTION_TEST").as_deref() == Ok("1")
+        && std::env::var("SIX_LOOT_MODEL_PREVIEWS").as_deref() == Ok("1")
     {
         &API
     } else {

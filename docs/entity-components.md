@@ -6,6 +6,11 @@ rules to their persistent names. The plugin chooses which models it trusts,
 where the group belongs and how players interact with it. The JSON cannot
 run code or request a payment by itself.
 
+The [Workshop example](../examples/six-workshop/) builds a standalone
+plugin from a one-site scene. You can test planning and settlement
+offline. Live props, charges and bag claims require a
+[validation Core](sdk-readiness.md#build-and-runtime-gates).
+
 ## Define a scene
 
 [Playground's world.json](../plugins/six-playground/world.json) contains

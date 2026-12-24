@@ -35,6 +35,15 @@ Install one plugin at a time on a test save. Native plugins run code on your PC.
 
 The public ZIP excludes game data and third-party vehicle assets. For Interiors, reuse a compatible catalog or generate one from your game files. The launcher can run the bundled Rust scanner and vehicle importer offline with separate approvals on Windows or Linux x64. The game plugins remain Windows binaries. A first full Vehicles import needs the original Real Car Logos v1.7 release ZIP. [Compatible updates can reuse the converted files](docs/installation.md#reuse-a-vehicle-import-on-update) without downloading the pack again. With VODKA host v1, [choose which vehicle changes to enable](docs/07-optional-plugins.md#vodka-provider-settings) without repeating the import.
 
+## Build a gameplay mod
+
+Start with the [Six SDK guide](docs/sdk-getting-started.md) and build the
+[standalone Workshop example](examples/six-workshop/) without the game.
+The [support matrix](docs/sdk-readiness.md) distinguishes the Core v7
+binary interface, optional host services and validation-only native writes.
+Use the [API reference](docs/sdk-reference.md) to find a service or the
+[migration guide](docs/sdk-migration.md) to update a plugin.
+
 ## Troubleshooting and development
 
 - Check `mods/six_mods/logs/six_core.log` for registration and bridge errors. If a problem occurs, disable **Native mods** and compare. See the [Six VODKA loading guide](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/modding.md).

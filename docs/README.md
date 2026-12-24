@@ -9,10 +9,18 @@
 - [Building and staging](building.md)
 - [Versioning and releases](releasing.md)
 
+## Write a plugin
+
+- [Getting started with the Six SDK](sdk-getting-started.md) and [Workshop example](../examples/six-workshop/)
+- [Support matrix and offline checks](sdk-readiness.md)
+- [API reference](sdk-reference.md) and [migration guide](sdk-migration.md)
+- [Native asset authoring](native-archetypes.md) and [offline asset catalogs](additive-assets.md)
+- [Native entities and streaming](entities.md) and [named prop sites](entity-components.md)
+- [Nearby observations](nearby.md) and [merchant labels](merchant-validation.md)
+
 ## Developer validation
 
-- [SDK compatibility, feature status and offline checks](sdk-readiness.md)
-- [Phase 7 roadmap and evidence rules](phase-7.md)
+- [Phase 7 status and evidence rules](phase-7.md)
 - [Playground, MCP and isolated experiments](playground.md)
 - [Inventory and equipped containers](inventory-api.md)
 - [World loot, interaction and respawn](world-loot.md)

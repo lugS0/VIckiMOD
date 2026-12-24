@@ -158,33 +158,9 @@ pub struct Entities {
 }
 
 #[cfg(windows)]
-unsafe fn endpoint<T>(name: &std::ffi::CStr) -> Option<&'static T> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let dll: Vec<u16> = "six_core.dll\0".encode_utf16().collect();
-    // SAFETY: callers pair each fixed export with the corresponding table.
-    // Core remains loaded throughout callbacks. Check the common header
-    // before forming a reference to the entire process-lifetime table.
-    unsafe {
-        let module = GetModuleHandleW(dll.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let f = GetProcAddress(module, name.as_ptr().cast())?;
-        let t = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            extern "system" fn() -> *const T,
-        >(f)();
-        let header = t.cast::<[u32; 2]>().as_ref()?;
-        if *header != [size_of::<T>() as u32, 1] {
-            return None;
-        }
-        t.as_ref()
-    }
-}
-#[cfg(windows)]
 pub fn resolve() -> Option<&'static Service> {
     // SAFETY: fixed legacy v1 ABI.
-    unsafe { endpoint(c"six_core_objects_v1") }
+    unsafe { crate::extension::table(c"six_core_objects_v1", 1, crate::extension::Layout::Exact) }
 }
 #[cfg(not(windows))]
 pub fn resolve() -> Option<&'static Service> {
@@ -195,7 +171,7 @@ pub fn resolve() -> Option<&'static Service> {
 #[cfg(windows)]
 pub fn entities() -> Option<&'static Entities> {
     // SAFETY: fixed keyed v1 ABI.
-    unsafe { endpoint(c"six_core_entities_v1") }
+    unsafe { crate::extension::table(c"six_core_entities_v1", 1, crate::extension::Layout::Exact) }
 }
 #[cfg(not(windows))]
 pub fn entities() -> Option<&'static Entities> {

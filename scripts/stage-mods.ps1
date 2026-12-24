@@ -41,16 +41,26 @@ try {
     $SavesDest = Join-Path $ModDataDir "saves"
     $LogsDest = Join-Path $ModDataDir "logs"
 
-    New-Item -ItemType Directory -Force -Path $Dest, $OverridesDest, $PropsDest, $RobDest, $CoopDest, $GeneratedDest, $SavesDest, $LogsDest | Out-Null
-
     $ReleaseDir = Join-Path $RepoRoot "target\release"
-    if (Test-Path (Join-Path $ReleaseDir "six_core.dll")) {
-        Copy-Item (Join-Path $ReleaseDir "six_core.dll") (Join-Path $Dest "six_core.dll") -Force
-    }
-
     $AllAsi = @("six_interiors", "six_properties", "six_robberies", "six_activities", "six_coop",
                 "six_gps", "six_districts", "six_story", "six_vehicles")
     $Selected = if ($AllPlugins) { $AllAsi } else { $Plugins }
+    # Verify every selected binary before touching the installation.
+    $Required = @("six_core.dll")
+    foreach ($plugin in $Selected) {
+        if ($plugin -notin $AllAsi) { throw "Unknown player plugin: $plugin" }
+        $Required += "$plugin.dll"
+    }
+    if ($Selected -contains "six_coop") { $Required += "six_coop_server.exe" }
+    foreach ($file in $Required) {
+        $source = Join-Path $ReleaseDir $file
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing player binary: $file" }
+        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($source)).Contains("six_core_validation_build_v1`0")) {
+            throw "Validation build of Six Core cannot be staged for players."
+        }
+    }
+    New-Item -ItemType Directory -Force -Path $Dest, $OverridesDest, $PropsDest, $RobDest, $CoopDest, $GeneratedDest, $SavesDest, $LogsDest | Out-Null
+    Copy-Item (Join-Path $ReleaseDir "six_core.dll") (Join-Path $Dest "six_core.dll") -Force
     $Features = @("gps", "districts", "story", "vehicles") | Where-Object { $Selected -contains "six_$_" }
     if ($Features) {
         Copy-Item -LiteralPath "docs\feature-notices.txt" -Destination $ModDataDir -Force
@@ -62,9 +72,7 @@ try {
         $targetAsi = Join-Path $Dest "$asi.asi"
         if ($Selected -contains $asi) {
             $dll = Join-Path $ReleaseDir "$asi.dll"
-            if (Test-Path $dll) {
-                Copy-Item $dll $targetAsi -Force
-            }
+            Copy-Item $dll $targetAsi -Force
         }
         elseif (Test-Path $targetAsi) {
             Remove-Item $targetAsi -Force
@@ -74,9 +82,7 @@ try {
     $coopSrvDest = Join-Path $Dest "six_coop_server.exe"
     if ($AllPlugins -or ($Selected -contains "six_coop")) {
         $coopSrv = Join-Path $ReleaseDir "six_coop_server.exe"
-        if (Test-Path $coopSrv) {
-            Copy-Item $coopSrv $coopSrvDest -Force
-        }
+        Copy-Item $coopSrv $coopSrvDest -Force
     }
     elseif (Test-Path $coopSrvDest) {
         Remove-Item $coopSrvDest -Force

@@ -86,22 +86,8 @@ pub struct LootApiV1 {
 
 #[cfg(windows)]
 pub fn resolve() -> Option<&'static LootApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: the versioned export belongs to the resident Core module.
-    unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(module, c"six_core_loot_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const LootApiV1,
-        >(sym);
-        let api = get().as_ref()?;
-        (api.version == 1 && api.size as usize >= size_of::<LootApiV1>()).then_some(api)
-    }
+    // SAFETY: this versioned getter returns a resident LootApiV1 table.
+    unsafe { crate::extension::table(c"six_core_loot_v1", 1, crate::extension::Layout::Prefix) }
 }
 
 pub const PURCHASE: u32 = 1;

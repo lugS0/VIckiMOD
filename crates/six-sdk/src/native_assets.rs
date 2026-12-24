@@ -67,14 +67,15 @@ impl AssetV1 {
         })
     }
 }
-/// Ask the running host about this exact key. Unknown and older hosts return zero.
 #[cfg(windows)]
-pub fn status(model: u64) -> u32 {
+type Query = extern "system" fn(u64) -> u32;
+
+#[cfg(windows)]
+pub(crate) fn query() -> Option<Query> {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    type Query = extern "system" fn(u64) -> u32;
     static QUERY: std::sync::OnceLock<Option<Query>> = std::sync::OnceLock::new();
     // SAFETY: the versioned status export is part of the process image.
-    let query = QUERY.get_or_init(|| unsafe {
+    *QUERY.get_or_init(|| unsafe {
         let f = GetProcAddress(
             GetModuleHandleW(std::ptr::null()),
             c"vodka_native_asset_status_v1".as_ptr().cast(),
@@ -83,8 +84,12 @@ pub fn status(model: u64) -> u32 {
             unsafe extern "system" fn() -> isize,
             Query,
         >(f))
-    });
-    query.map_or(0, |get| get(model))
+    })
+}
+/// Ask the running host about this exact key. Unknown and older hosts return zero.
+#[cfg(windows)]
+pub fn status(model: u64) -> u32 {
+    query().map_or(0, |get| get(model))
 }
 #[cfg(not(windows))]
 pub fn status(_: u64) -> u32 {

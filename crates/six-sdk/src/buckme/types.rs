@@ -82,25 +82,8 @@ pub struct TransactionTypesV1 {
 
 #[cfg(windows)]
 pub fn transaction_types() -> Option<&'static TransactionTypesV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
-    // SAFETY: Resolve the versioned getter on resident Core, then validate its prefix.
-    unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(module, c"six_core_buckme_types_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const TransactionTypesV1,
-        >(sym);
-        let raw = get();
-        if raw.is_null() || raw.cast::<u32>().read() < size_of::<TransactionTypesV1>() as u32 {
-            return None;
-        }
-        ((*raw).version == 1).then_some(&*raw)
-    }
+    // SAFETY: this versioned getter returns a resident TransactionTypesV1 table.
+    unsafe { crate::extension::table(c"six_core_buckme_types_v1", 1, crate::extension::Layout::Prefix) }
 }
 
 #[cfg(not(windows))]

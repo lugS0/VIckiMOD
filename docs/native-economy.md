@@ -4,6 +4,10 @@ On Windows with game build 1.0.2.1, set `SIX_ECONOMY_TRACE=1` to enable
 the **Economy** and **Evidence** tabs in F11 and the Six Core trace. This switch alone
 enables observation only. Leave it unset for ordinary play.
 
+Cash and checking writes below require a [validation Core](sdk-readiness.md#build-and-runtime-gates)
+and a copied profile. In player builds the account observations can still
+resolve independently of the cash and checking request tables.
+
 ## Economy SDK
 
 Use [six_sdk::economy::Economy](../crates/six-sdk/src/economy.rs) in

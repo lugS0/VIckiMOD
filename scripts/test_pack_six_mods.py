@@ -42,7 +42,7 @@ class Packaging(unittest.TestCase):
         self.put(pack.SUMS, pack.manifest({p: pack.digest(b"public") for p in pack.PUBLIC}))
         # A staged validation profile can have developer plugins in either directory.
         for folder in ("mods", "optional"):
-            for plugin in ("six_playground", "six_permit"):
+            for plugin in ("six_playground", "six_permit", "six_workshop"):
                 name = f"{folder}/{plugin}.asi"
                 self.assertNotIn(name, pack.PUBLIC)
                 self.put(name, b"developer only")
@@ -53,6 +53,18 @@ class Packaging(unittest.TestCase):
         self.put("mods/six_vehicles.asi", b"changed")
         with self.assertRaisesRegex(ValueError, "checksums"):
             pack.public_files(self.root)
+
+    def test_repack_refuses_checksummed_validation_core(self):
+        files = {p: b"player" for p in pack.PUBLIC}
+        files["optional/six_properties.asi"] += pack.VALIDATION_MARKER
+        for name, data in files.items():
+            self.put(name, data)
+        self.put(pack.SUMS, pack.manifest({p: pack.digest(b) for p, b in files.items()}))
+        with self.assertRaisesRegex(ValueError, "Validation build"):
+            pack.public_files(self.root)
+        with self.assertRaisesRegex(ValueError, "Validation build"):
+            pack.write_archive(self.root / "player.zip", files.items(), 1)
+        self.assertFalse((self.root / "player.zip").exists())
 
     def test_unsafe_or_duplicate_paths_leave_previous_zip_intact(self):
         out = self.put("friends.zip", b"prior")

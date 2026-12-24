@@ -62,22 +62,8 @@ pub struct CashApiV1 {
 /// Resolve after Core loads. As with the main ABI, Core must remain loaded.
 #[cfg(windows)]
 pub fn resolve() -> Option<&'static CashApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<u16> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: resolve only the versioned export on the resident Core module.
-    unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let symbol = GetProcAddress(module, c"six_core_cash_v1".as_ptr().cast())?;
-        let load = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const CashApiV1,
-        >(symbol);
-        let api = load().as_ref()?;
-        (api.version == 1 && api.size as usize >= size_of::<CashApiV1>()).then_some(api)
-    }
+    // SAFETY: this versioned getter returns a resident CashApiV1 table.
+    unsafe { crate::extension::table(c"six_core_cash_v1", 1, crate::extension::Layout::Prefix) }
 }
 
 #[cfg(test)]

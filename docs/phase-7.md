@@ -1,63 +1,30 @@
-# Phase 7 validation and API work
+# Phase 7 status and validation evidence
 
-Use [Playground](playground.md) and the [VODKA MCP bridge](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md)
-for repeatable experiments on a backed-up copy. Preserve the host ABI and
-keep write experiments disabled on ordinary installations.
+Phase 7 adds optional services around Six Core ABI 7. The current source
+supports developer testing on Windows x64 with game build 1.0.2.1. The
+[SDK support matrix](sdk-readiness.md) distinguishes player interfaces
+from features that require a validation build. This page records work in
+the repository and individual test observations. Check release notes for
+the contents of a specific distribution.
 
-## Validation entry points
+## What is available
 
-Use [nearby observations](nearby.md) for carried objects, the validation camera
-and previews. [World loot](world-loot.md) describes the receipt required to
-consume a temporary placement. The [parking permit](payment-api.md) example
-keeps checkout testing separate from existing properties. See the
-[asset example](additive-assets.md) for provider preflight and the
-[SDK support matrix](sdk-readiness.md) for compatibility checks.
+| Work | Implementation | Boundaries |
+| --- | --- | --- |
+| 7A–C, shared runtime and saves | [Game-synchronized state](save-validation.md) and per-slot plugin snapshots | Register before load. Only a committed game save persists new state. |
+| 7D–N, gameplay services | [Native balances](native-economy.md), [container discovery](inventory-api.md), [checkout](payment-api.md) and [loot](world-loot.md) | Reads can be incomplete. Writes require validation. Savings transfers, custom phone labels and payment requests in the phone remain open. |
+| 7O–Q, interactions and testing | [Station prompts](../crates/six-sdk/src/world.rs), [asset catalogs](additive-assets.md), [Playground](playground.md) and the [local MCP bridge](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md) | F11 and preview geometry are developer tools. Use native entities for physical objects. |
+| 7S–T, checkout and pickup | [Permit example](../examples/payment-permit/) and [persistent physical pickups](world-loot.md) | Verify approval, native receipts, delivery, cooldown and reload independently. |
+| 7U–V, native props | [Registered prop models](native-archetypes.md) and stock controls | The verified adapter supports opt-in prop pairs. A registered model still needs an instance and a collision check. |
+| 7W–X, instances and streaming | [Keyed entities and WorldStream](entities.md) | Track ownership, lease and serial for each prop. Save plans and cooldowns. Rebuild runtime handles after load. |
+| 7Y–Z, named sites | [Configured placements and components](entity-components.md) | Playground exercises free, locked and paid sites. A paid site requires human approval. An uncertain reward stays locked. |
+| 7R, SDK stabilization | [Capability checks](sdk-readiness.md#interpret-capability-flags), [API reference](sdk-reference.md), [migration](sdk-migration.md), build isolation and [Workshop](../examples/six-workshop/) | Build the standalone example with [Getting started](sdk-getting-started.md). Player packages must exclude validation Core and developer plugins. |
 
-## Development order
+## Windows validation results
 
-1. **7Q, Playground.** Run the automatic checks, inspect the evidence,
-   exercise named actions and confirm cleanup. Record visual checks separately.
-   Keep adding capabilities alongside the SDK services below.
-2. **7L, inventory.** [Container discovery](inventory-api.md) identifies the
-   equipped slots and verifies contents and ownership. Validate two loaded
-   bags and a third bag type in the game. Defer empty-container allocation and
-   transfers until a reliable native route is available.
-3. **7M, loot.** [Single-unit stations](world-loot.md) require a verified
-   receipt. Check collection, refusal, save and respawn in the game.
-   Check the physical bag inventory separately from loose collection.
-4. **7N, economy.** Exercise [checkout](payment-api.md) in a gameplay plugin
-   across cancellation, save, delivery and reload. Keep legacy wallet users
-   intact until settlement and migration are verified. Phone history labels,
-   savings and transfer requests remain separate work.
-5. **7O, native UI.** Use the [station interface](../crates/six-sdk/src/world.rs)
-   for prompts. Confirm native input and rendering separately. Additional
-   graphics use VODKA's D3D12 pass. Keep F11 for development.
-6. **7P, additive assets.** Prove a new namespaced texture and static prop
-   can coexist with stock resources before connecting custom inventory items,
-   icons and localization. Test provider conflicts and missing assets.
-7. **7R, SDK release.** Verify API compatibility and examples, separate
-   supported and experimental features, rerun platform and package checks,
-   and keep developer tools out of normal player installations.
-
-## Combined Playground checks before release stabilization
-
-- **7S** — Place a $1 offer and cancel it. Then review a fresh offer with
-  the configured Loot key or Y/Triangle. Require a second press to pay.
-  Compare the receipt and balance. A BuckMe statement name needs its own
-  check in the phone app.
-- **7T** — Check that the original physical pickup appears in slot 1.
-  Use an empty slot for the jewelry recipe. Inspect its manifest, remove
-  the test object and verify the original placement and timer still match.
-  Only a game save persists edits.
-- **7U** — Place two meshes on clear ground. Compare their ground samples,
-  orientation, proximity and rendered pixels. Clear both and check that the
-  renderer returns to idle. Physical collision remains separate work.
-- **7V** — Run the named scene and vehicle scenarios in the managed copy.
-  Record camera projection and entity evidence. Exercise entering, exiting
-  and dropping a newly equipped trial bag separately. Compare archived
-  results after a subsequent run.
-
-## Current Windows validation results
+The observations below were recorded across several builds. In particular,
+the early renderer tests concern preview geometry. See [native object
+checks](#phase-7u-native-objects) for physical props.
 
 - The managed camera responded in all four directions. The game created
   and removed temporary bag, Weed and marked-bills models. The two loose
@@ -163,6 +130,21 @@ keeps checkout testing separate from existing properties. See the
   detected the player's lower body inside a crate and cleared the overlap
   on departure. See the native tests below for collision and streaming.
 
+## Phase 7R Workshop validation
+
+The [standalone Workshop plugin](../examples/six-workshop/) registered a
+custom counter on a managed Windows copy. Cancelling the first review left
+checking unchanged. Approving the next review debited $1 once. The buyer
+claimed one native bag and the equipped inventory reported three Jewelry.
+The next game autosave recorded the buyer and the spent claim.
+
+After restarting in a vehicle, the counter waited for four seconds of
+eligible on-foot play. Ownership and the spent claim survived reload,
+removal at distance and creation of a new counter on return. No second
+debit, delivery or claim prompt appeared. Both equipped slots were empty
+after reload. This test did not establish the bag's location after the game
+restored the vehicle. Never issue another reward based on empty slots.
+
 ## Phase 7U native objects
 
 1. Core exposes the optional `six_core_objects_v1` service only to a managed
@@ -170,8 +152,9 @@ keeps checkout testing separate from existing properties. See the
    returned serial for the current process. A queued request still needs
    streaming, an owning script, a completed creation task and a matching
    entity readback.
-2. The VODKA validation host can register one separate drawable and type
-   store. The plugin refuses a custom spawn until the store reports loaded.
+2. The original test registers a separate drawable and type store. The
+   [provider interface](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/native-streaming.md)
+   now accepts multiple pairs. Check the requested model before spawning.
 3. The [authoring example](native-archetypes.md) creates the local test
    fixture. Its physics bounds require a physical contact test in game.
 4. Inspect a frozen crate and open it from 3.4–4.8 m away for one

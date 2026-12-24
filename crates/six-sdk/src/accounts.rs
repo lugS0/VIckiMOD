@@ -60,22 +60,8 @@ pub struct AccountsApiV1 {
 
 #[cfg(windows)]
 pub fn resolve() -> Option<&'static AccountsApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: the versioned export belongs to the resident Core module.
-    unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(module, c"six_core_accounts_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const AccountsApiV1,
-        >(sym);
-        let api = get().as_ref()?;
-        (api.version == 1 && api.size as usize >= size_of::<AccountsApiV1>()).then_some(api)
-    }
+    // SAFETY: this versioned getter returns a resident AccountsApiV1 table.
+    unsafe { crate::extension::table(c"six_core_accounts_v1", 1, crate::extension::Layout::Prefix) }
 }
 #[cfg(test)]
 mod tests {

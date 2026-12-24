@@ -275,10 +275,21 @@ fn run_child(root: &Path) {
     assert_eq!((loot.at)(u32::MAX), six_sdk::loot::Item::default());
     let accounts = six_sdk::accounts::resolve().expect("account ABI present");
     assert_eq!((accounts.read)(), six_sdk::accounts::Snapshot::default());
-    let wallet = six_sdk::cash::resolve().expect("optional wallet ABI present");
-    assert_eq!((wallet.quote)().token, 0);
-    assert_eq!((wallet.request)(1, 5), 0);
-    assert_eq!((wallet.poll)(1).status, six_sdk::cash::UNKNOWN);
+    let caps = six_sdk::capabilities::Capabilities::detect();
+    assert!(caps.core && caps.accounts && caps.discovery && caps.inventory);
+    assert!(!caps.entities && !caps.physical_loot);
+    let validation = cfg!(feature = "validation");
+    assert_eq!(caps.cash, validation);
+    assert_eq!(caps.buckme_requests, validation);
+    assert_eq!(caps.bag_trials, validation);
+    let marker = unsafe { GetProcAddress(module, c"six_core_validation_build_v1".as_ptr().cast()) };
+    assert_eq!(marker.is_some(), validation);
+    if validation {
+        let wallet = six_sdk::cash::resolve().expect("validation wallet ABI present");
+        assert_eq!((wallet.quote)().token, 0);
+        assert_eq!((wallet.request)(1, 5), 0);
+        assert_eq!((wallet.poll)(1).status, six_sdk::cash::UNKNOWN);
+    }
     let host = Box::leak(Box::new(HostV1 {
         size: size_of::<HostV1>() as u32,
         abi_version: ABI_VERSION,

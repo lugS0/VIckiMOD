@@ -5,8 +5,8 @@ bag, see [Named prop sites](entity-components.md).
 
 Use the [native asset provider](native-archetypes.md) to register a prop model.
 Use Six Core's separate `six_core_entities_v1` service to create physical
-instances. The first adapter supports Windows managed Playground sessions
-on the tested game version. It can create the stock test crate and registered
+instances. The first adapter requires a [validation Core](sdk-readiness.md#build-and-runtime-gates)
+in a managed Windows profile on the tested game version. It can create the stock test crate and registered
 prop models. It does not manage vehicles, pedestrians or arbitrary world
 entities. Keep the original single-object API for existing clients.
 

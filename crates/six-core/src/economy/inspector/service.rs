@@ -146,7 +146,7 @@ pub extern "system" fn six_core_cash_v1() -> *const CashApiV1 {
         request,
         poll,
     };
-    &API
+    crate::validation_api(&API)
 }
 
 #[cfg(test)]

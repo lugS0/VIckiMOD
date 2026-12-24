@@ -62,22 +62,8 @@ pub struct ApiV1 {
 }
 #[cfg(windows)]
 pub fn resolve() -> Option<&'static ApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
-    // SAFETY: only the named, versioned export of the resident Core.
-    let api = unsafe {
-        let m = GetModuleHandleW(name.as_ptr());
-        if m.is_null() {
-            return None;
-        }
-        let p = GetProcAddress(m, c"six_core_physical_loot_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const ApiV1,
-        >(p);
-        get().as_ref()?
-    };
-    (api.version == 1 && api.size as usize >= size_of::<ApiV1>()).then_some(api)
+    // SAFETY: this versioned getter returns a resident ApiV1 table.
+    unsafe { crate::extension::table(c"six_core_physical_loot_v1", 1, crate::extension::Layout::Prefix) }
 }
 #[cfg(not(windows))]
 pub fn resolve() -> Option<&'static ApiV1> {

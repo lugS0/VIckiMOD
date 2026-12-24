@@ -85,25 +85,19 @@ impl Snapshot {
 pub type Read = extern "system" fn() -> Snapshot;
 
 #[cfg(windows)]
+pub(crate) fn reader() -> Option<Read> {
+    // An early lookup before Core loads must not permanently disable input.
+    static READER: std::sync::OnceLock<Read> = std::sync::OnceLock::new();
+    if let Some(read) = READER.get() {
+        return Some(*read);
+    }
+    let address = crate::extension::symbol(c"six_core_interactions_v1")?;
+    // SAFETY: optional versioned function in the resident Six Core.
+    Some(*READER.get_or_init(|| unsafe { std::mem::transmute(address) }))
+}
+#[cfg(windows)]
 pub fn read() -> Option<Snapshot> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    static READER: std::sync::OnceLock<Option<Read>> = std::sync::OnceLock::new();
-    let reader = READER.get_or_init(|| {
-        let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-        // SAFETY: optional versioned function in the resident Six Core.
-        unsafe {
-            let module = GetModuleHandleW(name.as_ptr());
-            if module.is_null() {
-                return None;
-            }
-            let addr = GetProcAddress(module, c"six_core_interactions_v1".as_ptr().cast())?;
-            Some(std::mem::transmute::<
-                unsafe extern "system" fn() -> isize,
-                Read,
-            >(addr))
-        }
-    });
-    reader.map(|get| get())
+    reader().map(|get| get())
 }
 #[cfg(not(windows))]
 pub fn read() -> Option<Snapshot> {

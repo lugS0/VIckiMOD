@@ -5,6 +5,11 @@ A site can exist before anyone approaches it. A native inventory grant
 requires a specific verified destination. Do not use the inventory grant
 as the implementation of a site or as proof that a native pickup worked.
 
+Use a [validation Core](sdk-readiness.md#build-and-runtime-gates) and
+copied profile for native trials, physical pickups and inventory changes.
+The [Workshop example](../examples/six-workshop/) connects an owned site
+to a single physical bag claim.
+
 | Interface | Available behavior | Evidence still needed |
 |---|---|---|
 | [Inventory discovery](../crates/six-sdk/src/loot/discovery.rs) | Observe equipment, children, item and slot IDs, parent relationships and counts. | Which empty entries can accept contents, capacity rules and routing for additional container types. |

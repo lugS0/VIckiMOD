@@ -36,7 +36,8 @@ fn isolated(root: &Path, loaded: &Path, env: impl Fn(&str) -> Option<PathBuf>) -
 }
 
 pub(super) fn validation() -> Option<()> {
-    if std::env::var("SIX_ECONOMY_CASH_TEST").as_deref() != Ok("1")
+    if !cfg!(feature = "validation")
+        || std::env::var("SIX_ECONOMY_CASH_TEST").as_deref() != Ok("1")
         || !six_sdk::save_events::synchronized()
         || six_sdk::save_events::profile() != Some("7d")
     {

@@ -87,6 +87,12 @@ class PublicTests(ReleaseFixture):
             for name in expected:
                 self.assertEqual(z.read(name), payload[name])
 
+    def test_validation_core_is_rejected_even_with_valid_pe_headers(self):
+        core = self.build / "six_core.dll"
+        core.write_bytes(core.read_bytes() + release.pack.VALIDATION_MARKER)
+        with self.assertRaisesRegex(ValueError, "Validation build"):
+            release.payload(self.build, "0.1.0", SHA)
+
     def test_wrong_binary_missing_tool_or_local_path_stops_build(self):
         core = self.build / "six_core.dll"
         with self.assertRaisesRegex(ValueError, "Windows x64"):

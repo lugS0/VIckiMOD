@@ -1,9 +1,14 @@
 # Inventory and equipped containers
 
-Use this experimental SDK in the [disposable Playground profile](playground.md#managed-validation).
-The SDK groups existing DiscoveryV1 rows by equipment position and builds
-explicit quantity requests on BagsV3. Both binary interfaces retain their
-existing layout. Resolve these optional services after Core is available.
+The SDK groups DiscoveryV1 rows by equipment position. This read service
+can be available in a normal player build. Resolve it after connecting
+to Core. Keep reads independent of the optional write services.
+
+For quantity changes, use a [validation Core](sdk-readiness.md#build-and-runtime-gates)
+and a [disposable Playground profile](playground.md#managed-validation).
+The player getters for `six_core_loot_bags_v3` and `six_core_loot_direct_v2`
+return null. The `bag_trials` capability requires both tables. Check the
+actual slot and route before submitting a change.
 
 ## Read both carry positions
 

@@ -109,7 +109,7 @@ def windows_binary(path, data):
             or data[offset+24:offset+26] != b"\x0b\x02"
             or bool(int.from_bytes(data[offset+22:offset+24], "little") & 0x2000) != (path.suffix == ".dll")):
         raise ValueError(f"Unexpected Windows x64 binary: {path.name}")
-    return check_paths(path, data)
+    return check_paths(path, pack.player_binary(data))
 
 
 def linux_binary(path, data):

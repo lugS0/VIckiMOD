@@ -344,6 +344,23 @@ pub unsafe fn connect_core_from_plugin(
         return Err("could not locate or load six_core.dll".to_owned());
     }
 
+    // SAFETY: Core was loaded above and stays resident for this process.
+    unsafe { core_api(core_mod) }
+}
+
+/// Inspect the existing connection without loading a DLL.
+#[cfg(windows)]
+pub(crate) fn resident() -> bool {
+    // SAFETY: only consult the already loaded, process-lifetime Core.
+    unsafe {
+        let core = GetModuleHandleW(windows_sys::w!("six_core.dll"));
+        !core.is_null() && core_api(core).is_ok()
+    }
+}
+
+unsafe fn core_api(
+    core_mod: windows_sys::Win32::Foundation::HMODULE,
+) -> Result<&'static SixCoreApiV1, String> {
     let sym = unsafe { GetProcAddress(core_mod, c"six_core_api_v1".as_ptr().cast()) };
     let Some(sym) = sym else {
         return Err("six_core.dll does not export six_core_api_v1".to_owned());
@@ -354,12 +371,17 @@ pub unsafe fn connect_core_from_plugin(
     if api_ptr.is_null() {
         return Err("six_core_api_v1 returned null".to_owned());
     }
-    let api = unsafe { &*api_ptr };
-    if api.abi_version != SIX_CORE_ABI_VERSION {
+    if !api_ptr.is_aligned() {
+        return Err("six_core_api_v1 returned a misaligned table".to_owned());
+    }
+    // Older tables can be shorter than SixCoreApiV1. Read only the common
+    // ABI version until the provider guarantees the complete v7 layout.
+    let version = unsafe { api_ptr.cast::<u32>().read() };
+    if version != SIX_CORE_ABI_VERSION {
         return Err(format!(
             "six_core ABI mismatch: expected {}, got {}",
-            SIX_CORE_ABI_VERSION, api.abi_version
+            SIX_CORE_ABI_VERSION, version
         ));
     }
-    Ok(api)
+    Ok(unsafe { &*api_ptr })
 }

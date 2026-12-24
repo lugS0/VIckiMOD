@@ -660,7 +660,7 @@ pub extern "system" fn six_core_loot_bags_v3() -> *const BagsV3 {
         inspect,
         arm: plan_bag,
     };
-    &API
+    crate::validation_api(&API)
 }
 extern "system" fn request(item: u32, actor: u32) -> bool {
     let mut s = SERVICE.lock();
@@ -697,7 +697,7 @@ pub extern "system" fn six_core_loot_direct_v2() -> *const DirectV2 {
         arm: plan_direct,
         confirm: accept_direct,
     };
-    &API
+    crate::validation_api(&API)
 }
 extern "system" fn withdraw() {
     SERVICE.lock().cancel()
@@ -712,7 +712,7 @@ pub extern "system" fn six_core_loot_trial_v1() -> *const ApiV1 {
         confirm: accept,
         cancel: withdraw,
     };
-    &API
+    crate::validation_api(&API)
 }
 
 #[cfg(test)]

@@ -4,7 +4,9 @@ Use [`six_sdk::payments::Checkout`](../crates/six-sdk/src/payments.rs) on Window
 to test purchases, rewards and full refunds in a disposable profile. Keep one
 ledger per plugin from Core startup until shutdown. All amounts are whole game
 dollars. The ledger never approves an order or switches to a different account.
-Core's existing validation flags, confirmation steps, timeouts and limits apply.
+Live requests require a [validation Core](sdk-readiness.md#build-and-runtime-gates).
+Profile flags, confirmation steps, timeouts and limits still apply. See
+[Workshop](../examples/six-workshop/) for a purchase tied to a saved site.
 
 ## Purchase
 

@@ -265,6 +265,14 @@ impl CoreHost {
         self.title_size = image_size;
         FAST_TITLE_BASE.store(base, Ordering::Release);
         FAST_TITLE_SIZE.store(image_size, Ordering::Release);
+        if cfg!(feature = "validation") {
+            self.log(2, "Six Core validation build. Native writes require an isolated validation profile.");
+        } else if ["SIX_ECONOMY_CASH_TEST", "SIX_BUCKME_UNIT_TEST", "SIX_LOOT_UNIT_TEST", "SIX_PLAYGROUND_AUTOMATION"]
+            .iter()
+            .any(|key| std::env::var(key).as_deref() == Ok("1"))
+        {
+            self.log(1, "Six Core player build ignored validation write flags.");
+        }
         self.log(
             2,
             &format!("attached mapped title image at {base:#x} (size={image_size:#x})"),

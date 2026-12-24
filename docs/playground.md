@@ -1,6 +1,10 @@
 # Six Playground
 
-Six Playground is an optional Windows validation plugin. It uses the Six Core v7 tick callback, the VODKA v1 lifecycle and two experimental host interfaces. The optional content experiment saves one placement with the game. Leave it out of distributed packages.
+Six Playground is an optional Windows validation plugin. It uses the Six
+Core v7 tick callback, the VODKA v1 lifecycle and optional host services.
+Use it on a copied profile. Leave it out of player packages. See
+[Phase 7 status](phase-7.md) for test results and [Workshop](../examples/six-workshop/)
+for a separate gameplay plugin that uses the public interfaces.
 
 ## Try one session
 
@@ -35,8 +39,9 @@ The station is an interaction marker. It creates no inventory, loot prop or fill
 ## Combined validation
 
 See [World loot and container experiments](world-loot.md) for the separate
-Inventory and World Loot tabs. With the content experiment enabled the
-Playground participates in synchronized game saves for one placement.
+Inventory and World Loot tabs. With content testing enabled, Playground
+participates in synchronized game saves. The [entity](entities.md) and
+[named placement](entity-components.md) tests exercise multiple sites.
 
 - In **Payments**, choose Six Delivery or Six Garage with Up or Down. Use
   Left or Right for the amount. Enter requests a preview. Press Page Up to
@@ -79,9 +84,33 @@ Playground participates in synchronized game saves for one placement.
 
 ## Validation and tooling
 
-Build with `cargo build --locked --release -p six-playground` and test with `cargo test --locked -p six-playground -p six-sdk`. Install the DLL as `six_playground.asi` beside Six Core in the validation mods folder. The executable's parent directory and `validation-7d` must be siblings. The launcher must set both data variables (`LARP_DATA_DIR`, `VODKA_VALIDATION_DATA_DIR`) to that profile's `data` folder and both mods variables (`LARP_MODS_DIR`, `VODKA_VALIDATION_MODS_DIR`) to its `mods` folder. Set `SIX_CORE_SAVE_PROFILE=7d`, `VODKA_MOD_SAVES=1` and `VODKA_EXPERIMENTAL_SAVE_EVENTS=1`. Create an ordinary private `playground` directory under the profile and generate a fresh 32-digit hexadecimal `SIX_PLAYGROUND_SESSION` for each launch.
+Use the [managed Windows controller](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md#managed-windows-validation)
+to build, check and update the disposable copy. It enables
+`six-core/validation` in a separate `target/playground` directory. The
+[normal Core build](sdk-readiness.md#build-and-runtime-gates) omits
+experimental write access. Runtime profile and session checks still apply.
 
-The [local MCP server and CLI](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md) read a snapshot and a bounded event history. The plugin accepts ping, sample, mark, clear, notify, survey and an explicit temporary native bag preview. File I/O runs off the game thread. The session ID is visible to local readers and only prevents accidental cross-session commands. Keep the directory private. Vehicle actions require the local F11 menu. The bridge has no direct save editor, script interpreter or arbitrary native call interface.
+For an offline test of the validation code from the Six Mods root, use
+
+```powershell
+cargo test --offline --locked --target-dir target/playground -p six-core -p six-playground -p six-sdk --features six-core/validation --lib
+```
+
+Install the Playground DLL as `six_playground.asi` beside the validation
+`six_core.dll`. The executable's parent directory and `validation-7d`
+must be siblings. The launcher must set both data variables
+(`LARP_DATA_DIR`, `VODKA_VALIDATION_DATA_DIR`) to that profile's `data`
+folder and both mods variables (`LARP_MODS_DIR`, `VODKA_VALIDATION_MODS_DIR`)
+to its `mods` folder. Set `SIX_CORE_SAVE_PROFILE=7d`, `VODKA_MOD_SAVES=1`
+and `VODKA_EXPERIMENTAL_SAVE_EVENTS=1`. Create an ordinary private
+`playground` directory under the profile and generate a fresh 32-digit
+hexadecimal `SIX_PLAYGROUND_SESSION` for each launch.
+
+The [MCP server and CLI](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/playground-mcp.md)
+read a snapshot and bounded event history. File I/O runs off the game
+thread. The session ID prevents accidental cross-session commands. Local
+readers can see it, so keep the directory private. The bridge has no
+direct save editor, script interpreter or arbitrary native call interface.
 
 ## Managed validation
 

@@ -63,22 +63,8 @@ pub struct PaymentsApiV1 {
 
 #[cfg(windows)]
 pub fn resolve() -> Option<&'static PaymentsApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: resolve only the versioned export on the resident Core DLL.
-    unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(module, c"six_core_payments_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const PaymentsApiV1,
-        >(sym);
-        let api = get().as_ref()?;
-        (api.version == 1 && api.size as usize >= size_of::<PaymentsApiV1>()).then_some(api)
-    }
+    // SAFETY: this versioned getter returns a resident PaymentsApiV1 table.
+    unsafe { crate::extension::table(c"six_core_payments_v1", 1, crate::extension::Layout::Prefix) }
 }
 /// Select exactly one route. A failed route must never fall back to the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +145,9 @@ pub struct Checkout {
 }
 
 impl Checkout {
+    /// Accounts alone can resolve a ledger. Each payment additionally
+    /// requires the selected route ([`cash::resolve`] or [`buckme::requests`]).
+    /// Player builds can expose account observations with both routes closed.
     #[cfg(windows)]
     pub fn resolve() -> Option<Self> {
         Self::from_services(accounts::resolve()?, buckme::requests(), cash::resolve())
@@ -603,28 +592,28 @@ mod tests {
     fn checkout() -> Checkout {
         MONEY.set(50);
         CALLS.set(0);
-        Checkout {
-            accounts: &accounts::AccountsApiV1 {
-                size: 0,
+        Checkout::from_services(
+            &accounts::AccountsApiV1 {
+                size: size_of::<accounts::AccountsApiV1>() as u32,
                 version: 1,
                 read: snapshot,
             },
-            checking: Some(&buckme::RequestsV1 {
-                size: 0,
+            Some(&buckme::RequestsV1 {
+                size: size_of::<buckme::RequestsV1>() as u32,
                 version: 1,
                 request: queue,
                 poll,
                 latest,
             }),
-            cash: Some(&cash::CashApiV1 {
-                size: 0,
+            Some(&cash::CashApiV1 {
+                size: size_of::<cash::CashApiV1>() as u32,
                 version: 1,
                 quote,
                 request: enqueue,
                 poll: cash_poll,
             }),
-            orders: BTreeMap::new(),
-        }
+        )
+        .unwrap()
     }
     fn buy(key: u64) -> buckme::Request {
         buckme::Request::new(key, 1, -5, buckme::SIX_PROPERTIES, "Purchase", 1).unwrap()
@@ -637,6 +626,20 @@ mod tests {
         r.report = 0x140100;
         MONEY.set(r.trial.expected);
         r
+    }
+    #[test]
+    fn observations_never_enable_a_missing_payment_route() {
+        let services = checkout();
+        for (bank, cash) in [
+            (None, None),
+            (services.checking, None),
+            (None, services.cash),
+        ] {
+            let mut checkout = Checkout::from_services(services.accounts, bank, cash).unwrap();
+            assert_eq!(checkout.purchase(Method::Checking, buy(1)).is_some(), bank.is_some());
+            assert_eq!(checkout.purchase(Method::Cash, buy(2)).is_some(), cash.is_some());
+        }
+        assert_eq!(CALLS.get(), 0);
     }
     #[test]
     fn intent_and_ticket_are_separate_from_settlement() {

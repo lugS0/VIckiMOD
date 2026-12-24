@@ -19,6 +19,25 @@ pub mod vodka_host;
 use std::ffi::c_void;
 
 use six_sdk::abi::SixCoreApiV1;
+
+// Export a recognizable marker so distribution tooling can reject a
+// validation DLL even when it is renamed or copied from another build.
+#[cfg(feature = "validation")]
+#[unsafe(no_mangle)]
+pub extern "system" fn six_core_validation_build_v1() -> u32 {
+    1
+}
+
+// Preserve discovery symbols across builds. Optional write tables are
+// unavailable in the player build even if test variables are inherited.
+fn validation_api<T>(table: &'static T) -> *const T {
+    if cfg!(feature = "validation") {
+        table
+    } else {
+        std::ptr::null()
+    }
+}
+
 #[cfg(not(test))]
 use windows_sys::Win32::System::LibraryLoader::DisableThreadLibraryCalls;
 

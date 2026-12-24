@@ -598,7 +598,7 @@ pub extern "system" fn six_core_loot_world_v1() -> *const ApiV1 {
         cancel,
         state,
     };
-    &API
+    crate::validation_api(&API)
 }
 
 #[cfg(test)]

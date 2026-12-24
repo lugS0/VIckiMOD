@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "placements": [
+    {
+      "name": "workshop.counter",
+      "model": "six_workshop_counter",
+      "offset": [0, 3.85, 0],
+      "heading": 0,
+      "radius": 5,
+      "label": "Buy Workshop pass for $1",
+      "access": "owner",
+      "payment": { "method": "checking", "amount": 1 },
+      "loot": [{ "item": 2518605456, "count": 3 }]
+    }
+  ]
+}

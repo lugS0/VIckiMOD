@@ -234,24 +234,10 @@ pub struct ObservationApiV1 {
 /// consumer. Older Cores, stale contexts and sessions with no signals return None.
 #[cfg(windows)]
 pub fn observe() -> Option<Observation> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: resident Core exports this specific read-only v1 table.
-    let api = unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(module, c"six_core_loot_observation_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const ObservationApiV1,
-        >(sym);
-        get().as_ref()?
+    // SAFETY: this versioned getter returns a resident ObservationApiV1 table.
+    let api: &ObservationApiV1 = unsafe {
+        crate::extension::table(c"six_core_loot_observation_v1", 1, crate::extension::Layout::Prefix)?
     };
-    if api.version != 1 || (api.size as usize) < size_of::<ObservationApiV1>() {
-        return None;
-    }
     let entry = (api.latest)();
     (entry.sequence != 0 && entry.actor <= 1 && entry.accepted <= entry.registrations)
         .then_some(entry)

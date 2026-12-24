@@ -124,25 +124,8 @@ pub struct BuckMeApiV1 {
 }
 #[cfg(windows)]
 pub fn resolve() -> Option<&'static BuckMeApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll\0".encode_utf16().collect();
-    // SAFETY: resolve the versioned getter on the resident Core, then validate its prefix.
-    unsafe {
-        let module = GetModuleHandleW(name.as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(module, c"six_core_buckme_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const BuckMeApiV1,
-        >(sym);
-        let raw = get();
-        if raw.is_null() || raw.cast::<u32>().read() < size_of::<BuckMeApiV1>() as u32 {
-            return None;
-        }
-        ((*raw).version == 1).then_some(&*raw)
-    }
+    // SAFETY: this versioned getter returns a resident BuckMeApiV1 table.
+    unsafe { crate::extension::table(c"six_core_buckme_v1", 1, crate::extension::Layout::Prefix) }
 }
 
 #[cfg(test)]

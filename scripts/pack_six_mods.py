@@ -62,9 +62,20 @@ def manifest(hashes):
     return "".join(f"{h}  {p}\n" for p, h in sorted(hashes.items())).encode()
 
 
+VALIDATION_MARKER = b"six_core_validation_build_v1\0"
+
+
+def player_binary(data):
+    verify(VALIDATION_MARKER not in data, "Validation build of Six Core in player package")
+    return data
+
+
 def public_files(staged):
     # Read the previous release's exact inventory. Never walk a mods folder.
     files = {p: (staged / p).read_bytes() for p in sorted(PUBLIC)}
+    for name, data in files.items():
+        if name.endswith((".asi", ".dll", ".exe")):
+            player_binary(data)
     expected = manifest({p: digest(b) for p, b in files.items()})
     verify(expected == (staged / SUMS).read_bytes(), "Staged Six release failed its checksums")
     return files
@@ -190,6 +201,8 @@ def write_archive(out, entries, level, *, inventory=SUMS, reproducible=False):
                 verify(name.casefold() not in seen and not re.search(r"[:\\]|(^|/)\.{0,2}(/|$)", name),
                        f"Duplicate or unsafe entry {name}")
                 seen.add(name.casefold())
+                if name.casefold().endswith((".asi", ".dll", ".exe")):
+                    player_binary(data)
                 hashes[name] = digest(data)
                 write(name, data)
             write(inventory, manifest(hashes))

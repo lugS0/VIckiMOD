@@ -177,18 +177,19 @@ They do not track the game's lights or shadows.
 
 ### Native streaming boundary
 
-The existing [VODKA streaming hook](https://github.com/lugS0/six-vodka/blob/custom-pack/apps/larp/src/mods/assets/stream.rs)
-receives a stock collection handle and forwards the original registration
-once, optionally substituting a compatible loose file. Its output index
-belongs to that existing registration. It cannot allocate an independent
-archetype for a new Six model. The renderer therefore never feeds these
-catalog entries to that hook. A future native provider must establish an
-independent collection entry, register a unique archetype, bind its model,
-textures and collision, then verify unload with stock IDs and requests
-unchanged. Reusing a stock handle would invalidate that check.
+Use [native prop registration](https://github.com/lugS0/six-vodka/blob/custom-pack/docs/native-streaming.md)
+for new physical objects. The existing [replacement hook](https://github.com/lugS0/six-vodka/blob/custom-pack/apps/larp/src/mods/assets/stream.rs)
+uses a stock collection handle and cannot allocate an independent model.
+The preview renderer draws diagnostic meshes only.
 
-The [native archetype experiment](native-archetypes.md) uses a separate
-registration path in the Windows validation host. The `spawnobject` and
-`spawncustom` commands use the [native object service](../crates/six-sdk/src/native_objects.rs).
-The custom type stays resident for the process lifetime. Removing the
-entity verifies its disappearance without unloading a shared store.
+On the supported Windows adapter a trusted provider can supply independent
+`.zdr` and `.ztyp` pairs through `vodka_native_assets_v1` when
+`VODKA_NATIVE_ASSETS=1` is set. Check `vodka_native_asset_status_v1` for
+the exact model. The [native archetype experiment](native-archetypes.md)
+and [Workshop recipe](../examples/six-workshop/NATIVE.md) show authoring
+and verification.
+
+For live instances in a validation profile, resolve
+[`native_objects::entities()`](entities.md). RAGE handles rendering and
+collision for the actual objects. Verify each creation and removal
+independently. The custom type stays resident for the process lifetime.

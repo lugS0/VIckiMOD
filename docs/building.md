@@ -2,6 +2,16 @@
 
 Use Windows x64, the MSVC x64 C++ build tools and Windows SDK, rustup and Python 3.11 or newer. Work from the `main` branch. [rust-toolchain.toml](../rust-toolchain.toml) pins the Rust toolchain. [Cargo.lock](../Cargo.lock) pins dependencies. The normal build and test suite runs without the game, a Six VODKA checkout, a live installation or any downloaded mod packs.
 
+For your own plugin, follow [Getting started](sdk-getting-started.md).
+The [Workshop](../examples/six-workshop/) and [payment permit](../examples/payment-permit/)
+examples have separate workspaces. Run their tests independently.
+Use `cargo test --locked -p six-sdk --doc` to check the SDK guide examples.
+
+Build player packages with the default Core features. The
+[`six-core/validation` feature](sdk-readiness.md#build-and-runtime-gates)
+is reserved for copied profiles. The [Playground controller](playground.md#validation-and-tooling)
+uses a separate target directory. Never stage a validation DLL for players.
+
 ## Run the release checks
 
 ```powershell

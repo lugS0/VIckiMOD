@@ -52,22 +52,8 @@ pub struct ApiV1 {
 }
 #[cfg(windows)]
 fn resolve() -> Option<&'static ApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: specific versioned export on the resident Core module.
-    let api = unsafe {
-        let m = GetModuleHandleW(name.as_ptr());
-        if m.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(m, c"six_core_loot_trial_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const ApiV1,
-        >(sym);
-        get().as_ref()?
-    };
-    (api.version == 1 && api.size as usize >= size_of::<ApiV1>()).then_some(api)
+    // SAFETY: this versioned getter returns a resident ApiV1 table.
+    unsafe { crate::extension::table(c"six_core_loot_trial_v1", 1, crate::extension::Layout::Prefix) }
 }
 #[cfg(not(windows))]
 fn resolve() -> Option<&'static ApiV1> {
@@ -86,22 +72,8 @@ pub const PRESETS: [i64; 8] = [1, 2, 5, 10, -1, -2, -5, -10];
 
 #[cfg(windows)]
 pub fn direct() -> Option<&'static DirectV2> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: use the specific versioned export on the resident Core module.
-    let api = unsafe {
-        let m = GetModuleHandleW(name.as_ptr());
-        if m.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(m, c"six_core_loot_direct_v2".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const DirectV2,
-        >(sym);
-        get().as_ref()?
-    };
-    (api.version == 2 && api.size as usize >= size_of::<DirectV2>()).then_some(api)
+    // SAFETY: this versioned getter returns a resident DirectV2 table.
+    unsafe { crate::extension::table(c"six_core_loot_direct_v2", 2, crate::extension::Layout::Prefix) }
 }
 #[cfg(not(windows))]
 pub fn direct() -> Option<&'static DirectV2> {
@@ -152,24 +124,12 @@ pub struct BagsV3 {
     /// Same review and confirmation protocol as DirectV2, plus a position.
     pub arm: extern "system" fn(u32, u32, i64, u32) -> u64,
 }
+/// Validation builds only. To inspect equipped bags in a player build, use
+/// [`crate::loot::discovery::resolve`] and check the current sample instead.
 #[cfg(windows)]
 pub fn bags() -> Option<&'static BagsV3> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: use the specific versioned export on the resident Core module.
-    let api = unsafe {
-        let m = GetModuleHandleW(name.as_ptr());
-        if m.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(m, c"six_core_loot_bags_v3".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const BagsV3,
-        >(sym);
-        get().as_ref()?
-    };
-    (api.version == 3 && api.size as usize >= size_of::<BagsV3>()).then_some(api)
+    // SAFETY: this versioned getter returns a resident BagsV3 table.
+    unsafe { crate::extension::table(c"six_core_loot_bags_v3", 3, crate::extension::Layout::Prefix) }
 }
 #[cfg(not(windows))]
 pub fn bags() -> Option<&'static BagsV3> {

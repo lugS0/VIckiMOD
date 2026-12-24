@@ -74,22 +74,8 @@ pub fn resolution() -> Option<Resolution> {
 
 #[cfg(windows)]
 fn resolve() -> Option<&'static ApiV1> {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    let name: Vec<_> = "six_core.dll".encode_utf16().chain([0]).collect();
-    // SAFETY: only the versioned preview export from the resident Core.
-    let api = unsafe {
-        let m = GetModuleHandleW(name.as_ptr());
-        if m.is_null() {
-            return None;
-        }
-        let sym = GetProcAddress(m, c"six_core_loot_world_v1".as_ptr().cast())?;
-        let get = std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            unsafe extern "system" fn() -> *const ApiV1,
-        >(sym);
-        get().as_ref()?
-    };
-    (api.version == 1 && api.size as usize >= size_of::<ApiV1>()).then_some(api)
+    // SAFETY: this versioned getter returns a resident ApiV1 table.
+    unsafe { crate::extension::table(c"six_core_loot_world_v1", 1, crate::extension::Layout::Prefix) }
 }
 #[cfg(not(windows))]
 fn resolve() -> Option<&'static ApiV1> {
