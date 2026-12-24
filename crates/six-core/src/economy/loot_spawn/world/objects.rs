@@ -106,10 +106,24 @@ fn streaming() -> u32 {
 fn streaming() -> u32 {
     0
 }
+fn stream_status(model: u64) -> u32 {
+    if model == custom() {
+        streaming()
+    } else {
+        six_sdk::native_assets::status(model)
+    }
+}
+fn available(model: u64) -> bool {
+    model == STOCK || stream_status(model) == six_sdk::native_assets::LOADED
+}
 extern "system" fn read() -> Snapshot {
     let s = STATE.lock();
     let mut out = s.snap;
-    out.stream = streaming();
+    out.stream = if matches!(out.model, 0 | STOCK) {
+        streaming()
+    } else {
+        stream_status(out.model)
+    };
     if s.job
         .as_ref()
         .is_some_and(|j| j.last.elapsed() > Duration::from_millis(900))
@@ -130,7 +144,7 @@ extern "system" fn submit(q: Request) -> u64 {
         if s.job.is_some()
             || !matches!(s.snap.stage, READY | REFUSED | REMOVED)
             || s.serial >= 32
-            || q.model != STOCK && streaming() != 3
+            || !available(q.model)
         {
             return 0;
         }
@@ -527,6 +541,12 @@ mod tests {
         }
         assert_eq!(lease(age, true, UNCERTAIN), Lease::Quarantine);
         assert_eq!(lease(Duration::from_secs(1), true, PRESENT), Lease::Active);
+    }
+    #[test]
+    fn unresolved_models_cannot_reach_creation() {
+        assert!(available(STOCK));
+        assert!(!available(0x340650a609eb6958));
+        assert!(!available(0xabcdef));
     }
     #[test]
     fn require_pose_and_frozen_readback() {

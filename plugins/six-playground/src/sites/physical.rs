@@ -336,6 +336,17 @@ impl Lab {
         f: Frame,
         action: Action,
     ) -> &'static str {
+        self.submit_physical(api, f, action, &mut false)
+    }
+
+    pub(crate) fn submit_physical(
+        &mut self,
+        api: &SixCoreApiV1,
+        f: Frame,
+        action: Action,
+        submitted: &mut bool,
+    ) -> &'static str {
+        *submitted = false;
         let (Some(native), Some(db)) = (resolve(), self.registry) else {
             return "Physical loot unavailable";
         };
@@ -410,6 +421,7 @@ impl Lab {
         if serial == 0 {
             return "Physical request refused";
         }
+        *submitted = true;
         if persistent {
             let mut saved = SAVED.lock();
             if RESTORED.load(Acquire)

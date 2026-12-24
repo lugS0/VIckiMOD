@@ -52,6 +52,8 @@ impl Play {
         match act {
             Action::Spawnobject
             | Action::Spawncustom
+            | Action::Spawncase
+            | Action::Spawnsupply
             | Action::Moveobject
             | Action::Thawobject
             | Action::Freezeobject

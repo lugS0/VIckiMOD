@@ -101,8 +101,8 @@ fn archetype(data: &[u8], name: &str) -> Result<usize> {
     let short = joaat_ci(name);
     let model = murmur3_x64_64_ci(name);
     let guid = u64_at(data, at + 0xa0);
-    if short == 0
-        || model == 0
+    if matches!(short, 0 | u32::MAX)
+        || matches!(model, 0 | u64::MAX)
         || short == joaat_ci(CAMERA)
         || model == murmur3_x64_64_ci(CAMERA)
         || u64_at(data, at + 8) != model
@@ -130,15 +130,38 @@ fn write(data: &mut [u8], at: usize, values: &[f32]) {
     }
 }
 
+fn identifier(value: &str) -> bool {
+    value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && value.split('_').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+/// Validate a complete stem against a provider, e.g. `othermod` and
+/// `othermod_supply_02`. The template reserves 25 bytes before ".#dr".
+pub fn valid_model_name(provider: &str, name: &str) -> bool {
+    name.len() <= CAMERA.len()
+        && name != CAMERA
+        && identifier(provider)
+        && name
+            .strip_prefix(provider)
+            .and_then(|s| s.strip_prefix('_'))
+            .is_some_and(identifier)
+}
+
 /// Fit one axis-aligned solid box to a local drawable exported by VISE
 /// stream-prop in add-on mode. Pass the exact stem without a file extension.
 /// Only the known template layout is supported. Failures leave both inputs intact.
 pub fn fit_box(name: &str, drawable: &mut [u8], map_types: &mut [u8]) -> Result<()> {
-    if !name.starts_with("six_")
-        || !(5..=CAMERA.len()).contains(&name.len())
+    // The raw resources do not carry a plugin ID. Require a legal split.
+    // The CLI and host check the actual provider before using the stem.
+    if name.len() > CAMERA.len()
         || !name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            .match_indices('_')
+            .any(|(i, _)| valid_model_name(&name[..i], name))
     {
         return Err(Error::Identity);
     }

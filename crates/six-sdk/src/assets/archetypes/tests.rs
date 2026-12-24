@@ -112,6 +112,62 @@ fn aligns_one_box_with_off_centre_drawable_and_drops_donor_extensions() {
 }
 
 #[test]
+fn other_plugins_can_fit_models_without_truncation_or_hash_reuse() {
+    let max = format!("othermod_{}", "a".repeat(16));
+    assert_eq!(max.len(), CAMERA.len());
+    for name in [
+        "othermod_supply_02",
+        "six_playground_case",
+        "six_playground_supply",
+        &max,
+    ] {
+        let (mut dr, mut typ) = pair();
+        let a = &mut typ[HEADER + DEF..];
+        for off in [8, 0x20] {
+            long(a, off, murmur3_x64_64_ci(name));
+        }
+        for off in [0x78, 0x88] {
+            word(a, off, joaat_ci(name));
+        }
+        for off in [0xa0, 0xa8] {
+            long(a, off, murmur3_x64_64_ci(&format!("vise-addon:{name}")));
+        }
+        fit_box(name, &mut dr, &mut typ).unwrap();
+        let expected = format!("{name}.#dr\0");
+        let label = &dr[HEADER + 0x5900..HEADER + 0x5900 + 30];
+        assert!(label.starts_with(expected.as_bytes()));
+        assert_eq!(u32_at(&typ, HEADER + DEF + 0x80), joaat_ci(name));
+        assert_eq!(u64_at(&dr, HEADER + 0x28e0), 0x3e);
+    }
+}
+
+#[test]
+fn rejects_missing_namespace_unsafe_stems_and_overlong_names() {
+    assert!(valid_model_name("othermod", "othermod_supply_02"));
+    assert!(valid_model_name("six_playground", "six_playground_case"));
+    assert!(!valid_model_name("six_playground", "six_playground_7case"));
+    assert!(!valid_model_name("other", "othermod_supply"));
+    assert!(!valid_model_name("prop_am", CAMERA));
+    for name in [
+        "",
+        "crate",
+        "othermod_",
+        "_crate",
+        "othermod__box",
+        "othermod_Box",
+        "2ndmod_box",
+        "othermod.loot",
+        "othermod/box",
+        "othermod\\box",
+        "othermod_é",
+        "othermod_a2345678901234567",
+        CAMERA,
+    ] {
+        assert!(!valid_model_name("othermod", name), "{name:?}");
+    }
+}
+
+#[test]
 fn rejects_replacement_names_and_wrong_model_or_asset() {
     let (mut dr, mut typ) = pair();
     for name in [CAMERA, "six_../x", "six_", "six_OTHER", "six_other"] {

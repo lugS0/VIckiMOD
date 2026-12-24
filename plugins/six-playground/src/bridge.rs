@@ -52,6 +52,8 @@ pub enum Action {
     Spawnbag,
     Spawnobject,
     Spawncustom,
+    Spawncase,
+    Spawnsupply,
     Moveobject,
     Thawobject,
     Freezeobject,

@@ -33,6 +33,7 @@ pub mod loot;
 pub mod loot_spawn;
 pub mod math;
 pub mod native_map;
+pub mod native_assets;
 pub mod native_objects;
 pub mod payments;
 pub mod buckme;

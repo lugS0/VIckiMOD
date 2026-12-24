@@ -7,6 +7,7 @@ mod experiments;
 mod host;
 mod lab;
 mod look;
+mod native_provider;
 mod objects;
 mod observations;
 mod payment;
@@ -173,6 +174,8 @@ impl Play {
             }
             Action::Spawnobject
             | Action::Spawncustom
+            | Action::Spawncase
+            | Action::Spawnsupply
             | Action::Moveobject
             | Action::Thawobject
             | Action::Freezeobject

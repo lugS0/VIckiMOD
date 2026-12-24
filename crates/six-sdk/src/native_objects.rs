@@ -71,7 +71,9 @@ impl Request {
             return self.serial != 0;
         }
         (matches!(self.op, CREATE | TRANSFORM) && (self.op == CREATE) == (self.serial == 0))
-            && (self.model == STOCK || self.model == custom())
+            // Structural validity only. Core checks the host catalog at
+            // submission so a saved plan can decode before streaming starts.
+            && !matches!(self.model, 0 | 1 | u64::MAX)
             && self.freeze <= 1
             && (0.0..360.0).contains(&self.heading)
             && self.point != Vec3::ZERO

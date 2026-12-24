@@ -1,34 +1,48 @@
 //! Native object lab. Save the authored placement only. Re-activation is
 //! explicit and never replays an opening or transfers an item by itself.
 use super::*;
+use native_provider::Fixture;
 use six_sdk::{native_objects as obj, world::Interaction};
 
 #[derive(Clone, Copy, Serialize, serde::Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Placement {
     custom: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asset: Option<Fixture>,
     point: Vec3,
     heading: f32,
     opened: bool,
 }
 impl Placement {
     fn model(self) -> u64 {
-        if self.custom {
+        if let Some(asset) = self.asset {
+            asset.model()
+        } else if self.custom {
             obj::custom()
         } else {
             obj::STOCK
         }
     }
     pub(super) fn valid(self) -> bool {
-        obj::Request {
-            op: obj::CREATE,
-            model: self.model(),
-            point: self.point,
-            heading: self.heading,
-            freeze: 1,
-            serial: 0,
-        }
-        .valid()
+        (self.asset.is_none() || self.custom)
+            && obj::Request {
+                op: obj::CREATE,
+                model: self.model(),
+                point: self.point,
+                heading: self.heading,
+                freeze: 1,
+                serial: 0,
+            }
+            .valid()
+    }
+}
+fn rollback(slot: &mut Option<Placement>, reserved: Placement) {
+    if *slot == Some(reserved) {
+        *slot = Some(Placement {
+            opened: false,
+            ..reserved
+        });
     }
 }
 fn saved() -> Option<Placement> {
@@ -41,6 +55,13 @@ pub(super) struct Scene {
     inspections: u32,
     opened: bool,
     kept: bool,
+}
+fn legacy_status(s: obj::Snapshot) -> u32 {
+    if matches!(s.model, 0 | obj::STOCK) || s.model == obj::custom() {
+        s.stream
+    } else {
+        six_sdk::native_assets::status(obj::custom())
+    }
 }
 fn read() -> obj::Snapshot {
     obj::resolve().map(|api| (api.read)()).unwrap_or_default()
@@ -55,7 +76,9 @@ impl Scene {
         serde_json::json!({"stage":obj::phase(s.stage),"serial":s.serial,"verified":s.live(),
  "position":s.position,"heading":s.heading,"changes":s.changes,"samples":s.samples,
  "frozen":s.frozen==1,"reason":s.reason,"stream":s.stream,"saved":saved(),
- "model":if s.model==obj::STOCK{"stock"}else if s.model==obj::custom(){"custom"}else{""},
+ "assets":Fixture::evidence(),"model_key":format!("{:016x}",s.model),
+ "asset":Fixture::find(s.model),"legacy_stream":legacy_status(s),
+ "model":if s.model==obj::STOCK{"stock"}else if s.model==obj::custom()||Fixture::find(s.model).is_some(){"custom"}else{""},
  "inspections":self.inspections,"opened":self.opened,"kept":self.kept})
     }
     fn clear(&mut self, api: &SixCoreApiV1) {
@@ -129,7 +152,11 @@ impl Play {
             self.objects.kept = false;
             return "Placement forgotten";
         }
-        if matches!(act, Spawnobject | Spawncustom | Restoreobject) && idle {
+        if matches!(
+            act,
+            Spawnobject | Spawncustom | Spawncase | Spawnsupply | Restoreobject
+        ) && idle
+        {
             let restore = matches!(act, Restoreobject);
             let p = if restore {
                 let Some(p) = saved() else {
@@ -138,7 +165,12 @@ impl Play {
                 p
             } else {
                 Placement {
-                    custom: matches!(act, Spawncustom),
+                    custom: !matches!(act, Spawnobject),
+                    asset: match act {
+                        Spawncase => Some(Fixture::Case),
+                        Spawnsupply => Some(Fixture::Supply),
+                        _ => None,
+                    },
                     point: f.ahead(3.75),
                     heading: f.heading.rem_euclid(360.),
                     opened: false,
@@ -150,7 +182,12 @@ impl Play {
             {
                 return "Stand 2 to 8 m from the placement";
             }
-            if p.custom && s.stream != 3 {
+            if p.custom
+                && !p.asset.map_or_else(
+                    || legacy_status(s) == six_sdk::native_assets::LOADED,
+                    |_| Fixture::ready(),
+                )
+            {
                 return "Custom archetype not loaded";
             }
             let serial = api.spawn(p.model(), p.point, p.heading, true);
@@ -193,7 +230,8 @@ impl Play {
             }
             Keepobject if s.frozen == 1 && sites::enabled() && !self.objects.kept => {
                 let p = Placement {
-                    custom: s.model == obj::custom(),
+                    custom: s.model != obj::STOCK,
+                    asset: Fixture::find(s.model),
                     point: s.position,
                     heading: s.heading,
                     opened: self.objects.opened,
@@ -227,21 +265,33 @@ impl Play {
                 if !(3.4..=4.8).contains(&delta.x.hypot(delta.y)) {
                     return "Stand 3.4 to 4.8 m from the crate";
                 }
-                // Mark before dispatch so a concurrent save cannot replay an uncertain drop.
-                if self.objects.kept
-                    && sites::with_object(|slot| {
-                        let Some(p) = slot.as_mut() else { return false };
+                // Reserve before calling Core. A nonzero serial consumes the drop
+                // even if its outcome later becomes uncertain.
+                let reservation = if self.objects.kept {
+                    let Some(reserved) = sites::with_object(|slot| {
+                        let p = slot.as_mut()?;
                         if p.opened || p.model() != s.model || p.point.distance(s.position) > 0.65 {
-                            return false;
+                            return None;
                         }
                         p.opened = true;
-                        true
-                    }) != Some(true)
-                {
-                    return "Placement changed";
+                        Some(*p)
+                    })
+                    .flatten() else {
+                        return "Placement changed";
+                    };
+                    Some(reserved)
+                } else {
+                    None
+                };
+                let mut submitted = false;
+                let result =
+                    self.sites
+                        .submit_physical(self.api, aimed, Action::Spawnbag, &mut submitted);
+                self.objects.opened = submitted;
+                if !submitted && let Some(reserved) = reservation {
+                    sites::with_object(|slot| rollback(slot, reserved));
                 }
-                self.objects.opened = true;
-                self.sites.spawn_physical(self.api, aimed, Action::Spawnbag)
+                result
             }
             _ => "Object operation unavailable",
         }
@@ -258,7 +308,14 @@ mod tests {
             heading: 32.,
             opened: true,
             custom: true,
+            asset: None,
         };
+        let mut same = Some(p);
+        rollback(&mut same, p);
+        assert!(!same.unwrap().opened);
+        let mut other = Some(Placement { heading: 12., ..p });
+        rollback(&mut other, p);
+        assert!(other.unwrap().opened);
         let mut value = serde_json::to_value(p).unwrap();
         let copy: Placement = serde_json::from_value(value.clone()).unwrap();
         assert!(copy.valid() && copy.opened && copy.model() == obj::custom());
@@ -269,6 +326,19 @@ mod tests {
             }
             .valid()
         );
+        value["asset"] = "six_playground_supply".into();
+        let supply: Placement = serde_json::from_value(value.clone()).unwrap();
+        assert!(supply.valid() && supply.model() == Fixture::Supply.model());
+        assert!(
+            !Placement {
+                custom: false,
+                ..supply
+            }
+            .valid()
+        );
+        value["asset"] = "missing".into();
+        assert!(serde_json::from_value::<Placement>(value.clone()).is_err());
+        value["asset"] = serde_json::Value::Null;
         value["serial"] = 1.into();
         assert!(serde_json::from_value::<Placement>(value).is_err());
     }
