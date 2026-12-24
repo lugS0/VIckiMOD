@@ -1,6 +1,7 @@
 //! Validation-only loose-stack station. Native pickup previews never enter
 //! this path. Every attempt owns a Core inventory sequence returned by arm.
 use super::{ApiV1, Definition, Kind, Site};
+use crate::loot::inventory::Slot;
 use crate::loot_spawn::trial::{self, BagView, ITEMS, POSITIONS};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,7 @@ struct Attempt {
     actor: u32,
     item: u32,
     sequence: u64,
+    requested: u32,
     minute: u64,
     plan: Option<BagView>,
 }
@@ -70,6 +72,19 @@ impl Collection {
 
     /// Request a route preview after the first interaction. No submission.
     pub fn arm(&mut self, site: &Site, db: &ApiV1, actor: u32, minute: u64) -> bool {
+        self.arm_for_slot(site, db, actor, minute, None)
+    }
+
+    /// Limit a loose pickup to one equipped position. A different native
+    /// route fails the preview before removal. The caller cannot force it.
+    pub fn arm_for_slot(
+        &mut self,
+        site: &Site,
+        db: &ApiV1,
+        actor: u32,
+        minute: u64,
+        slot: Option<Slot>,
+    ) -> bool {
         if !self.idle() || actor > 1 || !site.available(minute) {
             return false;
         }
@@ -80,7 +95,8 @@ impl Collection {
         ) else {
             return false;
         };
-        let sequence = (bags.arm)(item, actor, 1, 0);
+        let requested = slot.map_or(0, Slot::id);
+        let sequence = (bags.arm)(item, actor, 1, requested);
         if sequence == 0 {
             return false;
         }
@@ -90,6 +106,7 @@ impl Collection {
             actor,
             minute,
             sequence,
+            requested,
             plan: None,
         });
         true
@@ -146,7 +163,10 @@ impl Collection {
         if site != &a.site
             || minute < a.minute
             || d.delta != 1
-            || d.requested != 0
+            || d.requested != a.requested
+            || (a.requested != 0
+                && matches!(t.status, trial::ARMED | trial::CONFIRMED)
+                && d.routed != a.requested)
             || (t.sequence, t.item, t.actor) != (a.sequence, a.item, a.actor)
         {
             return false;
@@ -279,6 +299,7 @@ mod tests {
                 actor: 1,
                 item: d.native,
                 sequence: 5,
+                requested: 0,
                 minute: 12,
                 plan: None,
             }),
@@ -310,6 +331,26 @@ mod tests {
         d.id = "example.alias".into();
         site.contents = [(d.id.clone(), 1)].into();
         assert_eq!(site.station_item(|_| Some(d)), None);
+    }
+
+    #[test]
+    fn selected_slot_requires_matching_request_route_and_untouched_other_bag() {
+        for scenario in 0..4 {
+            let (mut site, mut c, mut d) = pending();
+            let a = c.attempt.as_mut().unwrap();
+            a.requested = Slot::B.id();
+            a.plan.as_mut().unwrap().requested = a.requested;
+            d.requested = a.requested;
+            match scenario {
+                1 => d.requested = 0,
+                2 => d.routed = Slot::A.id(),
+                3 => d.counts[0][1] += 1,
+                _ => {}
+            }
+            assert_eq!(c.observe(&mut site, 14, Some(d)), scenario == 0);
+            assert_eq!(site.collected_at.is_some(), scenario == 0);
+            assert_eq!(c.locked, scenario != 0);
+        }
     }
 
     #[test]

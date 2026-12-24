@@ -32,6 +32,16 @@ pub enum Action {
     Placeapproach,
     Placeloose,
     Approachsite,
+    #[serde(rename = "teleport_to_site")]
+    ToSite,
+    #[serde(rename = "teleport_to_coordinates")]
+    ToCoordinates,
+    #[serde(rename = "teleport_to_waypoint")]
+    ToWaypoint,
+    #[serde(rename = "set_waypoint")]
+    SetWaypoint,
+    #[serde(rename = "return_to_previous_position")]
+    Return,
     Inspectsite,
     Lookleft,
     Lookright,
@@ -40,6 +50,16 @@ pub enum Action {
     Collectsite,
     Spawnprop,
     Spawnbag,
+    Spawncrate,
+    Inspectcrate,
+    Clearcrate,
+    Reviewcash,
+    Reviewbank,
+    Permitcash,
+    Permitbank,
+    Permitcancel,
+    Keeppropa,
+    Keeppropb,
     Keepbag,
     Keepprop,
     Showprop,
@@ -66,6 +86,23 @@ pub struct Request {
     utc_ms: u64,
     pub id: String,
     pub action: Action,
+    #[serde(default, deserialize_with = "present")]
+    pub actor: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
+    pub site: Option<crate::travel::Destination>,
+    #[serde(default, deserialize_with = "present")]
+    pub x: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    pub y: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    pub z: Option<f64>,
+}
+
+// Absent is permitted for some actions. Explicit null is never a parameter.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 pub fn utc() -> u64 {
@@ -114,7 +151,8 @@ pub fn profile() -> Option<(PathBuf, String)> {
 
 impl Request {
     fn fresh(&self, session: &str, seq: u64, now: u64) -> bool {
-        self.session == session
+        self.valid_arguments()
+            && self.session == session
             && hex(&self.id)
             && self.seq > 0
             && self.seq <= seq
@@ -316,6 +354,7 @@ impl Sink {
             s.diagnostics["interactions"],
             s.diagnostics["merchants"],
             s.diagnostics["registry"],
+            s.diagnostics["travel"],
             s.diagnostics["visual"]
         ]);
         if self.last.as_ref() != Some(&key) || !s.changes.is_empty() {

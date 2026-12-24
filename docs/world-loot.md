@@ -10,7 +10,7 @@ as the implementation of a site or as proof that a native pickup worked.
 | [Inventory discovery](../crates/six-sdk/src/loot/discovery.rs) | Observe equipment, children, item and slot IDs, parent relationships and counts. | Which empty entries can accept contents, capacity rules and routing for additional container types. |
 | [Content registry and sites](../crates/six-sdk/src/loot_spawn/content.rs) | Share Six item and container definitions, validate contents, restore placements, track collection and game-time respawn. | Native item registration and binding to the title's inventory, icons and models. |
 | [Native visual probe](../crates/six-sdk/src/loot_spawn/world.rs) | Show a temporary bag model and verify removal. The loose Weed and Marked Bills tests found no unique pickup definition. | Visual probes alone do not establish contents or an award. |
-| [Physical pickup](../crates/six-sdk/src/loot_spawn/world/physical.rs) | Managed pickup, sale and timed respawn of a filled bag passed in-game. Direct loose collection also passed with a compatible stack. | Manual two-press interaction, loose-site reload and respawn, and live reconciliation of a split sale. |
+| [Physical pickup](../crates/six-sdk/src/loot_spawn/world/physical.rs) | Managed pickup, sale and timed respawn of a filled bag passed in-game. Targeted loose collection, reload, automatic respawn and inspection also passed. | Manual two-press interaction and broader item coverage. |
 | [Inventory trial](../crates/six-sdk/src/loot_spawn/trial.rs) | Target equipped inventory by verified slot and owner, independent of a two-ID bag list. | Whether a given item fits an observed bag and has one verified route. |
 | [Loose item station](../crates/six-sdk/src/loot_spawn/content/collection.rs) | Review an inventory route at a saved marker and consume the site on a verified receipt. | End-to-end validation of the new interaction in the game. |
 
@@ -250,6 +250,14 @@ ordinary site. Use `keepbag` or `keepprop` to place it. The in-memory plan
 joins the next game save through the existing save component. No action
 forces a save. Old components without the new field still load.
 
+Use `keeppropa` or `keeppropb` to restrict a new loose pickup to an
+equipped position. These variants prefer an existing Weed or Marked
+Bills stack unique to that position. The saved recipe includes the slot,
+never an inventory handle. `Collection::arm_for_slot` requests that route
+and refuses a different destination before removing the object. A
+matching receipt must preserve both container IDs and every other count.
+An untargeted `keepprop` keeps the original automatic route.
+
 - `clearprop` withdraws the current object. `showprop` requests a fresh
   object at the same coordinates while 2 to 8 metres away. `forgetprop`
   removes an inactive, unlocked placement from the running state.
@@ -261,6 +269,14 @@ forces a save. Old components without the new field still load.
   lock. Each verified award starts a 60-game-minute cooldown. A save in
   the middle of dispatch records a lock. Never retry an uncertain award
   or remove its lock manually. Live handles never cross a save boundary.
+
+For a managed respawn check, call `playground_teleport_to_site` with the
+current session and `site=physical_site`. Wait for automatic placement.
+Compare the saved coordinates and item with the live object, match the
+physical and native serials within this session and run `inspectprop`.
+Do not issue `showprop` during this check. A loose object's quantity comes
+from the saved recipe. Inspecting it never credits a bag. After confirmed
+removal, `playground_return_to_previous_position` can take the player back.
 
 With `SIX_PHYSICAL_BAG_HANDOFF=1` in managed validation, stand in range
 with empty hands and both bag slots free. Inspect a verified filled bag

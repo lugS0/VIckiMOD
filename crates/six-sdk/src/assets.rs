@@ -1,6 +1,6 @@
-//! Immutable, mod-owned assets. Only additive labels have a VODKA provider
-//! today. Meshes and textures are CPU data for cooperating plugins. Never
-//! pass their candidate keys to a replacement provider or game native.
+//! Immutable, mod-owned assets. Resolve CPU data locally before submitting
+//! to a renderer. Never pass candidate keys to a replacement provider or
+//! game native.
 use crate::{
     hash::joaat_ci,
     loot_spawn::content::{Definition, key},
@@ -8,6 +8,7 @@ use crate::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
+    sync::Arc,
 };
 
 const MAX_ENTRIES: usize = 1024;
@@ -53,6 +54,12 @@ pub enum Error {
 }
 
 impl Asset {
+    fn hash(&self, id: &str) -> Option<u32> {
+        match self {
+            Self::Label(_) => Some(joaat_ci(&label_name(id)?)),
+            _ => Some(joaat_ci(&id.replace('.', "_"))),
+        }
+    }
     fn size(&self) -> Option<usize> {
         match self {
             Self::Texture(t) => {
@@ -70,11 +77,15 @@ impl Asset {
                         .iter()
                         .all(|v| v.position.iter().chain(&v.uv).all(|f| f.is_finite()))
                     && p.indices.iter().all(|&i| usize::from(i) < p.vertices.len())
-                    && p.indices
-                        .as_chunks::<3>()
-                        .0
-                        .iter()
-                        .all(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
+                    && p.indices.as_chunks::<3>().0.iter().all(|t| {
+                        // Distinct indices can still form a zero-area face.
+                        // Use f64 so valid finite f32 inputs cannot overflow.
+                        let [a, b, c] =
+                            t.map(|i| p.vertices[usize::from(i)].position.map(f64::from));
+                        let [x, y, z] = [0, 1, 2].map(|i| b[i] - a[i]);
+                        let [u, v, w] = [0, 1, 2].map(|i| c[i] - a[i]);
+                        [y * w - z * v, z * u - x * w, x * v - y * u] != [0.; 3]
+                    });
                 valid.then(|| p.vertices.len() * size_of::<Vertex>() + p.indices.len() * 2)
             }
             Self::Label(s) => ((1..=1024).contains(&s.len()) && !s.chars().any(char::is_control))
@@ -108,6 +119,16 @@ pub struct Catalog {
     occupied: BTreeSet<u32>,
     entries: BTreeMap<String, Asset>,
     labels: BTreeMap<String, String>,
+    mounted: BTreeMap<String, Arc<()>>,
+    bytes: usize,
+}
+
+/// Local ownership of one temporary namespace. Keep the handle to unmount
+/// that exact registration. A name alone cannot unload another provider.
+#[derive(Debug)]
+pub struct Provider {
+    namespace: String,
+    token: Arc<()>,
     bytes: usize,
 }
 
@@ -117,8 +138,68 @@ impl Catalog {
             occupied: reserved.into_iter().collect(),
             entries: BTreeMap::new(),
             labels: BTreeMap::new(),
+            mounted: BTreeMap::new(),
             bytes: 0,
         }
+    }
+
+    /// Register a removable batch in an unused namespace. The same validation
+    /// and dependency rules apply as in [Self::add]. Dropping the handle alone
+    /// does not remove the batch.
+    pub fn mount(
+        &mut self,
+        owner: &str,
+        batch: impl IntoIterator<Item = (String, Asset)>,
+    ) -> Result<Provider, Error> {
+        if self
+            .entries
+            .keys()
+            .any(|id| id.split_once('.').is_some_and(|(ns, _)| ns == owner))
+        {
+            return Err(Error::Collision(owner.into()));
+        }
+        let mut items = batch.into_iter().peekable();
+        if items.peek().is_none() {
+            return Err(Error::Invalid(owner.into()));
+        }
+        let before = self.bytes;
+        self.add(owner, items)?;
+        let token = Arc::new(());
+        self.mounted.insert(owner.into(), token.clone());
+        Ok(Provider {
+            namespace: owner.into(),
+            token,
+            bytes: self.bytes - before,
+        })
+    }
+
+    /// Stop submitting dependent draws first. Borrowed materials cannot
+    /// outlive this operation. Dependent props stay dormant until their
+    /// dependencies resolve again. Stock reservations are never released.
+    pub fn unmount(&mut self, provider: &Provider) -> bool {
+        let owner = &provider.namespace;
+        if !self
+            .mounted
+            .get(owner)
+            .is_some_and(|id| Arc::ptr_eq(id, &provider.token))
+        {
+            return false;
+        }
+        self.mounted.remove(owner);
+        self.bytes -= provider.bytes;
+        self.entries.retain(|id, asset| {
+            if id.split_once('.').is_none_or(|(ns, _)| ns != owner) {
+                return true;
+            }
+            self.occupied
+                .remove(&asset.hash(id).expect("validated key"));
+            if matches!(asset, Asset::Label(_)) {
+                self.labels
+                    .remove(&label_name(id).expect("validated label"));
+            }
+            false
+        });
+        true
     }
 
     /// Reject a whole batch on conflict. A reference to another provider is
@@ -128,6 +209,9 @@ impl Catalog {
         owner: &str,
         batch: impl IntoIterator<Item = (String, Asset)>,
     ) -> Result<(), Error> {
+        if self.mounted.contains_key(owner) {
+            return Err(Error::Collision(owner.into()));
+        }
         let mut staged = BTreeMap::new();
         let mut hashes = BTreeSet::new();
         let mut labels = BTreeMap::new();
@@ -144,15 +228,10 @@ impl Catalog {
                 .checked_add(size)
                 .filter(|&n| n <= MAX_BYTES)
                 .ok_or(Error::Budget)?;
-            let hash = match &asset {
-                Asset::Label(_) => {
-                    let name = label_name(&id).ok_or_else(|| Error::Invalid(id.clone()))?;
-                    let hash = joaat_ci(&name);
-                    labels.insert(name, id.clone());
-                    hash
-                }
-                _ => joaat_ci(&id.replace('.', "_")),
-            };
+            let hash = asset.hash(&id).ok_or_else(|| Error::Invalid(id.clone()))?;
+            if let Asset::Label(_) = &asset {
+                labels.insert(label_name(&id).expect("validated label"), id.clone());
+            }
             if hash == 0
                 || self.occupied.contains(&hash)
                 || !hashes.insert(hash)

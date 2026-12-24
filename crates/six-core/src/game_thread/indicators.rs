@@ -94,28 +94,30 @@ pub(super) fn frame(ui: &UiBridgeState) -> Vec<(DoorIndicatorV1, String)> {
     if SERVICE.get().is_none() || crate::dev_overlay::is_inspector_blocking_game_pad() {
         return vec![];
     }
-    // Limit the validation pass to the three Playground station channels.
-    [0xec00_0007, 0xec00_0006, 0x53495850]
+    stations(ui)
+}
+
+fn stations(ui: &UiBridgeState) -> Vec<(DoorIndicatorV1, String)> {
+    // Prioritize an active interaction over a nearby owned permit.
+    let mut rows = [0xec00_0007, 0xec00_0006, PERMIT_CHANNEL, 0x53495850]
         .into_iter()
         .filter_map(|id| {
             let ch = ui.channels.get(&id)?;
             let ind = *ch.indicators.first()?;
-            let caption = ch.prompt.strip_prefix("~INPUT_LOOT~ ").unwrap_or("").trim();
-            let caption = if caption.len() > 96 || caption.chars().any(char::is_control) {
-                ""
-            } else {
-                caption
-            };
-            Some((
-                ind,
-                if caption.is_empty() {
-                    String::new()
-                } else {
-                    format!("Loot  /  {caption}")
-                },
-            ))
+            let label = [("~INPUT_LOOT~ ", "Loot"), ("~INPUT_CONTEXT~ ", "Context")]
+                .into_iter()
+                .find_map(|(prefix, control)| {
+                    let text = ch.prompt.strip_prefix(prefix)?.trim();
+                    (!text.is_empty() && text.len() <= 96 && !text.chars().any(char::is_control))
+                        .then(|| format!("{control}  /  {text}"))
+                })
+                .unwrap_or_default();
+            Some((ind, label))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|(_, label)| label.is_empty());
+    rows.truncate(3);
+    rows
 }
 
 pub(super) fn draw(handler: Option<usize>, frame: &[(DoorIndicatorV1, String)]) {
@@ -181,6 +183,34 @@ pub extern "system" fn six_core_station_status_v1() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checkout_and_owned_permits_have_distinct_dx12_captions() {
+        let mut ui = UiBridgeState::default();
+        let channel = |prompt: &str| PluginUiChannel {
+            indicators: vec![DoorIndicatorV1 {
+                pos: Vec3::new(1., 1., 1.),
+                state: 2,
+                alpha: 235,
+                _pad: [0; 2],
+            }],
+            prompt: prompt.into(),
+            ..Default::default()
+        };
+        ui.channels.insert(1, channel("~INPUT_LOOT~ unrelated"));
+        assert!(stations(&ui).is_empty());
+        ui.channels.insert(0xec00_0007, channel(""));
+        for (prompt, expected) in [
+            ("~INPUT_LOOT~ Buy", "Loot  /  Buy"),
+            ("~INPUT_CONTEXT~ Check permit", "Context  /  Check permit"),
+            ("~INPUT_CONTEXT~ Bad\ntext", ""),
+        ] {
+            ui.channels.insert(0xec00_0011, channel(prompt));
+            let rows = stations(&ui);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].1, expected);
+        }
+    }
+
     #[test]
     fn screen_projection_checks_handler_and_both_coordinates() {
         let ind = DoorIndicatorV1 {

@@ -75,7 +75,56 @@ Use `ledger.proof(order)` for diagnostics. It can return a historical receipt
 after invalidation. The phone can still display Unknown. For supported test
 amounts and native confirmation details see [native economy](native-economy.md).
 
-## Playable developer example
+## Managed Playground checkout
+
+The [Playground booth](../plugins/six-playground/src/permit.rs) exercises
+both payment methods in a single validation run. Each protagonist can own a
+curb permit for $1 from personal cash and a garage permit for $1 from shared
+checking. Each permit grants a parking marker where it was purchased. Neither
+changes vehicles, property ownership or the legacy wallet.
+
+Enable `SIX_PLAYGROUND_PERMIT=1` in the copied, automated Playground profile
+alongside synchronized saves, content tests and the existing native cash and
+BuckMe test gates. Keep the one checking debit allowance for the garage.
+The separate example plugin below is unnecessary for this procedure.
+
+For direct MCP review, stand still with menus closed and use `reviewcash`
+or `reviewbank` instead of placing a world offer. A `review` receipt from
+the command means only that the next F11 will select the payment page.
+Open F11 within 60 seconds without walking away. Wait for the $1 debit
+preview. Press Enter once within eight seconds to approve, or close F11
+to cancel the preview. Do not repeat a pending request. Use
+`permitcancel` before opening F11 to withdraw the review.
+
+To exercise the physical control instead, follow these steps.
+
+1. Stand still outdoors on foot with menus closed. Use `permitcash` or
+   `permitbank` to place an offer 1.5 metres ahead. The MCP action only
+   prepares a quote. Walk away or use `permitcancel` to withdraw it.
+   Unused offers expire after 60 seconds.
+2. Press the game's **Loot** control at the offer. Within 30 seconds open
+   **F11 → Money → Economy** for cash or **F11 → Money → BuckMe** for
+   checking. Cash waits for the Economy tab to supply a fresh wallet quote.
+   Wait for a **−1** preview marked **Mod** or **Six Playground**. Use
+   **Enter** to approve it, or leave the preview to cancel. Do not use the
+   arrow keys to initiate a separate transaction.
+3. Check `diagnostics.permit` for `delivered`, the receipt and the new
+   holder. A cash receipt includes a native transaction and matching wallet
+   change. Checking also requires a matching native report. A pending
+   request must finish in Core. Do not retry a locked purchase.
+4. Close F11. Use the displayed context control near the marker to check
+   ownership. The nearest permit within 20 metres is shown to its owner.
+   If both locations are in interaction range, one prompt covers both.
+5. Save in game and reload that slot. Check `holders` in Lucia, Jason order,
+   then switch characters and check the marker again. A save taken during
+   payment records a lock for that permit. Restoring it never replays the
+   order. Old saves without permits still load.
+
+The [booth tests](../plugins/six-playground/src/permit/tests.rs) exercise
+the SDK ledger with synthetic account and payment services. Verify the
+prompt, player input, balance change and restoration separately in game.
+
+## Standalone developer example
 
 The [parking permit example](../examples/payment-permit/src/lib.rs) sells a
 personal marker for **$1 from shared checking**. Each protagonist can hold

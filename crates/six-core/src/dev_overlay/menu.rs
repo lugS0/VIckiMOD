@@ -40,6 +40,21 @@ fn step(i: usize, n: usize, forward: bool) -> usize {
     (i + if forward { 1 } else { n - 1 }) % n
 }
 impl OverlayState {
+    pub(super) fn review_page(&mut self, page: u32) -> bool {
+        let channel = match page {
+            1 => 0xec00_0001,
+            2 => 0xec00_0004,
+            _ => return false,
+        };
+        if !self.inspector_open || self.f10_menu_open || !self.tabs.contains_key(&channel) {
+            return false;
+        }
+        self.drain();
+        self.home = false;
+        self.active_channel = channel;
+        true
+    }
+
     pub(super) fn drain(&mut self) {
         self.nav_up = false;
         self.nav_down = false;
@@ -275,6 +290,30 @@ mod tests {
         g.active_channel = 1;
         g
     }
+    #[test]
+    fn payment_handoff_requires_f11_and_discards_all_navigation() {
+        let mut g = OverlayState::default();
+        for id in [0xec00_0001, 0xec00_0004] {
+            g.tabs.insert(id, DevTabModel::default());
+        }
+        assert!(!g.review_page(1));
+        g.inspector_open = true;
+        g.f10_menu_open = true;
+        assert!(!g.review_page(2));
+        g.f10_menu_open = false;
+        assert!(!g.review_page(3));
+        for (page, id) in [(1, 0xec00_0001), (2, 0xec00_0004)] {
+            g.home = true;
+            g.nav_confirm = true;
+            g.nav_left = true;
+            assert!(g.review_page(page));
+            assert_eq!(g.active_channel, id);
+            assert!(!g.home && !g.nav_left && !g.nav_confirm);
+            g.tabs.remove(&id);
+            assert!(!g.review_page(page));
+        }
+    }
+
     #[test]
     fn release_requires_validation_or_explicit_opt_in() {
         assert!(!developer_ui(None, None, false));

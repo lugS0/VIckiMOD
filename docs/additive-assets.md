@@ -2,10 +2,10 @@
 
 The [asset catalog](../crates/six-sdk/src/assets.rs) lets a tool or plugin
 prepare original textures, static meshes and plain labels under its own names.
-Only the labels have a corresponding additive interface in VODKA today.
-Textures and geometry remain in CPU memory. This experiment never changes a
-stock texture, registers a native object, draws an overlay or writes a game
-archive.
+Labels can use VODKA's additive label interface. The managed Playground
+also has a validation-only path for drawing a static textured mesh through
+VODKA's Direct3D 12 renderer. The experiment leaves stock resources and
+game archives intact and has no overlay fallback.
 
 ## Try the offline example
 
@@ -14,6 +14,7 @@ Run these commands from Six Mods with the workspace dependencies available.
 ```powershell
 cargo run --locked --offline -p six-sdk --example additive_assets
 cargo test --locked --offline -p six-sdk --lib assets::
+cargo test --locked --offline -p six-playground --lib props::
 ```
 
 The [parking sign](../crates/six-sdk/examples/additive_assets.rs) has four
@@ -36,8 +37,8 @@ the item through the Six content record format. No game files are needed.
 - Texture rows are tightly packed RGBA8, top row first, with straight alpha.
   Dimensions range from 1 through 4,096. Meshes contain finite position and
   UV values, a 16-bit triangle index list and a full texture key. Validation
-  checks buffer shape and index bounds. The author owns scale, winding,
-  materials and geometric quality.
+  checks buffer shape and index bounds and rejects zero-area triangles.
+  The author owns scale, winding, materials and geometric quality.
 - Resolve the [content definition](world-loot.md) through `bind` after loading
   all providers and again after restoring a placement. Keep it dormant on
   missing references or a type mismatch. Save stable content IDs only.
@@ -45,6 +46,28 @@ the item through the Six content record format. No game files are needed.
 - Candidate stem hashes use lowercase JOAAT after replacing the period with
   an underscore. This catches ambiguous names such as `shop_a.item` and
   `shop.a_item`. These hashes must never be used as native handles.
+
+### Temporary providers
+
+`Catalog::mount` registers a nonempty batch under an unused namespace.
+Retain the returned `Provider` handle until the last consumer stops using
+it. `add` cannot extend a mounted namespace. Call `unmount(&provider)`
+after the renderer confirms removal to release the names, hashes and
+payload budget. A stale handle cannot unload a replacement or a namespace
+in another catalog. Dropping the handle alone keeps the registration.
+An item that uses a missing texture stays dormant until its next successful
+binding. The local catalog cannot revoke data already copied by VODKA.
+
+```rust
+use six_sdk::assets::{Asset, Catalog, Texture};
+
+let mut catalog = Catalog::new([]);
+let icon = Texture { width: 1, height: 1, rgba: vec![248, 166, 39, 255] };
+let pack = catalog.mount("port", [("port.flag".into(), Asset::Texture(icon))]).unwrap();
+assert!(catalog.texture("port.flag").is_ok());
+assert!(catalog.unmount(&pack));
+assert!(catalog.texture("port.flag").is_err());
+```
 
 ## Additive label provider
 
@@ -85,10 +108,31 @@ the shared mod catalog after startup. A successful read cannot prove that
 the game requested the label or displayed it. The game searches its own
 tables first. The offline ABI test supplies local collector callbacks.
 
-## Remaining rendering work
+## World prop validation
 
-A native renderer still needs to upload textures and mesh buffers, manage
-resource lifetimes, transform and draw the prop in the world, and verify
-occlusion and cleanup. A true game object also needs a new streaming
-identity, collision and gameplay bindings. The current VODKA model and
-texture providers target existing resources and cannot supply those features.
+The [Playground scene](../plugins/six-playground/src/props.rs) queries
+the optional `world_props` v1 service. Use the managed validation launcher
+with `SIX_PLAYGROUND_AUTOMATION=1`, `SIX_CORE_SAVE_PROFILE=7d` and
+`VODKA_WORLD_PROPS=1`. A missing service disables the test.
+
+1. Stand still outside in free roam facing level ground. Request
+   `spawncrate`. The [original case](../plugins/six-playground/src/props/crate_mesh.rs)
+   uses `six_playground.crate` and a 256 × 256 RGBA8 atlas named
+   `six_playground.crate_skin`. Its base sits 3.5 m ahead at an estimated foot
+   height (0.95 m below the player origin) with a 16° heading offset. There
+   is no terrain snapping.
+2. Read `diagnostics.props`. The `drawn` state requires a matching serial,
+   at least one recorded dispatch and a depth mode of 1 or 2. Request
+   `inspectcrate` to record that observation. A dispatch does not prove
+   any pixels passed depth. Compare captures from two angles and with a
+   nearer object between camera and case to check position and occlusion.
+3. Request `clearcrate`. Verify `removed` and take another capture. The
+   client checks that the host slot is empty before unloading the catalog.
+   A failed cleanup blocks further spawns until removal is confirmed.
+
+One scene lasts at most 60 seconds. A world reset, change of actor,
+mission, interior, vehicle, loss of frame data or travel beyond 30 m
+ends the preview. A short host timeout protects against missed updates.
+There are no save records, collision, inventory contents or physical
+pickup handles for this visual probe. A true game object still needs a
+streaming identity, collision and gameplay bindings.

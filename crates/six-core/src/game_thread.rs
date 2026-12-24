@@ -5,6 +5,7 @@
 
 pub(crate) mod indicators;
 pub(crate) mod prompts;
+mod waypoint;
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -637,8 +638,10 @@ pub fn poll_vehicle_spawn_result(tag: u64) -> Option<Result<u32, ()>> {
 
 use six_sdk::loot_spawn::trial::LOOT_TRIAL_CHANNEL;
 
+const PERMIT_CHANNEL: u32 = 0xec00_0011;
+
 fn pickup_conflict(ui: &UiBridgeState, channel: u32) -> bool {
-    matches!(channel, LOOT_TRIAL_CHANNEL | 0xec00_0007)
+    matches!(channel, LOOT_TRIAL_CHANNEL | 0xec00_0007 | PERMIT_CHANNEL)
         && ui.channels.get(&channel).is_some_and(|pickup| {
             pickup.watched.iter().any(|action| {
                 ui.channels.iter().any(|(&id, other)| {
@@ -977,6 +980,7 @@ fn run_deferred_body() {
             }
         }
         *LIVE_PLAYER_VEHICLE.lock() = pveh;
+        waypoint::sample(&addrs, sampled_ped, pveh.in_vehicle);
         if let Some(pos) = sampled_pos {
             crate::features::sample(addrs.base, addrs.image_size, pveh.in_vehicle, pos);
         }
@@ -1380,6 +1384,7 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
         // A property or interior interaction must never also grant trial loot.
         let trial = pickup_conflict(&ui, LOOT_TRIAL_CHANNEL);
         let site = pickup_conflict(&ui, 0xec00_0007);
+        let permit = pickup_conflict(&ui, PERMIT_CHANNEL);
         for (&id, ch) in &mut ui.channels {
             for &(hash, now_pressed, jp, jr) in &updates {
                 if prompts::owns(id, hash) {
@@ -1388,7 +1393,8 @@ fn run_per_frame_ui_and_input(addrs: &CachedBridgeAddrs) {
                 if let Some(entry) = ch.watched.iter_mut().find(|w| w.action_hash == hash) {
                     entry.pressed = now_pressed;
                     entry.just_pressed = !(id == LOOT_TRIAL_CHANNEL && trial
-                        || id == 0xec00_0007 && site)
+                        || id == 0xec00_0007 && site
+                        || id == PERMIT_CHANNEL && permit)
                         && (entry.just_pressed || jp);
                     entry.just_released |= jr;
                 }

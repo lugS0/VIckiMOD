@@ -98,7 +98,7 @@ fn late_providers_and_wrong_kinds() {
 #[test]
 fn reject_malformed_mesh_pixels_and_control_text() {
     let mut c = Catalog::new([]);
-    for i in 0..6 {
+    for i in 0..7 {
         let mut shape = triangle();
         match i {
             0 => shape.vertices[0].uv[1] = f32::NAN,
@@ -106,6 +106,7 @@ fn reject_malformed_mesh_pixels_and_control_text() {
             2 => shape.indices[0] = 3,
             3 => shape.indices[0] = 1,
             4 => shape.indices.push(1),
+            5 => shape.vertices[2].position = [2., 0., 0.],
             _ => shape.texture = "../bad".into(),
         }
         assert!(
@@ -126,6 +127,49 @@ fn reject_malformed_mesh_pixels_and_control_text() {
         assert!(c.add("mod", [("mod.invalid".into(), asset)]).is_err());
     }
     assert!(c.entries.is_empty());
+}
+
+#[test]
+fn temporary_providers_own_exact_namespaces_and_cannot_revoke_later_mounts() {
+    let mut c = Catalog::new([joaat_ci("other_stock")]);
+    c.add("shop", [("shop.sign".into(), Asset::Prop(triangle()))])
+        .unwrap();
+    let before = c.bytes;
+    assert!(c.mount("shop", [("shop.icon".into(), tex(1))]).is_err());
+    assert!(c.mount("other", []).is_err());
+    assert!(
+        c.mount(
+            "other",
+            [
+                ("other.paint".into(), tex(1)),
+                ("other.stock".into(), tex(2))
+            ]
+        )
+        .is_err()
+    );
+    assert_eq!(c.bytes, before);
+    let offer = |value| {
+        [
+            ("other.paint".into(), tex(value)),
+            ("other.name".into(), Asset::Label("SIX".into())),
+        ]
+    };
+    let original = c.mount("other", offer(3)).unwrap();
+    assert_eq!(c.model("shop.sign").unwrap().texture.rgba, [3; 4]);
+    assert_eq!(c.label("MOD_OTHER_NAME"), Ok("SIX"));
+    assert!(c.add("other", [("other.extra".into(), tex(1))]).is_err());
+    let mut another = Catalog::new([]);
+    let wrong = another.mount("other", offer(1)).unwrap();
+    assert!(!c.unmount(&wrong));
+    assert!(c.unmount(&original));
+    assert!(c.label("MOD_OTHER_NAME").is_err());
+    assert_eq!(c.bytes, before);
+    assert!(matches!(c.model("shop.sign"), Err(Error::Missing(id)) if id=="other.paint"));
+    assert!(c.add("other", [("other.stock".into(), tex(1))]).is_err());
+    let second = c.mount("other", offer(8)).unwrap();
+    assert!(!c.unmount(&original));
+    assert_eq!(c.model("shop.sign").unwrap().texture.rgba, [8; 4]);
+    assert!(c.unmount(&second));
 }
 
 unsafe extern "system" fn emit(

@@ -1,4 +1,4 @@
-//! Validation-only consumer. No save component, console or arbitrary native calls.
+//! Validation-only consumer. Only the synchronized save component persists.
 mod automation;
 mod bridge;
 mod collection;
@@ -8,8 +8,11 @@ mod lab;
 mod look;
 mod observations;
 mod payment;
+mod permit;
+mod props;
 mod sites;
 use serde_json::{Value, json};
+mod travel;
 mod vehicle;
 use bridge::{Action, Worker, utc};
 use parking_lot::Mutex;
@@ -78,7 +81,10 @@ struct Play {
     demo: vehicle::Demo,
     lab: lab::Lab,
     payments: payment::Payments,
+    permit: permit::Booth,
+    props: props::Scene,
     collection: collection::Collection,
+    travel: travel::Travel,
     sites: sites::Lab,
     tests: experiments::Tests,
     automation: bool,
@@ -149,6 +155,11 @@ impl Play {
             return "Finish physical loot first";
         }
         match act {
+            Action::ToSite
+            | Action::ToCoordinates
+            | Action::ToWaypoint
+            | Action::SetWaypoint
+            | Action::Return => "Missing travel request",
             Action::Ping => "pong",
             Action::Survey | Action::Bagpreview => {
                 if self.busy() || !experiments::safe(f) {
@@ -156,7 +167,17 @@ impl Play {
                 }
                 self.tests.act(act, f)
             }
-            Action::Weedpreview
+            Action::Spawncrate
+            | Action::Inspectcrate
+            | Action::Clearcrate
+            | Action::Reviewcash
+            | Action::Reviewbank
+            | Action::Permitcash
+            | Action::Permitbank
+            | Action::Permitcancel
+            | Action::Keeppropa
+            | Action::Keeppropb
+            | Action::Weedpreview
             | Action::Billspreview
             | Action::Previewclear
             | Action::Placeapproach
@@ -228,7 +249,9 @@ impl Play {
         }
     }
     fn busy(&self) -> bool {
-        self.menus_open
+        self.travel.busy()
+            || self.menus_open
+            || self.permit.active()
             || self.collection.active_pickup()
             || self.payments.in_progress()
             || self.demo.busy()
@@ -273,8 +296,20 @@ impl Play {
             current,
             clock.valid.then_some(clock.epoch_seconds),
             switched,
-            self.collection.active_pickup(),
-            self.station.is_some() || self.payments.in_progress(),
+            self.collection.active_pickup() || self.permit.active(),
+            self.station.is_some() || self.payments.in_progress() || self.permit.active(),
+        );
+        changed |= self.permit.tick(
+            self.api,
+            current,
+            switched,
+            input.inspector_open,
+            input.f10_menu_open
+                || self.collection.active_pickup()
+                || self.payments.in_progress()
+                || self.station.is_some()
+                || self.sites.physical_active()
+                || self.sites.armed(),
         );
         if self.collection.active_pickup() && self.station.is_some() {
             self.clear();
@@ -284,6 +319,8 @@ impl Play {
                 .last
                 .zip(current)
                 .is_some_and(|(a, b)| a.actor != b.actor);
+        changed |= self.travel.tick(current, invalid, self.menus_open, now);
+        changed |= self.props.tick(current, invalid);
         changed |= self.tests.tick(
             self.api,
             current,
@@ -344,6 +381,8 @@ impl Play {
             if let Some(cmd) = self.worker.request(self.seq) {
                 let result = if cmd.seq <= self.reset_seq {
                     "World changed"
+                } else if cmd.actor.is_some() {
+                    self.request_travel(&cmd, f)
                 } else {
                     self.action(cmd.action, f)
                 };
@@ -454,6 +493,9 @@ impl Play {
         let mut diagnostics =
             self.tests
                 .evidence(self.busy(), self.payments.merchants(), self.automation);
+        diagnostics["travel"] = self.travel.evidence();
+        diagnostics["props"] = self.props.evidence();
+        diagnostics["permit"] = self.permit.evidence();
         diagnostics["physical"] = self.sites.physical_evidence(self.automation);
         diagnostics["input_blocked"] = json!(self.menus_open);
         if let Some(f) = current {
@@ -624,7 +666,10 @@ unsafe extern "system" fn lifecycle(raw: *mut c_void, event: u32) {
         demo: Default::default(),
         lab: Default::default(),
         payments: payment::Payments::new(),
+        permit: permit::Booth::new(),
+        props: props::Scene::connect(unsafe { &*raw }),
         collection: Default::default(),
+        travel: travel::Travel::default(),
         sites: sites::Lab::new(),
         tests: Default::default(),
         automation: std::env::var("SIX_PLAYGROUND_AUTOMATION").as_deref() == Ok("1"),

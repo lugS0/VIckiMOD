@@ -7,6 +7,12 @@ impl Play {
         if !self.automation {
             return "Playground automation disabled";
         }
+        if matches!(act, Action::Permitcancel) {
+            return self.permit.cancel(self.api);
+        }
+        if matches!(act, Action::Clearcrate) {
+            return self.props.remove();
+        }
         if matches!(act, Action::Clearprop) {
             return self.sites.clear_physical(self.api);
         }
@@ -39,10 +45,20 @@ impl Play {
             return "Wait for idle outdoor free roam";
         }
         match act {
+            Action::Spawncrate => self.props.spawn(f),
+            Action::Inspectcrate => self.props.inspect(),
+            Action::Reviewcash | Action::Reviewbank => {
+                self.permit.review(f, matches!(act, Action::Reviewcash))
+            }
+            Action::Permitcash | Action::Permitbank => {
+                self.permit.place(f, matches!(act, Action::Permitcash))
+            }
             Action::Forgetprop => self.sites.forget_physical(),
             Action::Takebag => self.sites.take_bag(self.api, f),
             Action::Keepbag
             | Action::Keepprop
+            | Action::Keeppropa
+            | Action::Keeppropb
             | Action::Showprop
             | Action::Spawnprop
             | Action::Spawnbag => self.sites.spawn_physical(self.api, f, act),

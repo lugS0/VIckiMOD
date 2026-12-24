@@ -13,7 +13,7 @@ native Linux Core ABI.
 | [Native map](native-map-areas.md) and [station input](phase-7.md) | Optional | Check availability and actual input. A submitted marker alone proves neither visibility nor interaction. |
 | [Accounts](native-economy.md) and [inventory](inventory-api.md) | Experimental observations | Treat missing samples as unavailable. Resolve the active actor, container and current stack again before any action. |
 | [Checkout](payment-api.md) and [world loot](world-loot.md) | Experimental writes | Use the copied validation profile. Require a confirmed receipt before delivery. Keep uncertain results unresolved across reloads. |
-| [Additive assets](additive-assets.md) | Offline prototype and optional labels | Check provider conflicts and availability. Meshes and textures are CPU data pending a rendering provider. |
+| [Additive assets](additive-assets.md) | Experimental managed renderer and optional labels | Check provider conflicts and availability. The validation crate uses an optional VODKA D3D12 service with scene depth. Native object bindings are still open. |
 | [Playground](playground.md), [nearby observations](nearby.md) and the [permit example](../examples/payment-permit/) | Developer tools | Leave these out of player packages. Use synthetic events or an isolated validation profile. |
 
 Resolve versioned extensions independently. A successful connection to

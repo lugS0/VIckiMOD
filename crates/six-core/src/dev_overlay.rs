@@ -90,8 +90,33 @@ static INSPECTOR_OPEN: AtomicBool = AtomicBool::new(false);
 static F10_OPEN: AtomicBool = AtomicBool::new(false);
 static UI_STARTED: AtomicBool = AtomicBool::new(false);
 
+pub(crate) fn menu_open() -> bool {
+    INSPECTOR_OPEN.load(Ordering::Relaxed) || F10_OPEN.load(Ordering::Relaxed)
+}
+
 pub fn is_inspector_blocking_game_pad() -> bool {
     INSPECTOR_OPEN.load(Ordering::Relaxed) && !F10_OPEN.load(Ordering::Relaxed)
+}
+
+/// Managed Playground only. Page selection cannot arm or approve a debit.
+/// 0 probes a closed inspector, 1 and 2 require the player to open it first.
+#[unsafe(no_mangle)]
+pub extern "system" fn six_core_playground_review_tab_v1(page: u32) -> bool {
+    if !UI_STARTED.load(Ordering::Acquire)
+        || std::env::var("SIX_PLAYGROUND_PERMIT").as_deref() != Ok("1")
+        || !crate::economy::managed_playground()
+    {
+        return false;
+    }
+    let mut state = STATE.lock();
+    if page == 0 {
+        return !state.inspector_open && !state.f10_menu_open;
+    }
+    if !state.review_page(page) {
+        return false;
+    }
+    INPUT_EPOCH.fetch_add(1, Ordering::Release);
+    true
 }
 
 pub fn publish_tab(channel_id: u32, model: DevTabModel) {

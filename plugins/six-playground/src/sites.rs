@@ -27,6 +27,8 @@ fn collection_enabled() -> bool {
 #[derive(Default, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
+    #[serde(default, skip_serializing_if = "permit::Saved::empty")]
+    permits: permit::Saved,
     site: Option<Site>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     physical: Option<persistent::Placement>,
@@ -35,18 +37,24 @@ struct Saved {
 }
 static SAVED: LazyLock<Mutex<Saved>> = LazyLock::new(Default::default);
 static RESTORED: AtomicBool = AtomicBool::new(false);
+pub(super) fn with_permits<T>(f: impl FnOnce(&mut permit::Saved) -> T) -> Option<T> {
+    let mut saved = SAVED.lock();
+    (!RESTORED.load(Acquire)).then(|| f(&mut saved.permits))
+}
 // SAFETY: Six Core borrows the slot component only for the synchronous callback.
 pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: usize) -> bool {
-    let Some(value) = (unsafe { save_events::decode::<Saved>(data, len) }) else {
+    let Some(mut value) = (unsafe { save_events::decode::<Saved>(data, len) }) else {
         return false;
     };
-    if value.physical.as_ref().is_some_and(|s| !s.valid())
+    if !value.permits.valid()
+        || value.physical.as_ref().is_some_and(|s| !s.valid())
         || value.site.as_ref().is_some_and(|v| !v.valid())
         || (!value.collection.idle() && value.site.is_none())
     {
         return false;
     }
     let mut saved = SAVED.lock();
+    value.permits.restored();
     *saved = value;
     RESTORED.store(true, Release);
     true
@@ -350,6 +358,33 @@ impl Lab {
             s.clear(api)
         }
         self.armed = None;
+    }
+    pub(super) fn destination(&self, site: travel::Destination, player: Frame) -> Option<Vec3> {
+        use travel::Destination::*;
+        let saved = SAVED.lock();
+        if !self.loaded || RESTORED.load(Acquire) {
+            return None;
+        }
+        match site {
+            PhysicalSite => Some(saved.physical.as_ref()?.plan.position),
+            LootPlan => Some(
+                self.temporary
+                    .as_ref()
+                    .map(|t| &t.plan)
+                    .or(saved.site.as_ref())?
+                    .position,
+            ),
+            Interaction | CurbPermit | GaragePermit => {
+                let index = match site {
+                    CurbPermit => Some(0),
+                    GaragePermit => Some(1),
+                    _ => None,
+                };
+                saved
+                    .permits
+                    .destination(player.actor, player.position, index)
+            }
+        }
     }
     fn current_site(&self) -> Option<Site> {
         self.temporary

@@ -8,6 +8,8 @@ use six_sdk::loot_spawn::world::physical::Manifest;
 pub(super) struct Placement {
     pub(super) plan: Site,
     locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) destination: Option<u32>,
 }
 
 impl Placement {
@@ -15,13 +17,16 @@ impl Placement {
         Self {
             plan,
             locked: false,
+            destination: None,
         }
     }
     // Validation accepts exactly the same allowlisted recipes on restore as
     // on creation. Never reselect a different item from the current actor.
     pub(super) fn manifest(&self) -> Option<Manifest> {
         let p = self.plan.position;
-        if !self.plan.valid()
+        if self.destination.is_some_and(|id| {
+            self.plan.container.is_some() || !six_sdk::loot_spawn::trial::POSITIONS.contains(&id)
+        }) || !self.plan.valid()
             || self.plan.respawn != Some(60)
             || p == Vec3::ZERO
             || p.x.abs() >= 50000.
@@ -67,7 +72,7 @@ impl Placement {
             "cooldown"
         };
         json!({"kind":if self.plan.container.is_some() {"bag"} else {"loose"},
-            "state":state,"position":self.plan.position,"contents":self.plan.contents,
+            "destination":self.destination,"state":state,"position":self.plan.position,"contents":self.plan.contents,
             "remaining":managed::respawn(&self.plan,minute)})
     }
     fn matches(&self, plan: &Site) -> bool {
@@ -222,6 +227,9 @@ mod tests {
         assert!(old.physical.is_none());
         let mut p = bag();
         assert!(p.valid());
+        p.destination = Some(six_sdk::loot_spawn::trial::POSITIONS[0]);
+        assert!(!p.valid());
+        p.destination = None;
         p.plan.contents.insert(item(ITEMS[0].0), 4);
         assert!(!p.valid());
         let mut p = bag();
@@ -232,6 +240,12 @@ mod tests {
         p.plan.contents.clear();
         p.plan.contents.insert(item(ITEMS[1].0), 1);
         assert_eq!(p.manifest().unwrap().model_item, ITEMS[1].0);
+        p.destination = Some(0);
+        assert!(!p.valid());
+        p.destination = Some(six_sdk::loot_spawn::trial::POSITIONS[1]);
+        let restored: Placement = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(restored.valid());
+        assert_eq!(restored.destination, p.destination);
         p.plan.contents.insert(SAMPLE.into(), 1);
         assert!(!p.valid());
     }

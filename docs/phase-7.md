@@ -73,7 +73,10 @@ keeps checkout testing separate from existing properties. See the
   phone showed 1,800 for marked bills and 7,800 for narcotics. The generated
   bag contributed 2,700 of the 9,600 total. The original tracker missed
   the split transfer. The [updated matcher](native-economy.md#sale-reconciliation)
-  reproduces this settlement offline. A live run with the fix is still open.
+  reproduces this settlement offline. In a later live run with one carried
+  bag and one trunk bag, the matcher reconciled four checking credits to
+  three phone entries of 700, 8,180 and 1,440. The total of 10,320 matched
+  the buyer's quote and the change in checking.
 - A temporary case was placed 3.5 m ahead. The approach moved the character
   into interaction range. Standalone prompt registration and release worked,
   but captures showed no native label. The default station uses native
@@ -89,15 +92,55 @@ keeps checkout testing separate from existing properties. See the
   (10 to 11) and removal returned it to 10. Both native reports matched.
   Bag B was empty. The site recorded a 60-minute respawn timer and was
   cleared before expiry. A later game save left both receipts available.
-  The loose station still needs live coverage with two occupied bags,
-  respawn and reload. The whole-bag result above is a separate path.
+  With both slots occupied, the game chose A for a request targeting B,
+  so the planner refused it. A subsequent request for A increased Weed
+  from one to two and left the other tracked counts intact. The cooldown
+  survived reload. After expiry and a process restart, site travel brought
+  the player within 2.13 m. The physical object appeared automatically.
+  MCP inspected one Weed from the saved recipe, a capture showed the prop
+  and prompt, and the game verified timed removal. The next autosave kept
+  the original collection time. This check did not collect another unit.
+- Managed travel passed live for physical sites, both owned permit sites,
+  direct coordinates, return and the native map waypoint. An autosave
+  interrupted the first pin confirmation. A separate request after the
+  save matched the native coordinates. Use known outdoor heights.
 - A managed one-dollar checking credit and debit both matched the expected
   balances and transaction reports across a game save. The phone showed
-  Unknown for the custom entries. Permit delivery, cancellation and reload
-  still need a live check.
+  Unknown for the custom entries. Live DX12 captures show the $1 curb and
+  garage review captions. Both offers cancelled through MCP with unchanged
+  cash, checking and ownership. In a later run the player confirmed each
+  purchase through F11. Both one-dollar debits settled and both permits
+  survived reload and restart. The checking entry still showed Unknown.
+  Direct interaction with the loot key remains unverified.
 - The local archive rehearsal passed with developer tools excluded. The
-  additive asset example resolves plugin data offline. Native rendering of
-  new models and textures is still open.
+  additive asset example resolves plugin data offline. The managed
+  renderer accepts a namespaced textured mesh on DLSS and FSR. Software
+  rendering tests check normal and reversed depth. Live captures on the
+  reversed-depth path showed the textured case from two angles, partial
+  occlusion by a column and a pedestrian, and successful removal. The
+  material looked too dark in daylight. Placement assumes flat ground.
+
+## Combined validation session
+
+1. Use the managed `crate` suite to check submission and withdrawal.
+   For captures, run `spawncrate` separately, inspect, move the camera
+   and use `clearcrate`. See [additive assets](additive-assets.md).
+2. Exercise cancellation with `permit_review`. This leaves the two
+   [permit offers](payment-api.md#managed-playground-checkout) available.
+   Reserve checking and cash debits for the player's in-game confirmations.
+3. With two loaded bags, use `keeppropa` or `keeppropb` and the in-game
+   loot control twice. Verify the selected stack gained one unit with
+   the other bag unchanged. The native planner can refuse the requested
+   route. A refusal should leave the pickup available.
+4. Save after delivery and collection, then reload and check ownership,
+   slot contents and remaining cooldown. Observe the next spawn after
+   60 game minutes. Check any buyer sale against inventory reports, the
+   checking delta and phone entries separately.
+
+Direct inventory trials and physical pickup share one addition per run.
+Do not spend that addition before the manual interaction. A buyer may
+settle a sale on one checking stack, so a repeat sale cannot guarantee
+coverage of the split-transfer case.
 
 ## Evidence rules
 

@@ -96,6 +96,17 @@ impl Temporary {
         f: Frame,
         snapshot: Option<BagView>,
     ) -> &'static str {
+        self.start_in(db, minute, f, snapshot, None)
+    }
+
+    pub(super) fn start_in(
+        &mut self,
+        db: &ApiV1,
+        minute: u64,
+        f: Frame,
+        snapshot: Option<BagView>,
+        target: Option<Slot>,
+    ) -> &'static str {
         if !self.collection.idle() || self.plan.collected_at.is_some() {
             return "Collection already requested";
         }
@@ -120,7 +131,13 @@ impl Temporary {
             };
             return self.refuse(why);
         }
-        if !self.collection.arm(&self.plan, db, f.actor.into(), minute) {
+        if target.is_some_and(|slot| d.select(slot, item, 1).is_none()) {
+            return self.refuse("Target bag needs a compatible stack");
+        }
+        if !self
+            .collection
+            .arm_for_slot(&self.plan, db, f.actor.into(), minute, target)
+        {
             return self.refuse(refusal(view()));
         }
         self.result = "reviewing";
