@@ -501,7 +501,7 @@ version = "0.1.0"
 
 [[package]]
 name = "vickimod-activities"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-catalog"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-coop"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "blake3",
  "parking_lot",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-coop-server"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "blake3",
  "serde",
@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "flate2",
  "parking_lot",
@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-core-assets"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "flate2",
  "serde",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-districts"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-gps"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-interior-catalog"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-interiors"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-playground"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-properties"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-robberies"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-sdk"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "blake3",
  "serde",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-story"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "vickimod-vehicles"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "crc32fast",
  "flate2",

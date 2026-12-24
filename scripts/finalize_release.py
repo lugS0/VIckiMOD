@@ -160,7 +160,7 @@ def review(draft, folder, version, revision, expected, publisher):
 
 def finalize(draft, version, revision, expected, *, publisher=PUBLISHER, key=None, write=False):
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+        root = Path(temp).resolve(strict=True)
         first = root / "review"
         before = review(draft, first, version, revision, expected, publisher)
         if not write:
@@ -192,7 +192,7 @@ def rehearse(source):
     require((source / NOTES).read_bytes() == build.release_notes(version, notes).encode(),
             "Release notes mismatch")
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+        root = Path(temp).resolve(strict=True)
         key = root / "test-key"
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
         public = " ".join(key.with_suffix(".pub").read_text().split()[:2])

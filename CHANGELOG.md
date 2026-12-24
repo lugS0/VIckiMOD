@@ -1,9 +1,10 @@
 # VIckiMOD changes
 
-## 0.1.0-rc.1
+## 0.1.0-rc.2
 
-This first VIckiMOD release candidate requires the matching VIcki host API in VIcki 1.0.0-rc.3. Back up saves and use a fresh mods folder. Previous plugins and mod sidecars are incompatible. Gameplay with the renamed plugins still needs testing.
+This VIckiMOD release candidate requires the matching VIcki host API in VIcki 1.0.0-rc.3. Back up saves and use a fresh mods folder. Previous plugins and mod sidecars are incompatible. Gameplay with the renamed plugins still needs testing.
 
+- Windows release checks now handle short temporary directory names without relaxing asset verification.
 - Separate downloads for VIckiMOD Core and each plugin. The combined launcher package remains available. Releases include a signed package index and launcher manifest.
 - Windows x64 core and nine individually selectable plugins for VIcki and game build 1.0.2.1.
 - Prepare Interiors from a compatible catalog or local scanner. Import Vehicles from a local Real Car Logos v1.7 ZIP and matching game files.

@@ -25,7 +25,9 @@ class ReleaseFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="VIckiMOD public ")
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        # Hosted Windows TEMP can contain a short user name (RUNNER~1).
+        # Canonicalize only the fixture root, never the files being verified.
+        self.base = Path(temp.name).resolve(strict=True)
         # platform.machine() can run a Windows subprocess inside a mocked importer.
         machine = patch.object(setup.platform, "machine", return_value="x86_64")
         machine.start()
