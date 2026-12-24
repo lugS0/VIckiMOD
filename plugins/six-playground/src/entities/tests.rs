@@ -21,9 +21,9 @@ static API: obj::Entities = obj::Entities {
 #[test]
 fn failed_left_spawn_retires_right_but_consumed_save_keeps_it() {
     for consumed in [true, false] {
-        let rows = MODELS.map(|model| {
+        let plans = MODELS.map(|model| {
             let left = model == Fixture::Case;
-            let p = Placement {
+            Placement {
                 model: model.model(),
                 key: if left { 1 } else { 2 },
                 point: Vec3::new(3., 2., 1.),
@@ -33,15 +33,16 @@ fn failed_left_spawn_retires_right_but_consumed_save_keeps_it() {
                 respawn_ms: None,
                 consumed: consumed && left,
                 cooldown_ms: 0,
-            };
-            let mut e = Entity::new(OWNER, p).unwrap();
-            if !p.consumed {
-                assert!(e.spawn(&API))
             }
-            e
         });
+        let mut world = WorldStream::new(OWNER, plans).unwrap();
+        for p in plans {
+            if !p.consumed {
+                assert!(world.get_mut(p.key).unwrap().spawn(&API));
+            }
+        }
         let mut pair = Pair {
-            rows: Some(rows),
+            world: Some(world),
             forming: true,
             ..Default::default()
         };
@@ -49,7 +50,7 @@ fn failed_left_spawn_retires_right_but_consumed_save_keeps_it() {
         assert!(!pair.forming);
         assert_eq!(pair.clearing, !consumed);
         assert_eq!(
-            pair.rows.unwrap()[1].snapshot().stage,
+            pair.world.unwrap().entities()[1].snapshot().stage,
             if consumed {
                 obj::PRESENT
             } else {
@@ -84,6 +85,18 @@ fn restored_pair_requires_distinct_keys_models_and_a_valid_cooldown() {
     assert!(valid(back));
     assert_eq!(back, saved);
     assert!(!back[0].available() && back[1].available());
+    let mut pair = Pair::restored(back).unwrap();
+    let step = Duration::from_millis(500);
+    for _ in 0..6 {
+        assert!(!pair.settled(true, step))
+    }
+    assert!(!pair.settled(false, step));
+    assert_eq!(pair.settling, SETTLE);
+    for _ in 0..7 {
+        assert!(!pair.settled(true, step))
+    }
+    assert!(pair.settled(true, step));
+    assert!(pair.settled(false, step));
     saved[0].cooldown_ms = 6000;
     assert!(!valid(saved));
     saved = p;

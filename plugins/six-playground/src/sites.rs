@@ -29,6 +29,8 @@ fn collection_enabled() -> bool {
 struct Saved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     entities: Option<entities::Placements>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stream_entities: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<objects::Placement>,
     #[serde(default, skip_serializing_if = "permit::Saved::empty")]
@@ -43,12 +45,27 @@ struct Saved {
 }
 static SAVED: LazyLock<Mutex<Saved>> = LazyLock::new(Default::default);
 static RESTORED: AtomicBool = AtomicBool::new(false);
-pub(super) static ENTITIES_RESTORED: AtomicBool = AtomicBool::new(false);
+static ENTITIES_RESTORED: AtomicBool = AtomicBool::new(false);
+// Read the mode and placements from the same completed restore.
+pub(super) fn take_entity_restore() -> Option<Option<entities::Placements>> {
+    if !ENTITIES_RESTORED.load(Acquire) {
+        return None;
+    }
+    with_entities(|plans, enabled| {
+        ENTITIES_RESTORED.store(false, Release);
+        if *enabled { *plans } else { None }
+    })
+}
 pub(super) fn with_entities<T>(
-    f: impl FnOnce(&mut Option<entities::Placements>) -> T,
+    f: impl FnOnce(&mut Option<entities::Placements>, &mut bool) -> T,
 ) -> Option<T> {
     let mut saved = SAVED.lock();
-    (!RESTORED.load(Acquire)).then(|| f(&mut saved.entities))
+    let Saved {
+        entities,
+        stream_entities,
+        ..
+    } = &mut *saved;
+    (!RESTORED.load(Acquire)).then(|| f(entities, stream_entities))
 }
 pub(super) fn with_object<T>(f: impl FnOnce(&mut Option<objects::Placement>) -> T) -> Option<T> {
     let mut saved = SAVED.lock();
@@ -65,6 +82,7 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
     };
     if value.object.is_some_and(|p| !p.valid())
         || value.entities.is_some_and(|p| !entities::valid(p))
+        || value.stream_entities && value.entities.is_none()
         || !value.permits.valid()
         || !value.placements_valid()
         || value.site.as_ref().is_some_and(|v| !v.valid())
@@ -1007,6 +1025,38 @@ mod tests {
         b.mode = 2;
         assert!(b.format(&rows, name)[0].contains("00000006"));
         assert_eq!(item_name(7, None), None);
+    }
+    #[test]
+    fn old_placements_stay_manual_and_streaming_roundtrips_without_tickets() {
+        let pair = [
+            native_provider::Fixture::Case,
+            native_provider::Fixture::Supply,
+        ];
+        let plans = std::array::from_fn(|i| six_sdk::entities::Placement {
+            key: i as u64 + 1,
+            model: pair[i].model(),
+            point: Vec3::new(3. + 3. * i as f32, 3., 1.),
+            heading: 90.,
+            frozen: true,
+            radius: 4.8,
+            respawn_ms: (i == 0).then_some(4000),
+            consumed: i == 0,
+            cooldown_ms: if i == 0 { 1700 } else { 0 },
+        });
+        for enabled in [false, true] {
+            let bytes = serde_json::to_string(&Saved {
+                entities: Some(plans),
+                stream_entities: enabled,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(bytes.contains("stream_entities"), enabled);
+            assert!(!bytes.contains("serial") && !bytes.contains("renewals"));
+            let decoded: Saved = serde_json::from_str(&bytes).unwrap();
+            assert_eq!(decoded.stream_entities, enabled);
+            assert_eq!(decoded.entities, Some(plans));
+            assert!(entities::valid(decoded.entities.unwrap()));
+        }
     }
     #[test]
     fn site_guidance_is_relative_to_player_heading() {

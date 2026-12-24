@@ -3,6 +3,8 @@
 use crate::{math::Vec3, native_objects as obj};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+mod stream;
+pub use stream::WorldStream;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +58,7 @@ pub struct Entity {
     placement: Placement,
     state: obj::Snapshot,
     fraction: Duration,
+    residency: stream::Residency,
 }
 
 impl Entity {
@@ -78,6 +81,7 @@ impl Entity {
                 ..Default::default()
             },
             fraction: Duration::ZERO,
+            residency: Default::default(),
         })
     }
     pub fn placement(&self) -> Placement {

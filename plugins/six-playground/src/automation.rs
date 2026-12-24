@@ -51,6 +51,8 @@ impl Play {
         }
         match act {
             Action::Spawnpair
+            | Action::Streampair
+            | Action::Stopstream
             | Action::Inspectleft
             | Action::Inspectright
             | Action::Moveleft

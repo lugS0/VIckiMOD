@@ -64,7 +64,7 @@ binds two case models to separate inspection counters.
 - `transform` changes position, heading and freeze state after native
   verification. `remove` retires an instance and preserves the placement.
   Temporary instances also retire after 55 seconds or when the player
-  leaves the area. Use explicit nearby activation for saved placements.
+  leaves the area. Use explicit nearby activation or opt into streaming.
 - `consume` reserves the placement immediately. Confirm `REMOVED` before
   applying any effect. Rewards and transaction handling belong to the mod.
   With `respawn_ms: None`, consumption is permanent. Otherwise, pass only
@@ -80,7 +80,72 @@ The right case should be present by itself. After the cooldown, use
 `respawnleft`, `removepair` and `forgetpair`. Only a subsequent game save
 persists that final cleanup.
 
+## Persistent world streaming
+
+Use `WorldStream` to manage a collection of placements from one namespace.
+Construct it once when the game loads the plugin's save component. Pass
+each eligible frame to `tick` and capture the placements when the game
+saves. The stream automatically retires distant instances and recreates
+eligible ones, including consumed props whose cooldowns have finished.
+The plugin still owns the interaction and any rewards.
+
+```rust
+use six_sdk::{entities::{WorldStream, Placement, nearest}, math::Vec3, native_objects};
+use std::time::Duration;
+
+fn load(plans: Vec<Placement>) -> Option<WorldStream> {
+    // Validate model and key choices against your plugin's catalog first.
+    WorldStream::new(0x676172616765, plans)
+}
+
+fn update(world: &mut WorldStream, player: Option<Vec3>, elapsed: Duration) -> Option<u64> {
+    let api = native_objects::entities()?;
+    world.tick(api, player, elapsed);
+    nearest(player?, world.entities()).map(|entity| entity.placement().key)
+}
+
+fn save(world: &WorldStream) -> Vec<Placement> {
+    world.placements().collect()
+}
+```
+
+Use `world.get_mut(key)` to reach a specific entity. A confirmed removal
+remains observable for at least one tick, including a zero-length cooldown.
+Use `consume` for a depletion event. Simply removing an available instance
+allows streaming to recreate it. To disable streaming, switch to calling
+`world.poll(api, elapsed, true)` until all entities are inactive. Keep
+uncertain receipts isolated. Never infer successful cleanup from a timeout.
+
+| Condition | Automatic behavior |
+| --- | --- |
+| Eligible placement 2–8 m away horizontally, within 2 m vertically | Admit the nearest candidate, breaking ties by key. |
+| Already live, outside the activation zone | Keep until over 12 m away or more than 4 m above or below. |
+| Live and nearby | Renew the lease every 15 seconds without moving or replacing the prop. |
+| No eligible player position | Poll existing receipts and suspend spawning and renewal. Core's 55-second safety timeout still applies. |
+| Cooldown | Advance by the supplied active gameplay duration, including time away. Pass zero while paused. |
+| Many nearby plans | Share eight Core slots across mods. Attempt at most one spawn every 200 ms per stream. Back off refused requests for two seconds. |
+
+In Playground, run the `streaming` MCP suite for a temporary test. To keep
+the demo active across a reload, use `spawnpair`, `keeppair`, then
+`streampair` and wait for the game to save. Only opted-in placements
+activate automatically after a load. The demo waits for four consecutive
+seconds of eligible outdoor play on foot after a restore. This filters out
+brief on-foot samples while the vehicle loads. Check `settling_ms` in
+`playground_entities` for the remaining wait. Use `stopstream` to retire
+instances and `forgetpair` to clear the retained plans. Wait for a game
+save to persist cleanup.
+
 ## Validation results
+
+The opt-in streaming test unloaded both cases beyond 12 m. On the return
+trip only the closer case activated. It kept the same serial at about
+10 m, and the second case joined it when the player returned to the
+starting point. Both kept their serials past the original 55-second
+timeout. After an autosave and restart, the cases stayed dormant in the
+vehicle and reappeared on foot, including the edited pose. The automatic
+cooldown check observed a fresh serial on the consumed case and the
+original serial on its neighbour. The manual suite also passed after
+streaming was disabled.
 
 On Windows, MCP verified two simultaneous registered models. Moving the
 flight case 0.65 m and rotating it 30 degrees left the supply case at its

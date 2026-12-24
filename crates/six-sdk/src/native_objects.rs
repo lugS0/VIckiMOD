@@ -65,10 +65,16 @@ pub struct Request {
 pub const CREATE: u32 = 1;
 pub const TRANSFORM: u32 = 2;
 pub const DELETE: u32 = 3;
+/// Extend one verified keyed lease by supplying its serial and model.
+/// The pose is ignored. Older hosts and the legacy service reject this op.
+pub const RENEW: u32 = 4;
 impl Request {
     pub fn valid(self) -> bool {
         if self.op == DELETE {
             return self.serial != 0;
+        }
+        if self.op == RENEW {
+            return self.serial != 0 && !matches!(self.model, 0 | 1 | u64::MAX);
         }
         (matches!(self.op, CREATE | TRANSFORM) && (self.op == CREATE) == (self.serial == 0))
             // Structural validity only. Core checks the host catalog at
@@ -128,13 +134,16 @@ pub const ENTITY_CAPACITY: usize = 8;
 ///
 /// Use a nonzero stable mod namespace as `owner` and a nonzero local ID as
 /// `key`. They scope a placement, not a permission check against other DLLs.
-/// Read an unused pair to check for [`READY`]. A nonzero submission result
-/// acknowledges queuing only. Wait for the **same** serial and [`Snapshot::live`]
+/// Read an unused pair to check for [`READY`]. For native changes a nonzero
+/// result acknowledges queuing only. Wait for the **same** serial and [`Snapshot::live`]
 /// before interacting. Supply that serial on transform and delete. A recreated
 /// placement always receives a new serial.
 ///
 /// Submit a nearby (2–8 m) registered prop or the stock test crate. Core retires
-/// temporary entities after 55 seconds or if the player leaves the area. Save
+/// temporary entities after 55 seconds or if the player leaves the area.
+/// A successful [`RENEW`] returns the same serial synchronously and restarts
+/// the 55-second lease without changing the entity or refreshing its evidence.
+/// Losing contact with the game script still invalidates interactions. Save
 /// authored placements separately and restore only after confirmed removal.
 /// Completed receipts may be displaced when the pool fills. Never retry an
 /// uncertain outcome automatically. A confirmed world restore retires all
@@ -196,6 +205,20 @@ pub fn entities() -> Option<&'static Entities> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn heartbeat_needs_only_a_model_and_nonzero_serial() {
+        let q = Request {
+            op: RENEW,
+            serial: 33,
+            model: STOCK,
+            ..Default::default()
+        };
+        assert!(q.valid());
+        assert!(!Request { serial: 0, ..q }.valid());
+        for model in [0, 1, u64::MAX] {
+            assert!(!Request { model, ..q }.valid());
+        }
+    }
     #[test]
     fn constrain_object_identity_and_pose() {
         assert_eq!(custom(), 0xa10b030584397445);

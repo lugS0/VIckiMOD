@@ -31,6 +31,7 @@ impl Slot {
             j.epoch == epoch
                 && !j.cancel
                 && j.deletion.is_none()
+                && j.start.elapsed() < LEASE_DURATION
                 && j.last.elapsed() <= Duration::from_millis(900)
         })
     }
@@ -181,11 +182,26 @@ impl Pool {
         if !s.snap.live()
             || s.snap.serial != q.serial
             || !s.fresh(epoch)
-            || q.op == TRANSFORM && q.model != s.snap.model
+            || matches!(q.op, TRANSFORM | RENEW) && q.model != s.snap.model
         {
             return 0;
         }
         let Some(j) = s.job.as_mut() else { return 0 };
+        if q.op == RENEW {
+            if route == Route::Legacy
+                || j.owner.is_none()
+                || j.handle.is_none()
+                || !j.pinned
+                || j.task.is_some()
+                || j.write
+            {
+                return 0;
+            }
+            // Retain the original request, last native readback and scheduler
+            // deadline. A heartbeat can neither replay nor confirm a write.
+            j.start = now;
+            return s.snap.serial;
+        }
         j.submitted = now;
         j.rev = rev;
         if q.op == DELETE {

@@ -52,6 +52,8 @@ pub enum Action {
     Spawnbag,
     Spawnobject,
     Spawnpair,
+    Streampair,
+    Stopstream,
     Inspectleft,
     Inspectright,
     Moveleft,

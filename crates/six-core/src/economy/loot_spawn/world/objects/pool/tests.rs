@@ -27,6 +27,80 @@ fn entity(key: u64) -> Route {
 fn live(s: &mut Slot) {
     s.snap.stage = PRESENT;
     s.snap.verified = 1;
+    let job = s.job.as_mut().unwrap();
+    job.owner = Some(script_context::test_owner(1));
+    job.handle = Some([1, 1]);
+    job.pinned = true;
+    job.write = false;
+}
+
+fn renew(serial: u64) -> Request {
+    Request {
+        op: RENEW,
+        serial,
+        model: STOCK,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn heartbeat_only_renews_the_target_lease_without_touching_native_evidence() {
+    let mut p = pool();
+    let id = p.submit(entity(1), request(), 1, 1);
+    p.submit(entity(2), request(), 1, 1);
+    for s in &mut p.slots[1..=2] {
+        live(s);
+        s.snap.changes = 7;
+        s.snap.samples = 12;
+        s.job.as_mut().unwrap().start -= Duration::from_secs(50);
+    }
+    let before = p.slots[1].job.as_ref().unwrap();
+    let (start, last, next, submitted) = (before.start, before.last, before.next, before.submitted);
+    let other = p.slots[2].job.as_ref().unwrap().start;
+    for _ in 0..2 {
+        assert_eq!(p.submit(entity(1), renew(id), 1, 2), id);
+    }
+    let now = p.slots[1].job.as_ref().unwrap();
+    assert!(now.start >= start + Duration::from_secs(50));
+    assert_eq!(p.slots[2].job.as_ref().unwrap().start, other);
+    assert_eq!((now.last, now.next, now.submitted), (last, next, submitted));
+    assert_eq!((now.rev, now.q.op, now.write), (1, CREATE, false));
+    let snap = p.snapshot(entity(1), 1);
+    assert!(snap.live());
+    assert_eq!((snap.serial, snap.changes, snap.samples), (id, 7, 12));
+}
+
+#[test]
+fn heartbeat_cannot_revive_stale_legacy_or_unverified_bindings() {
+    let mut p = pool();
+    let legacy = p.submit(Route::Legacy, request(), 1, 1);
+    live(&mut p.slots[0]);
+    assert_eq!(p.submit(Route::Legacy, renew(legacy), 1, 1), 0);
+    let a = entity(1);
+    let id = p.submit(a, request(), 1, 1);
+    let q = renew(id);
+    assert_eq!(p.submit(a, q, 1, 1), 0);
+    live(&mut p.slots[1]);
+    let start = p.slots[1].job.as_ref().unwrap().start;
+    assert_eq!(p.submit(Route::entity(43, 1).unwrap(), q, 1, 1), 0);
+    assert_eq!(p.submit(entity(2), q, 1, 1), 0);
+    assert_eq!(p.submit(a, renew(id + 1), 1, 1), 0);
+    assert_eq!(p.submit(a, Request { model: 99, ..q }, 1, 1), 0);
+    assert_eq!(p.submit(a, q, 2, 1), 0);
+    p.slots[1].snap.verified = 0;
+    assert_eq!(p.submit(a, q, 1, 1), 0);
+    live(&mut p.slots[1]);
+    p.slots[1].job.as_mut().unwrap().last -= Duration::from_secs(1);
+    assert_eq!(p.submit(a, q, 1, 1), 0);
+    let j = p.slots[1].job.as_mut().unwrap();
+    assert_eq!(j.start, start);
+    j.last = Instant::now();
+    j.start -= LEASE_DURATION;
+    assert_eq!(p.submit(a, q, 1, 1), 0);
+    assert!(!p.snapshot(a, 1).live());
+    p.slots[1].job.as_mut().unwrap().start = Instant::now();
+    assert_eq!(p.submit(a, delete(id), 1, 1), id);
+    assert_eq!(p.submit(a, q, 1, 1), 0);
 }
 
 #[test]

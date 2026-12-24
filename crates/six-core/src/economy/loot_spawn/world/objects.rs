@@ -55,11 +55,14 @@ fn invoke(ctx: &Context, op: Op, args: &[u64]) -> [u64; 4] {
     unsafe { call_native(ctx.base + NATIVES[op as usize].1, args) }
 }
 type Handle = [u64; 2];
+const LEASE_DURATION: Duration = Duration::from_secs(55);
 struct Job {
     q: Request,
     owner: Option<Owner>,
     epoch: u64,
     rev: u64,
+    // Initial creation time until a verified entity accepts a heartbeat.
+    // Creation and task timeouts can never be extended by a renewal.
     start: Instant,
     next: Instant,
     task: Option<task::Task>,
@@ -253,7 +256,7 @@ fn service(ctx: &Context, key: usize) {
         }
         if j.deletion.is_none()
             && (clock.on_mission
-                || j.start.elapsed() > Duration::from_secs(55)
+                || j.start.elapsed() >= LEASE_DURATION
                 || rev != j.rev && snap.stage != PRESENT)
         {
             j.cancel = true
