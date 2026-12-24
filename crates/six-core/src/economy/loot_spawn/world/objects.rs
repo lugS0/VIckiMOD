@@ -1,10 +1,11 @@
-//! A single leased, script-owned world object in the copied Playground.
+//! Leased, script-owned world objects in the copied Playground.
 //! Resolve a streamed model, wait for a real entity and verify every write.
+mod pool;
 mod task;
 use super::{
-    Context, Mutex, Natives, Owner, Vec3, accounts, call_native, host, nearby, player,
-    script_context,
+    Context, Mutex, Natives, Owner, Vec3, call_native, host, nearby, player, script_context,
 };
+use pool::{Pool, Route};
 use six_sdk::native_objects::*;
 use std::{
     sync::LazyLock,
@@ -54,12 +55,6 @@ fn invoke(ctx: &Context, op: Op, args: &[u64]) -> [u64; 4] {
     unsafe { call_native(ctx.base + NATIVES[op as usize].1, args) }
 }
 type Handle = [u64; 2];
-#[derive(Default)]
-struct State {
-    snap: Snapshot,
-    job: Option<Job>,
-    serial: usize,
-}
 struct Job {
     q: Request,
     owner: Option<Owner>,
@@ -77,7 +72,7 @@ struct Job {
     last: Instant,
     submitted: Instant,
 }
-static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+static STATE: LazyLock<Mutex<Pool>> = LazyLock::new(Default::default);
 pub(super) fn configure(n: &Natives, image: &[u8]) {
     if crate::economy::managed_playground()
         && NATIVES
@@ -85,7 +80,7 @@ pub(super) fn configure(n: &Natives, image: &[u8]) {
             .all(|&(hash, rva)| n.find(hash) == Some(rva as u32))
         && task::supported(image)
     {
-        STATE.lock().snap.stage = READY;
+        STATE.lock().enabled = true;
     }
 }
 #[cfg(windows)]
@@ -117,89 +112,63 @@ fn available(model: u64) -> bool {
     model == STOCK || stream_status(model) == six_sdk::native_assets::LOADED
 }
 extern "system" fn read() -> Snapshot {
-    let s = STATE.lock();
-    let mut out = s.snap;
+    snapshot(Route::Legacy)
+}
+extern "system" fn read_entity(owner: u64, key: u64) -> Snapshot {
+    Route::entity(owner, key).map(snapshot).unwrap_or_default()
+}
+fn snapshot(route: Route) -> Snapshot {
+    let mut out = {
+        let mut pool = STATE.lock();
+        let epoch = host::world_generation();
+        let current = host::economy_current();
+        if current {
+            pool.confirm_world(epoch);
+        }
+        let mut receipt = pool.snapshot(route, epoch);
+        if !current {
+            receipt.verified = 0;
+        }
+        receipt
+    };
     out.stream = if matches!(out.model, 0 | STOCK) {
         streaming()
     } else {
         stream_status(out.model)
     };
-    if s.job
-        .as_ref()
-        .is_some_and(|j| j.last.elapsed() > Duration::from_millis(900))
-    {
-        out.verified = 0;
-    }
     out
 }
 extern "system" fn submit(q: Request) -> u64 {
-    if !q.valid() || !host::economy_current() || !crate::economy::managed_playground() {
+    enqueue(Route::Legacy, q)
+}
+extern "system" fn submit_entity(owner: u64, key: u64, q: Request) -> u64 {
+    Route::entity(owner, key).map_or(0, |route| enqueue(route, q))
+}
+fn enqueue(route: Route, q: Request) -> u64 {
+    if !q.valid() || !crate::economy::managed_playground() {
         return 0;
     }
-    let mut s = STATE.lock();
-    let now = Instant::now();
-    let epoch = accounts::epoch();
-    let rev = host::economy_revision();
-    if q.op == CREATE {
-        if s.job.is_some()
-            || !matches!(s.snap.stage, READY | REFUSED | REMOVED)
-            || s.serial >= 32
-            || !available(q.model)
-        {
-            return 0;
-        }
-        s.serial += 1;
-        s.snap = Snapshot {
-            serial: s.serial as u64,
-            model: q.model,
-            stage: REQUEST,
-            ..Default::default()
-        };
-        s.job = Some(Job {
-            q,
-            epoch,
-            rev,
-            owner: None,
-            start: now,
-            next: now,
-            handle: None,
-            task: None,
-            pinned: false,
-            write: true,
-            cancel: false,
-            deletion: None,
-            missing: 0,
-            last: now,
-            submitted: now,
-        });
-    } else {
-        if !s.snap.live()
-            || s.snap.serial != q.serial
-            || q.op == TRANSFORM && q.model != s.snap.model
-        {
-            return 0;
-        }
-        let Some(j) = s.job.as_mut() else { return 0 };
-        if j.epoch != epoch
-            || j.cancel
-            || j.deletion.is_some()
-            || j.last.elapsed() > Duration::from_millis(900)
-        {
-            return 0;
-        }
-        j.submitted = now;
-        j.rev = rev;
-        if q.op == DELETE {
-            j.cancel = true;
-            s.snap.stage = REMOVING;
-        } else {
-            j.q = q;
-            j.write = true;
-            s.snap.stage = UPDATING;
-        }
-        s.snap.verified = 0;
+    let mut pool = STATE.lock();
+    let epoch = host::world_generation();
+    if !host::economy_current() {
+        return 0;
     }
-    s.snap.serial
+    pool.confirm_world(epoch);
+    pool.submit(route, q, epoch, host::economy_revision())
+}
+static ENTITIES: Entities = Entities {
+    size: size_of::<Entities>() as u32,
+    version: 1,
+    read: read_entity,
+    submit: submit_entity,
+};
+#[unsafe(no_mangle)]
+pub extern "system" fn six_core_entities_v1() -> *const Entities {
+    if crate::economy::managed_playground() {
+        &ENTITIES
+    } else {
+        std::ptr::null()
+    }
 }
 static TABLE: Service = Service {
     size: size_of::<Service>() as u32,
@@ -238,47 +207,32 @@ fn lease(age: Duration, owned: bool, stage: u32) -> Lease {
 }
 
 pub(super) fn tick() {
-    let Some(mut s) = STATE.try_lock() else {
+    let Some(mut pool) = STATE.try_lock() else {
         return;
     };
-    let State { job, snap, serial } = &mut *s;
-    let Some(j) = job else { return };
-    if j.next > Instant::now() || !host::economy_current() {
-        return;
+    let epoch = host::world_generation();
+    if host::economy_current() {
+        pool.confirm_world(epoch);
+        pool.offer(|owner, serial| script_context::offer(owner, serial, service));
     }
-    match lease(j.start.elapsed(), j.owner.is_some(), snap.stage) {
-        Lease::Active => {}
-        Lease::Discard => {
-            stop(snap, REFUSED, 1);
-            *job = None;
-            return;
-        }
-        Lease::Quarantine => return,
-        Lease::Cleanup => {
-            j.cancel = true;
-            snap.stage = REMOVING;
-            snap.verified = 0;
-        }
-    }
-    script_context::offer(j.owner, *serial, service);
 }
 // A child pickup can share this script only after creation of the
 // parent has completed. Never transfer a live pickup to another owner.
 pub(super) fn active_owner() -> Option<Owner> {
-    let s = STATE.try_lock()?;
-    let job = s.job.as_ref()?;
-    (s.snap.live() && !job.cancel && job.last.elapsed() < Duration::from_millis(900))
-        .then_some(job.owner)
-        .flatten()
+    STATE.try_lock()?.legacy_owner(host::world_generation())
 }
 fn service(ctx: &Context, key: usize) {
     let Some(mut s) = STATE.try_lock() else {
         return;
     };
-    let State { job, snap, serial } = &mut *s;
-    if key != *serial || !host::economy_current() {
+    if !host::economy_current() {
         return;
     }
+    let Some((slot, shared)) = s.lookup(key, ctx.owner) else {
+        return;
+    };
+    let legacy = slot.route == Some(Route::Legacy);
+    let (job, snap) = (&mut slot.job, &mut slot.snap);
     let Some(j) = job else { return };
     if j.owner.is_some_and(|o| o != ctx.owner) {
         return;
@@ -292,13 +246,9 @@ fn service(ctx: &Context, key: usize) {
     let mut done = false;
     host::with_economy_permit(rev, || {
         j.next = Instant::now() + Duration::from_millis(100);
-        if j.epoch != accounts::epoch() {
-            if j.task.is_some() {
-                let _ = j.poll_task(ctx);
-            }
-            snap.stage = UNCERTAIN;
-            snap.reason = 2;
-            snap.verified = 0;
+        if j.epoch != host::world_generation() {
+            // Never resolve a script reference from an earlier world. The
+            // next tick will retire this receipt without touching the title.
             return;
         }
         if j.deletion.is_none()
@@ -308,8 +258,8 @@ fn service(ctx: &Context, key: usize) {
         {
             j.cancel = true
         }
-        if j.step(ctx, snap) {
-            if j.pinned {
+        if j.step(ctx, snap, shared) {
+            if j.pinned && !shared {
                 invoke(ctx, Op::Release, &[j.q.model]);
                 j.pinned = false;
             }
@@ -318,7 +268,7 @@ fn service(ctx: &Context, key: usize) {
     });
     if done {
         *job = None
-    } else if snap.live() {
+    } else if legacy && snap.live() {
         // The interpreter accepts only one outstanding job. Poll the child
         // on the same callback after releasing both the economy and object
         // locks, so the parent cannot starve streaming or pickup removal.
@@ -378,7 +328,7 @@ impl Job {
         }
         Ok(())
     }
-    fn step(&mut self, ctx: &Context, s: &mut Snapshot) -> bool {
+    fn step(&mut self, ctx: &Context, s: &mut Snapshot, shared: bool) -> bool {
         let model = self.q.model;
         if self.task.is_some() {
             if let Err(msg) = self.poll_task(ctx) {
@@ -416,7 +366,9 @@ impl Job {
                 return stop(s, REFUSED, 5);
             }
             self.owner = Some(ctx.owner);
-            invoke(ctx, Op::Request, &[model]);
+            if !shared {
+                invoke(ctx, Op::Request, &[model]);
+            }
             self.pinned = true;
             s.stage = STREAMING;
             return false;

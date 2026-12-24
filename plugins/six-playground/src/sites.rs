@@ -28,6 +28,8 @@ fn collection_enabled() -> bool {
 #[serde(deny_unknown_fields)]
 struct Saved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    entities: Option<entities::Placements>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<objects::Placement>,
     #[serde(default, skip_serializing_if = "permit::Saved::empty")]
     permits: permit::Saved,
@@ -41,6 +43,13 @@ struct Saved {
 }
 static SAVED: LazyLock<Mutex<Saved>> = LazyLock::new(Default::default);
 static RESTORED: AtomicBool = AtomicBool::new(false);
+pub(super) static ENTITIES_RESTORED: AtomicBool = AtomicBool::new(false);
+pub(super) fn with_entities<T>(
+    f: impl FnOnce(&mut Option<entities::Placements>) -> T,
+) -> Option<T> {
+    let mut saved = SAVED.lock();
+    (!RESTORED.load(Acquire)).then(|| f(&mut saved.entities))
+}
 pub(super) fn with_object<T>(f: impl FnOnce(&mut Option<objects::Placement>) -> T) -> Option<T> {
     let mut saved = SAVED.lock();
     (!RESTORED.load(Acquire)).then(|| f(&mut saved.object))
@@ -55,6 +64,7 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
         return false;
     };
     if value.object.is_some_and(|p| !p.valid())
+        || value.entities.is_some_and(|p| !entities::valid(p))
         || !value.permits.valid()
         || !value.placements_valid()
         || value.site.as_ref().is_some_and(|v| !v.valid())
@@ -65,6 +75,7 @@ pub unsafe extern "system" fn restore(_: *const c_char, data: *const u8, len: us
     let mut saved = SAVED.lock();
     value.permits.restored();
     *saved = value;
+    ENTITIES_RESTORED.store(true, Release);
     RESTORED.store(true, Release);
     true
 }

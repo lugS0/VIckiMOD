@@ -202,6 +202,9 @@ leaving the area. The type store itself stays resident until exit.
 
 ## Combined validation session
 
+For two independently managed props, follow the [entity API guide](entities.md).
+This check uses the registered models and leaves inventory and payments alone.
+
 1. Use the managed `native_object` suite for a stock model, then
    `custom_object` for the registered model. Capture a separate
    `spawncustom` run to check appearance and physical contact.

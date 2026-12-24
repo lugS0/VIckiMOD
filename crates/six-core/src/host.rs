@@ -5,7 +5,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 use six_sdk::abi::{
@@ -42,6 +42,14 @@ pub(crate) fn economy_current() -> bool {
 
 pub(crate) fn economy_revision() -> u64 {
     save_events::revision()
+}
+
+// Managed saves install a new sidecar only on restore, including a reload
+// of the same slot. Transactions, slot deletions and actor changes keep
+// the current world. Consumers must also check the save handoff gate.
+static WORLD_GENERATION: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn world_generation() -> u64 {
+    WORLD_GENERATION.load(Ordering::Acquire)
 }
 
 // Serialize the single native request with snapshot handoff. Never wait
@@ -221,6 +229,7 @@ impl CoreHost {
         self.sidecar = sidecar;
         self.relationship = self.sidecar.relationship;
         self.claims = self.sidecar.claims.iter().map(|(&k, &v)| (k, v)).collect();
+        WORLD_GENERATION.fetch_add(1, Ordering::Release);
     }
 
     pub fn persist_sidecar(&self) {

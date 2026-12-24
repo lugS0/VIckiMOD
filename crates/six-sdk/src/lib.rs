@@ -9,6 +9,8 @@ mod guides {
     mod inventory {}
     #[doc = include_str!("../../../docs/native-economy.md")]
     mod economy {}
+    #[doc = include_str!("../../../docs/entities.md")]
+    mod entities {}
     #[doc = include_str!("../../../docs/native-map-areas.md")]
     mod map {}
     #[doc = include_str!("../../../docs/nearby.md")]
@@ -26,6 +28,7 @@ pub mod cash;
 pub mod catalog;
 pub mod coop;
 pub mod economy;
+pub mod entities;
 pub mod features;
 pub mod hash;
 pub mod interactions;

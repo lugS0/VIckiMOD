@@ -1,5 +1,8 @@
 # Author native props for a plugin
 
+For multiple physical instances, interactions and saved placements, see
+[Managed native entities](entities.md).
+
 The [example](../crates/six-sdk/examples/native_crate.rs) builds two
 independent props for `six_playground`. The tall black and amber flight case
 has raised SIX lettering. The low blue supply case has a white ribbed lid,

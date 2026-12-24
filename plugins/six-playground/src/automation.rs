@@ -50,6 +50,16 @@ impl Play {
             return "Wait for idle outdoor free roam";
         }
         match act {
+            Action::Spawnpair
+            | Action::Inspectleft
+            | Action::Inspectright
+            | Action::Moveleft
+            | Action::Consumeleft
+            | Action::Respawnleft
+            | Action::Keeppair
+            | Action::Restorepair
+            | Action::Removepair
+            | Action::Forgetpair => self.pair.action(act, f),
             Action::Spawnobject
             | Action::Spawncustom
             | Action::Spawncase

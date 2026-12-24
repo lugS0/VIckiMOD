@@ -3,6 +3,7 @@ mod automation;
 mod bridge;
 mod collection;
 mod controls;
+mod entities;
 mod experiments;
 mod host;
 mod lab;
@@ -87,6 +88,7 @@ struct Play {
     payments: payment::Payments,
     permit: permit::Booth,
     objects: objects::Scene,
+    pair: entities::Pair,
     props: props::Scene,
     collection: collection::Collection,
     travel: travel::Travel,
@@ -173,6 +175,16 @@ impl Play {
                 self.tests.act(act, f)
             }
             Action::Spawnobject
+            | Action::Spawnpair
+            | Action::Inspectleft
+            | Action::Inspectright
+            | Action::Moveleft
+            | Action::Consumeleft
+            | Action::Respawnleft
+            | Action::Keeppair
+            | Action::Restorepair
+            | Action::Removepair
+            | Action::Forgetpair
             | Action::Spawncustom
             | Action::Spawncase
             | Action::Spawnsupply
@@ -354,6 +366,7 @@ impl Play {
         changed |= self.travel.tick(current, invalid, self.menus_open, now);
         if self.automation {
             changed |= self.object_tick(current, invalid, switched);
+            changed |= self.entity_tick(current, invalid, switched, now);
         }
         changed |= self.props.tick(current, invalid);
         changed |= self.props.interact(
@@ -553,6 +566,7 @@ impl Play {
         diagnostics["travel"] = self.travel.evidence();
         if self.automation {
             diagnostics["object"] = self.objects.evidence();
+            diagnostics["entities"] = self.pair.evidence();
         }
         diagnostics["props"] = self.props.evidence();
         diagnostics["permit"] = self.permit.evidence();
@@ -729,6 +743,7 @@ unsafe extern "system" fn lifecycle(raw: *mut c_void, event: u32) {
         payments: payment::Payments::new(),
         permit: permit::Booth::new(),
         objects: Default::default(),
+        pair: Default::default(),
         props: props::Scene::connect(unsafe { &*raw }),
         collection: Default::default(),
         travel: travel::Travel::default(),

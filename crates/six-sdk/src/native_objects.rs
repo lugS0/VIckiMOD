@@ -120,28 +120,76 @@ impl Service {
             }) == object.serial
     }
 }
+/// Maximum simultaneous keyed entities across all users of [`Entities`].
+/// The original [`Service`] has a separate slot.
+pub const ENTITY_CAPACITY: usize = 8;
+
+/// Experimental managed Playground table for trusted local mods.
+///
+/// Use a nonzero stable mod namespace as `owner` and a nonzero local ID as
+/// `key`. They scope a placement, not a permission check against other DLLs.
+/// Read an unused pair to check for [`READY`]. A nonzero submission result
+/// acknowledges queuing only. Wait for the **same** serial and [`Snapshot::live`]
+/// before interacting. Supply that serial on transform and delete. A recreated
+/// placement always receives a new serial.
+///
+/// Submit a nearby (2–8 m) registered prop or the stock test crate. Core retires
+/// temporary entities after 55 seconds or if the player leaves the area. Save
+/// authored placements separately and restore only after confirmed removal.
+/// Completed receipts may be displaced when the pool fills. Never retry an
+/// uncertain outcome automatically. A confirmed world restore retires all
+/// bindings, including uncertain ones, without touching stale game handles.
+/// A save, slot deletion or player change alone does not reset the pool.
+#[repr(C)]
+pub struct Entities {
+    pub size: u32,
+    pub version: u32,
+    pub read: extern "system" fn(owner: u64, key: u64) -> Snapshot,
+    pub submit: extern "system" fn(owner: u64, key: u64, request: Request) -> u64,
+}
+
 #[cfg(windows)]
-pub fn resolve() -> Option<&'static Service> {
+unsafe fn endpoint<T>(name: &std::ffi::CStr) -> Option<&'static T> {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     let dll: Vec<u16> = "six_core.dll\0".encode_utf16().collect();
-    // SAFETY: Core remains loaded throughout plugin callbacks. The optional
-    // endpoint has a fixed signature, and returns a process-lifetime table.
+    // SAFETY: callers pair each fixed export with the corresponding table.
+    // Core remains loaded throughout callbacks. Check the common header
+    // before forming a reference to the entire process-lifetime table.
     unsafe {
         let module = GetModuleHandleW(dll.as_ptr());
         if module.is_null() {
             return None;
         }
-        let f = GetProcAddress(module, c"six_core_objects_v1".as_ptr().cast())?;
+        let f = GetProcAddress(module, name.as_ptr().cast())?;
         let t = std::mem::transmute::<
             unsafe extern "system" fn() -> isize,
-            extern "system" fn() -> *const Service,
-        >(f)()
-        .as_ref()?;
-        (t.size == size_of::<Service>() as u32 && t.version == 1).then_some(t)
+            extern "system" fn() -> *const T,
+        >(f)();
+        let header = t.cast::<[u32; 2]>().as_ref()?;
+        if *header != [size_of::<T>() as u32, 1] {
+            return None;
+        }
+        t.as_ref()
     }
+}
+#[cfg(windows)]
+pub fn resolve() -> Option<&'static Service> {
+    // SAFETY: fixed legacy v1 ABI.
+    unsafe { endpoint(c"six_core_objects_v1") }
 }
 #[cfg(not(windows))]
 pub fn resolve() -> Option<&'static Service> {
+    None
+}
+
+/// Resolve the optional managed service. Never fall back to the global slot.
+#[cfg(windows)]
+pub fn entities() -> Option<&'static Entities> {
+    // SAFETY: fixed keyed v1 ABI.
+    unsafe { endpoint(c"six_core_entities_v1") }
+}
+#[cfg(not(windows))]
+pub fn entities() -> Option<&'static Entities> {
     None
 }
 
