@@ -72,9 +72,9 @@ Look for `VIckiMOD Vehicles providers` in the runtime log. The ready and shutdow
 
 Older runtimes and external ASI loaders can skip the host entry point. They ignore these switches and retain their existing provider support. Use a matching host v1 build for the switches to take effect.
 
-#### Full v1.7 import without driving
+#### Full v1.9 import without driving
 
-Build the [standalone importer](building.md#build-and-check-the-vehicle-importer) on Windows or Linux x64. Use a local copy of the [v1.7 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) and its [vehicle list](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/docs/VEHICLES.md). Run from the VIckiMOD checkout with a fresh output directory.
+Build the [standalone importer](building.md#build-and-check-the-vehicle-importer) on Windows or Linux x64. Use a local copy of the [v1.9 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.9) and its [vehicle list](https://github.com/robin00795/gta6-real-car-logos/blob/v1.9/docs/VEHICLES.md). Run from the VIckiMOD checkout with a fresh output directory.
 
 ```powershell
 $Output = Join-Path $PWD 'target/vehicle-profile'
@@ -87,9 +87,11 @@ With a native Linux build, use the same inputs and preserve the original case of
 ./target/release/vickimod-logos --offline "$release_zip" "$game" target/vehicle-profile "$vehicle_list"
 ~~~
 
+The standalone offline importer also accepts the original v1.7 pack for older profiles. To get the v1.9 changes, import the new ZIP and install the updated Vehicles plugin.
+
 The last argument supplies the 168 display names for VIckiMOD callers. Game text comes directly from the package even when this argument is omitted. An explicit `vehicles.json` takes precedence for matching VIckiMOD model IDs. Saves retain the original IDs.
 
-The [shared reader](../crates/vickimod-core/assets/src/lib.rs) runs in the importer. It finds plain zlib resources and checks the original bytes without a game session, shader preparation, decoded store or archive edits. The vehicle plugin owns the pinned pack digest, model rules, selected tables and metadata. A full import checks all 510 texture ranges, 898 streamed resources, 124 metadata files and both tables for each of 13 languages. A mismatch stops the import. Never install an incomplete output. `vehicle-assets/catalog.json` is written last. Allow space for the output and a second set of streamed models generated during play.
+The [shared reader](../crates/vickimod-core/assets/src/lib.rs) runs in the importer. It finds plain zlib resources and checks the original bytes without a game session, shader preparation, decoded store or archive edits. The vehicle plugin owns the pinned pack digest, model rules, selected tables and metadata. A full import checks all 559 texture ranges, 898 streamed resources, 133 metadata files and both tables for each of 13 languages. A mismatch stops the import. Never install an incomplete output. `vehicle-assets/catalog.json` is written last. Allow space for the output and a second set of streamed models generated during play.
 
 With the game and launcher closed, back up the previous profile. Place the generated `vehicle-assets` folder and `vehicle-textures.vickimod` together under `mods/vickimod` beside the existing configuration. Use a matching custom host and `mods/vickimod_vehicles.asi`. Keep all generated files private. Replacing the entire folder prevents reuse of stale stream wrappers. Restore the previous folder and plugin together to roll back.
 
@@ -99,7 +101,7 @@ The host matches changed text by label ID and original wording. This preserves t
 
 [vehicles.json](../config/examples/vehicles.json) replaces the small starter list. The two sample analogues (Comet → Porsche 911 and Cognoscenti → Maybach 62) are editable suggestions. They are not a verified mapping from the release. Use all 16 hex digits of each model key. Unknown models fall back to their existing labels. The Properties garage and related prompts resolve the name at display time. Saved model IDs and stored display names remain intact.
 
-The [Rust importer](../plugins/vickimod-vehicles/src/bin/vickimod-logos.rs) accepts a local 1.6 or [1.7](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) ZIP or raw `logos.pak`. With two arguments it only verifies. A third argument creates a new local file and refuses to overwrite one.
+The [Rust importer](../plugins/vickimod-vehicles/src/bin/vickimod-logos.rs) accepts a local 1.6, 1.7 or [1.9](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.9) ZIP or raw `logos.pak`. With two arguments it only verifies. A third argument creates a new local file and refuses to overwrite one.
 
 ```powershell
 .\target\release\vickimod-logos.exe $ReleaseZip $GameDirectory
@@ -120,7 +122,7 @@ $Output = Join-Path $PWD 'target/vehicle-assets'
 (Get-Content "$Output\catalog.json" -Raw | ConvertFrom-Json).assets.name
 ```
 
-Check the summary and `catalog.json`. Models and drawables with detail suffixes require both high and medium levels. The importer also recognizes the four standalone Burrito and Sovereign badge parts in 1.7. Entries listed under `missing` stay stock. A pair can be missing because the cache has just one level, a missing page or an incompatible source. The original assets and every reconstructed payload must match the release digests. No positioning, scaling or UV edits are made. Same-size `vehicleinfostr.zmt` and `vehicles_cars_sport.zmt` changes are separate from geometry. Localized language tables can grow, so they stay stock. Subtitles and recorded speech are outside this importer.
+Check the summary and `catalog.json`. Models and drawables with detail suffixes require both high and medium levels. The importer also recognizes the four standalone Burrito and Sovereign badge parts in 1.9. Entries listed under `missing` stay stock. A pair can be missing because the cache has just one level, a missing page or an incompatible source. The original assets and every reconstructed payload must match the release digests. No positioning, scaling or UV edits are made. Same-size metadata changes include `vehicleinfostr.zmt`, `vehicleinfo.zmt` and `lights_and_vehicleinfo.zmt`. Use the full offline importer for the larger `vehicles_cars_sport.zmt`. Localized language tables can grow, so they stay stock. Subtitles and recorded speech are outside this importer.
 
 The ASI offers both JOAAT and 64-bit MurmurHash3 stem identifiers. Use a host with `vicki_asset_key64_v1` support for collections where only the long hash is available. The collection script also enables `VICKI_STREAM_TRACE` for the installed catalog. Compare `resource trace` entries to the expected sizes if a provider loads without any loose registrations.
 

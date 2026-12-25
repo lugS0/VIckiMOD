@@ -34,7 +34,7 @@ LINUX_TOOLS = (LINUX_TOOL, LINUX_LOGOS_TOOL)
 # Bump dataVersion for changed output semantics and dataFormat for a changed
 # reader contract. Coordinate changes with the launcher's reviewed recipes.
 CATALOG_DATA_VERSION, CATALOG_DATA_FORMAT = "1.0.0", 1
-LOGOS_DATA_VERSION, LOGOS_DATA_FORMAT = "1.7.0", 1
+LOGOS_DATA_VERSION, LOGOS_DATA_FORMAT = "1.9.0", 1
 LINUX = "x86_64-unknown-linux-musl"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:beta|rc)\.{NUMBER})?")
@@ -165,18 +165,18 @@ def interior_catalog(hashes):
 
 
 def mod_manifest(version, archive_hash, hashes):
-    # Preserve the launcher's reviewed v1.7 recipe. The executable and package
+    # Preserve the launcher's reviewed v1.9 recipe. The executable and package
     # pins come from this exact build, never from a runtime or a reference ZIP.
     logos = {
         "id": "real-car-logos", "name": "Real Car Logos", "optional": True,
         "dataVersion": LOGOS_DATA_VERSION, "dataFormat": LOGOS_DATA_FORMAT,
-        "estimatedOutputBytes": 3309232301,
+        "estimatedOutputBytes": 3373041627,
         "inputs": [
-            {"id": "logos", "version": "1.7",
-             "url": "https://github.com/robin00795/gta6-real-car-logos/releases/download/v1.7/Vrais-Logos-Voitures-1.7.zip",
-             "bytes": 318848170, "sha256": LOGOS_SHA256},
-            {"id": "names", "version": "1.7", "optional": True,
-             "url": "https://raw.githubusercontent.com/robin00795/gta6-real-car-logos/v1.7/docs/VEHICLES.md",
+            {"id": "logos", "version": "1.9",
+             "url": "https://github.com/robin00795/gta6-real-car-logos/releases/download/v1.9/Vrais-Logos-Voitures-1.9.zip",
+             "bytes": 328522826, "sha256": LOGOS_SHA256},
+            {"id": "names", "version": "1.9", "optional": True,
+             "url": "https://raw.githubusercontent.com/robin00795/gta6-real-car-logos/v1.9/docs/VEHICLES.md",
              "bytes": 7510, "sha256": "ab03a5960abc88af63f8992c4b61cea43d385d443bff4b76dc694e871ab0c4d3",
              "requiredOutputs": ["vehicle-assets/models.json"]},
         ],
@@ -186,7 +186,7 @@ def mod_manifest(version, archive_hash, hashes):
              "linuxPath": LINUX_LOGOS_TOOL, "linuxSha256": hashes[LINUX_LOGOS_TOOL],
              "args": [{"literal": "--offline"}, {"input": "logos"}, {"path": "gameDir"},
                       {"path": "newOutputDir"}, {"input": "names", "omitIfAbsent": True}]},
-            {"type": "copy-zip-member", "input": "logos", "member": "Vrais-Logos-Voitures-1.7/CREDITS.txt",
+            {"type": "copy-zip-member", "input": "logos", "member": "Vrais-Logos-Voitures-1.9/CREDITS.txt",
              "to": "real-car-logos-credits.txt"},
         ],
         "install": {

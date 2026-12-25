@@ -167,17 +167,36 @@ fn loose(root: &Path, asset: &Asset, sys: u32, gfx: u32) -> io::Result<PathBuf> 
     let file = wrap(&bytes(root, &asset.target)?, system, sys, gfx)?;
     let dir = root.join("stream");
     fs::create_dir_all(&dir)?;
-    let dest = dir.join(&asset.name);
+    cached_stream(&dir, &asset.name, &file)
+}
+
+fn cached_stream(dir: &Path, name: &str, file: &[u8]) -> io::Result<PathBuf> {
     static WRITER: Mutex<()> = Mutex::new(());
     let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    if dest.try_exists()? {
+    let matches = |dest: &Path| -> io::Result<bool> {
         let mut saved = Vec::new();
-        File::open(&dest)?
+        File::open(dest)?
             .take(file.len() as u64 + 1)
             .read_to_end(&mut saved)?;
-        require(saved == file, "stale stream file")?;
+        Ok(saved == file)
+    };
+    let dest = dir.join(name);
+    // Managed updates preserve the stream cache. Keep older wrappers intact
+    // for rollback and give changed models their own path with the same stem.
+    if !dest.try_exists()? {
+        write(&dest, file)?;
+        return Ok(dest);
+    }
+    if matches(&dest)? {
+        return Ok(dest);
+    }
+    let alternate = dir.join(&digest(file)[..16]);
+    fs::create_dir_all(&alternate)?;
+    let dest = alternate.join(name);
+    if dest.try_exists()? {
+        require(matches(&dest)?, "stale stream file")?;
     } else {
-        write(&dest, &file)?;
+        write(&dest, file)?;
     }
     Ok(dest)
 }
@@ -329,6 +348,27 @@ unsafe fn offer(root: PathBuf, ctx: *mut c_void, stream: Stream, block: Block) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changed_models_coexist_with_previous_streams() {
+        let dir = std::env::temp_dir().join(format!(
+            "vickimod-stream-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let cache = |data| cached_stream(&dir, "stanier55_hi.zft", data).unwrap();
+        let old = cache(b"old");
+        let new = cache(b"new");
+        assert_eq!(cache(b"new"), new);
+        assert_eq!(cache(b"old"), old);
+        assert_eq!(new.file_name(), old.file_name());
+        assert_eq!(fs::read(old).unwrap(), b"old");
+        assert_eq!(fs::read(new).unwrap(), b"new");
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn known_model_hashes() {
         assert_eq!(murmur3_x64_64_ci("coquette4"), 0x96f79e5e3405b7e9);

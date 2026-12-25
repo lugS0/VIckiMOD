@@ -1,4 +1,4 @@
-"""Time an offline v1.7 import and verify every output against the launcher inventory."""
+"""Time an offline v1.9 import and verify every output against the launcher inventory."""
 
 import argparse
 import hashlib
@@ -14,18 +14,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import pack_vickimod as pack
 
-# Same sorted SHA256SUMS inventories as the reviewed VIcki v1.7 recipe.
+# Same sorted SHA256SUMS inventories as the reviewed VIcki v1.9 recipe.
 # Each includes the original credits added by the installer after generation.
-WITH_NAMES = (1152, 3309234393, "54503d1ca235d604c9b3d9f1c19108b2a777c036d34b8e5b723794fbe8db4a83")
-WITHOUT_NAMES = (1151, 3309228550, "755ff831f7c931fc2d617889e1f9195a063a5ac34fac6c57aa242331224f8f87")
+WITH_NAMES = (1170, 3373043719, "c38741987b46486be1ec7198ab14d9bd4b8a8d06fb26f98a97db9796e2861983")
+WITHOUT_NAMES = (1169, 3373037876, "bea6954f45d4cd828aa49bbfa1025d43e6bc9f96ae30778f49ccea66eec60ccc")
 
 
 def inventory(output, release):
     with zipfile.ZipFile(release) as archive:
-        info = archive.getinfo("Vrais-Logos-Voitures-1.7/CREDITS.txt")
+        info = archive.getinfo("Vrais-Logos-Voitures-1.9/CREDITS.txt")
         if info.file_size > 65536:
             raise ValueError("Oversized credits")
-        credits = pack.checked(archive.read(info), pack.CREDITS, "v1.7 credits")
+        credits = pack.checked(archive.read(info), pack.CREDITS, "v1.9 credits")
     hashes = {"real-car-logos-credits.txt": pack.digest(credits)}
     size = len(credits)
     assets = output / "vehicle-assets"
@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--importer", type=Path, required=True, help="trusted local vickimod-logos executable")
     parser.add_argument("--game-dir", type=Path, required=True)
     parser.add_argument("--logos-zip", type=Path, required=True)
-    parser.add_argument("--names", type=Path, help="optional v1.7 VEHICLES.md")
+    parser.add_argument("--names", type=Path, help="optional v1.9 VEHICLES.md")
     args = parser.parse_args()
     # A fresh profile on the checkout volume keeps output I/O comparable.
     target = ROOT / "target"

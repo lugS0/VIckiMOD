@@ -1,4 +1,4 @@
-//! Read only the raw vehicle texture subset of LOGOPAK1 v1.6 and v1.7. No archive
+//! Read only the raw vehicle texture subset of LOGOPAK1 v1.6, v1.7 and v1.9. No archive
 //! entries, external paths, DLLs or installer commands are used.
 use flate2::read::ZlibDecoder;
 use serde::{Deserialize, Serialize};

@@ -51,11 +51,11 @@ cargo build --release --locked -p vickimod-vehicles --bin vickimod-logos
 cargo build --release --locked -p vickimod-vehicles --bin vickimod-logos --target x86_64-unknown-linux-musl --config 'target.x86_64-unknown-linux-musl.linker="rust-lld"'
 ~~~
 
-On Linux x64, the native build command is `cargo build --release --locked -p vickimod-vehicles --bin vickimod-logos`. For a normal import, see [full v1.7 import](07-optional-plugins.md#full-v17-import-without-driving).
+On Linux x64, the native build command is `cargo build --release --locked -p vickimod-vehicles --bin vickimod-logos`. For a normal import, see [full v1.9 import](07-optional-plugins.md#full-v19-import-without-driving).
 
 ### Verify output and compare generation times
 
-Run the [local check](../scripts/check_vehicle_import.py) on each host with the same stock game build, v1.7 ZIP and optional names list. This check works with Python 3.10 or newer and needs about 3.1 GiB free under `target/`. The standalone importer itself needs no Python.
+Run the [local check](../scripts/check_vehicle_import.py) on each host with the same stock game build, v1.9 ZIP and optional names list. This check works with Python 3.10 or newer and needs about 3.1 GiB free under `target/`. The standalone importer itself needs no Python.
 
 ~~~powershell
 python -I -B scripts/check_vehicle_import.py --importer target/release/vickimod-logos.exe --game-dir $Game --logos-zip $ReleaseZip --names $VehicleListMarkdown
@@ -118,7 +118,7 @@ python -I -B scripts/pack_vickimod.py --friends --mods-only --profile target/veh
 python -I -B scripts/pack_vickimod.py --friends
 ```
 
-The first command recreates the staged local ZIP. The other two use the [complete v1.7 import](07-optional-plugins.md#full-v17-import-without-driving) with the matching vehicle list. They write private bundles to the parent workspace's `dist/friends/`. The importer profile defaults to the sibling `vicki-runtime/mods/vickimod/`. Use `--release` to override the local `target/Vrais-Logos-Voitures-1.7.zip` credits source. The combined bundle also requires a matching mod-free Lean VIcki share (`vicki-share-amd-nvidia.zip`) and checksum in the parent `dist/`. The combined ZIP is named `vicki-vickimod-win64.zip`. Keep these outputs private.
+The first command recreates the staged local ZIP. The other two use the [complete v1.9 import](07-optional-plugins.md#full-v19-import-without-driving) with the matching vehicle list. They write private bundles to the parent workspace's `dist/friends/`. The importer profile defaults to the sibling `vicki-runtime/mods/vickimod/`. Use `--release` to override the local `target/Vrais-Logos-Voitures-1.9.zip` credits source. The combined bundle also requires a matching mod-free Lean VIcki share (`vicki-share-amd-nvidia.zip`) and checksum in the parent `dist/`. The combined ZIP is named `vicki-vickimod-win64.zip`. Keep these outputs private.
 
 [Release process](releasing.md) · [Back to VIckiMOD](../README.md)
 

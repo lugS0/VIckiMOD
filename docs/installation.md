@@ -43,6 +43,8 @@ Both choices work offline without Python. Keep the catalog private. The game fil
 
 Choose **VIckiMOD Vehicles** for the plugin alone. On Windows x64 and Linux x64 you can optionally add **Real Car Logos** and the vehicle names list. Verify the downloads or supply local copies. The asset import needs separate permission to run the bundled offline importer. Check its path and SHA-256 before approving. Windows uses `tools/vickimod-logos.exe` and Linux uses `tools/vickimod-logos`. See the [launcher guide](https://github.com/lugS0/VIcki/blob/main/docs/modding.md) for details.
 
+Upgrading from Real Car Logos v1.7 requires a fresh import with the v1.9 ZIP and an updated Vehicles plugin. Use a launcher that supports the signed v1.9 recipe or follow [manual setup](#prepare-interiors-and-vehicles) in a fresh installation.
+
 ## Manage a launcher installation
 
 Stop the game and open **Mods → Install mod**. If the launcher installed VIckiMOD and saved `vickimod-install.json` beside `vicki.exe`, it checks the recorded files and lists missing, modified and disabled files. Keep that record with the runtime when updating VIcki. Older or manual installations have no ownership record. Back them up before migrating to a fresh runtime.
@@ -95,7 +97,7 @@ On Linux x64, use the following command for a vehicle import. Set the executable
 
 ```sh
 chmod u+x tools/vickimod-logos
-python3 -I -B tools/setup_mods.py --game-dir "/path/to/game" --logos-zip "/path/to/Vrais-Logos-Voitures-1.7.zip" --out ./prepared-vehicles
+python3 -I -B tools/setup_mods.py --game-dir "/path/to/game" --logos-zip "/path/to/Vrais-Logos-Voitures-1.9.zip" --out ./prepared-vehicles
 ```
 
 **Interiors with an existing catalog** is the simplest option when upgrading. Use a schema 1 catalog for game build 1.0.2.1, usually found at `mods\vickimod\catalog\generated\interiors_catalog.json` in the previous installation.
@@ -111,13 +113,13 @@ $Game = 'D:\Games\Title'
 python -I -B .\tools\setup_mods.py --game-dir $Game --generate-catalog --out .\prepared-interiors
 ```
 
-**Vehicles with local assets** requires the [Real Car Logos v1.7 release ZIP](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) containing `logos.pak`, the stock `data.rpf`, `levels.rpf`, `packs.rpf` and the three vehicle pools under `data\ttdb\vehicles`. Keep the release ZIP intact. To supply all 168 display names to other VIckiMOD plugins, save the raw [matching VEHICLES.md](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/docs/VEHICLES.md) and pass `--vehicle-list`. You can omit this option and still import the visuals and game text.
+**Vehicles with local assets** requires the [Real Car Logos v1.9 release ZIP](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.9) containing `logos.pak`, the stock `data.rpf`, `levels.rpf`, `packs.rpf` and the three vehicle pools under `data\ttdb\vehicles`. Keep the release ZIP intact. To supply all 168 display names to other VIckiMOD plugins, save the raw [matching VEHICLES.md](https://github.com/robin00795/gta6-real-car-logos/blob/v1.9/docs/VEHICLES.md) and pass `--vehicle-list`. You can omit this option and still import the visuals and game text.
 
-Setup verifies the original ZIP's SHA-256 before importing. If the check fails, download the `Vrais-Logos-Voitures-1.7.zip` release asset again. Source archives and repacked copies will fail this check. The full import occupies about 3.1 GiB. Allow additional space for the model cache created during play. You can prepare Vehicles without an interior catalog.
+Setup verifies the original ZIP's SHA-256 before importing. If the check fails, download the `Vrais-Logos-Voitures-1.9.zip` release asset again. Source archives and repacked copies will fail this check. The full import occupies about 3.1 GiB. Allow additional space for the model cache created during play. You can prepare Vehicles without an interior catalog.
 
 ```powershell
 $Game = 'D:\Games\Title'
-$Logos = 'D:\Downloads\Vrais-Logos-Voitures-1.7.zip'
+$Logos = 'D:\Downloads\Vrais-Logos-Voitures-1.9.zip'
 python -I -B .\tools\setup_mods.py --game-dir $Game --logos-zip $Logos --vehicle-list 'D:\Downloads\VEHICLES.md' --out .\prepared-vehicles
 ```
 
@@ -127,7 +129,7 @@ For **both plugins together**, pass `--catalog` or `--generate-catalog` on the s
 python -I -B .\tools\setup_mods.py --game-dir $Game --catalog 'D:\Backup\interiors_catalog.json' --logos-zip $Logos --out .\prepared-both
 ```
 
-The importer reads the ZIP directly. It checks the pack and the matching game resources before writing the final catalog. Keep `vehicle-textures.vickimod`, `vehicle-assets/` and `real-car-logos-credits.txt` together in `mods/vickimod/`. Keep all generated data private. No third-party installer is needed. See the [vehicle guide](https://github.com/lugS0/VIckiMOD/blob/main/docs/07-optional-plugins.md#full-v17-import-without-driving) for labels and troubleshooting.
+The importer reads the ZIP directly. It checks the pack and the matching game resources before writing the final catalog. Keep `vehicle-textures.vickimod`, `vehicle-assets/` and `real-car-logos-credits.txt` together in `mods/vickimod/`. Keep all generated data private. No third-party installer is needed. See the [vehicle guide](https://github.com/lugS0/VIckiMOD/blob/main/docs/07-optional-plugins.md#full-v19-import-without-driving) for labels and troubleshooting.
 
 ## Install and check
 
@@ -140,7 +142,9 @@ The importer reads the ZIP directly. It checks the pack and the matching game re
 
 For a launcher-managed installation, use [Update or repair](#manage-a-launcher-installation). The following steps cover manual installations.
 
-An ordinary VIckiMOD update can reuse a complete v1.7 import for the same game build and vehicle data format. The plugin reads the converted files directly. Keep a private backup of the original ZIP for repairs and fresh installations. Check the new release notes for compatibility before updating.
+To upgrade from v1.7, run [setup](#prepare-interiors-and-vehicles) with the v1.9 ZIP and skip the reuse steps below. Keep the previous folder as a backup.
+
+An ordinary VIckiMOD update can reuse a complete v1.9 import for the same game build and vehicle data format. The plugin reads the converted files directly. Keep a private backup of the original ZIP for repairs and fresh installations. Check the new release notes for compatibility before updating.
 
 1. Prepare a fresh `mods/` folder from the new package. Skip `--logos-zip`. You can still use `--catalog` to reuse your Interiors catalog.
 2. Copy the **new** `optional/vickimod_vehicles.asi` next to the **new** `mods/vickimod_core.dll`.

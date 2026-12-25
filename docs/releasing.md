@@ -110,8 +110,8 @@ For a scanner or placement correction change, [compare the output](building.md#c
 
 ## Vehicle data compatibility
 
-The public build runs independently of Real Car Logos. A first full import needs the [original v1.7 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.7) and stock game files. The pack supplies differences against specific resources. The [offline importer](../plugins/vickimod-vehicles/src/assets/offline.rs) reconstructs model bodies and saves some stock metadata alongside the changed files. Keep these inputs and outputs on the player's machine, out of Git, CI caches and release artifacts.
+The public build runs independently of Real Car Logos. A first full import needs the [original v1.9 release](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.9) and stock game files. The pack supplies differences against specific resources. The [offline importer](../plugins/vickimod-vehicles/src/assets/offline.rs) reconstructs model bodies and saves some stock metadata alongside the changed files. Keep these inputs and outputs on the player's machine, out of Git, CI caches and release artifacts.
 
-For ordinary VIckiMOD updates, test [reuse of an existing import](installation.md#reuse-a-vehicle-import-on-update). For a new pack version, review the upstream [credits](https://github.com/robin00795/gta6-real-car-logos/blob/v1.7/paquet/CREDITS.txt), validate the new resources and model list locally and update the ZIP and pack checksums, importer checks and private packer fixtures together. Record any required reimport in the changelog.
+For ordinary VIckiMOD updates, test [reuse of an existing import](installation.md#reuse-a-vehicle-import-on-update). For a new pack version, review the upstream [credits](https://github.com/robin00795/gta6-real-car-logos/blob/v1.9/paquet/CREDITS.txt), validate the new resources and model list locally and update the ZIP and pack checksums, importer checks and private packer fixtures together. Record any required reimport in the changelog.
 
 [Back to VIckiMOD](../README.md)

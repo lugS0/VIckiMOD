@@ -32,14 +32,14 @@ PUBLIC = {
     )),
 }
 
-# Full --offline import with the v1.7 VEHICLES.md list. Pin the control files
+# Full --offline import with the v1.9 VEHICLES.md list. Pin the control files
 # so a partial import or a player's edited mapping cannot enter a distribution.
-V17 = {
-    "vehicle-textures.vickimod": "1b78e6c5658856b87a373b6219fe54a7536f2f2e811c4ac2fdd5ca6a88b7a377",
-    "vehicle-assets/catalog.json": "eac6886624470c928b28eff4b62eb4d23a65c58d7c11368cf1f52489c1038e76",
-    "vehicle-assets/labels.json": "3d18b61148fbb4689ba0e48d7e1ecdb874c125eb56eff0ac50f04db25f79473f",
+V19 = {
+    "vehicle-textures.vickimod": "9e7c2f82e6fbd87293d8dfc34493585f5403e7a83b8a9bd56291ae0af18c2733",
+    "vehicle-assets/catalog.json": "caf8fc8517e284b9cf915dd585550b5948ab62668a96f71279b2fa02337e3356",
+    "vehicle-assets/labels.json": "5abec9095b93dc83791d08a72a3266bac16dcec162559d70852a929dfc7dce3f",
     "vehicle-assets/models.json": "29f785aaa2595ecabd6e0dd71ff46ea32b93d338bff703b94a92ea702666d46c",
-    "vehicle-assets/tables.json": "6e941d8ca486644b86596ed0f342764ac5bc9f1b871a51d50b035a76236dfff1",
+    "vehicle-assets/tables.json": "212f95ef1fc26560f21af833fa9b9137c6f1e2de938b029c5a3b0cb2f4ff35a0",
 }
 CREDITS = "01171c9ea7095ea36afde584ab7aa2150afc66b0e6d844a4a9ac9446f3f3198a"
 
@@ -83,10 +83,10 @@ def public_files(staged):
 
 def vehicle_files(profile, release):
     with zipfile.ZipFile(release) as z:
-        credits = z.read("Vrais-Logos-Voitures-1.7/CREDITS.txt")
-        yield DATA + "real-car-logos-credits.txt", checked(credits, CREDITS, "v1.7 credits")
+        credits = z.read("Vrais-Logos-Voitures-1.9/CREDITS.txt")
+        yield DATA + "real-car-logos-credits.txt", checked(credits, CREDITS, "v1.9 credits")
     index = {}
-    for name, expected in V17.items():
+    for name, expected in V19.items():
         data = checked((profile / name).read_bytes(), expected, name)
         if name == "vehicle-assets/catalog.json":
             index = json.loads(data)
@@ -156,7 +156,7 @@ folder beside vicki.exe in the matching runtime. Preserve your saves."""
     header = readme.split("Installation\n", 1)[0]
     # The checksummed staging directory may predate the project rename.
     optional = readme.split("Optional plugins\n", 1)[1].split("Vehicle assets\n", 1)[0]
-    instructions = f"""PRIVATE FRIENDS BUILD - REAL CAR LOGOS v1.7 INCLUDED
+    instructions = f"""PRIVATE FRIENDS BUILD - REAL CAR LOGOS v1.9 INCLUDED
 {header}Installation
 {steps}
 
@@ -224,7 +224,7 @@ def main():
     parser.add_argument("--friends", action="store_true", help="Build private packages with ready vehicle assets")
     parser.add_argument("--mods-only", action="store_true", help="Skip the combined friends bundle")
     parser.add_argument("--profile", type=Path, default=REPO.parent / "vicki-runtime/mods/vickimod")
-    parser.add_argument("--release", type=Path, default=REPO / "target/Vrais-Logos-Voitures-1.7.zip")
+    parser.add_argument("--release", type=Path, default=REPO / "target/Vrais-Logos-Voitures-1.9.zip")
     args = parser.parse_args()
     files = public_files(REPO / "dist")
     if not args.friends:

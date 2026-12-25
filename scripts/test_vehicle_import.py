@@ -17,7 +17,7 @@ class ImportParity(unittest.TestCase):
         root = Path(temp.name)
         self.release = root / "pack.zip"
         with ZipFile(self.release, "w") as archive:
-            archive.writestr("Vrais-Logos-Voitures-1.7/CREDITS.txt", b"credits")
+            archive.writestr("Vrais-Logos-Voitures-1.9/CREDITS.txt", b"credits")
         self.output = root / "profile"
         self.assets = self.output / "vehicle-assets"
         self.assets.mkdir(parents=True)

@@ -14,8 +14,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = "1.0.2.1"
-# Original Vrais-Logos-Voitures-1.7.zip from the upstream v1.7 release.
-LOGOS_SHA256 = "d86df184e6d18bbd22597e15004a0dc45fa37bb9a78a99ba6da1ff7c11080402"
+# Original Vrais-Logos-Voitures-1.9.zip from the upstream v1.9 release.
+LOGOS_SHA256 = "c7db05d9ad3d111928397b310de7b6101ffd0bba53e35da6434eeb014bafce2b"
 CATALOG = "catalog/generated/interiors_catalog.json"
 DATA = "mods/vickimod/"
 BASE_FILES = (
@@ -62,10 +62,10 @@ def check_inputs(args):
     if args.logos_zip:
         require_file(args.logos_zip)
         if args.logos_zip.suffix.lower() != ".zip":
-            raise ValueError("Supply the original v1.7 ZIP")
+            raise ValueError("Supply the original v1.9 ZIP")
         with args.logos_zip.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != LOGOS_SHA256:
-                raise ValueError("Unexpected ZIP checksum. Use the original Real Car Logos v1.7 release ZIP.")
+                raise ValueError("Unexpected ZIP checksum. Use the original Real Car Logos v1.9 release ZIP.")
         require_file(native_tool("vickimod-logos"))
         if args.vehicle_list:
             require_file(args.vehicle_list)
@@ -108,9 +108,9 @@ def vehicles(args, data):
     if args.vehicle_list:
         require_file(data / "vehicle-assets/models.json")
     with zipfile.ZipFile(args.logos_zip) as archive:
-        credits = archive.getinfo("Vrais-Logos-Voitures-1.7/CREDITS.txt")
+        credits = archive.getinfo("Vrais-Logos-Voitures-1.9/CREDITS.txt")
         if not 0 < credits.file_size <= 1024 * 1024:
-            raise ValueError("Unexpected v1.7 credits size")
+            raise ValueError("Unexpected v1.9 credits size")
         (data / "real-car-logos-credits.txt").write_bytes(archive.read(credits))
 
 
@@ -147,7 +147,7 @@ def main():
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--catalog", type=Path, help="reuse a compatible interiors_catalog.json")
     sources.add_argument("--generate-catalog", action="store_true", help="scan local game files with VIckiMOD Catalog")
-    parser.add_argument("--logos-zip", type=Path, help="import Vehicles from your original v1.7 ZIP")
+    parser.add_argument("--logos-zip", type=Path, help="import Vehicles from your original v1.9 ZIP")
     parser.add_argument("--vehicle-list", type=Path, help="optional matching VEHICLES.md")
     try:
         prepare(parser.parse_args())

@@ -77,7 +77,7 @@ class Packaging(unittest.TestCase):
         import json
         release = self.root / "local.zip"
         with ZipFile(release, "w") as z:
-            z.writestr("Vrais-Logos-Voitures-1.7/CREDITS.txt", b"credits")
+            z.writestr("Vrais-Logos-Voitures-1.9/CREDITS.txt", b"credits")
             z.writestr("installer.exe", b"unused")
         model, stock, meta, resized = map(pack.digest, (b"model", b"stock", b"meta", b"resized"))
         index = json.dumps({
@@ -91,7 +91,7 @@ class Packaging(unittest.TestCase):
         self.put("vehicle-assets/stream/temp.zft", b"unused")
         self.put("vehicle-assets/" + pack.digest(b"unused"), b"unused")
         with patch.object(pack, "CREDITS", pack.digest(b"credits")), patch.object(
-            pack, "V17", {"vehicle-assets/catalog.json": pack.digest(index)}
+            pack, "V19", {"vehicle-assets/catalog.json": pack.digest(index)}
         ):
             files = dict(pack.vehicle_files(self.root, release))
             self.assertEqual(set(files.values()), {b"credits", index, b"model", b"stock", b"meta", b"resized"})

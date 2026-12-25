@@ -1,4 +1,4 @@
-//! Strict v1.7 installation from stock files. Only write a catalog after
+//! Strict v1.7 and v1.9 installation from stock files. Only write a catalog after
 //! every requested asset has matched its original and replacement digests.
 use super::*;
 use crate::textures::{self, POOLS};
@@ -9,6 +9,7 @@ use vickimod_core_assets::{
 };
 const DATA: u64 = 481544304;
 const V17: &str = "0580cb3e76bce08e503cac7a4184fde13be362c7aecef156c1bf002db2214080";
+const V19: &str = "ed90790015a88599dcfdf2f00ce17155f6c4e263400095f63af7065eb16a2c07";
 
 // The upstream model list provides the model stems needed by VIckiMOD garage
 // callers. Localized game labels use independent 32-bit text keys.
@@ -43,7 +44,7 @@ fn names(path: &Path) -> io::Result<BTreeMap<String, String>> {
             )?;
         }
     }
-    require(names.len() == 168, "expected v1.7 vehicle list")?;
+    require(names.len() == 168, "expected 168 vehicle names")?;
     Ok(names)
 }
 
@@ -52,7 +53,15 @@ pub fn prepare(source: impl Read, game: &Path, out: &Path, list: Option<&Path>) 
     require(!out.try_exists()?, "output already exists")?;
     let mut pack = Vec::new();
     source.take(512 << 20).read_to_end(&mut pack)?;
-    require(digest(&pack) == V17, "expected the original v1.7 logos.pak")?;
+    let (expected_ranges, fixed) = match digest(&pack).as_str() {
+        V17 => (510, 123),
+        V19 => (559, 132),
+        _ => {
+            return Err(io::Error::other(
+                "expected the original v1.7 or v1.9 logos.pak",
+            ));
+        }
+    };
     let textures = textures::import(pack.as_slice())?;
     let mut ranges = 0;
     for pool in POOLS {
@@ -69,7 +78,7 @@ pub fn prepare(source: impl Read, game: &Path, out: &Path, list: Option<&Path>) 
             "levels.rpf" if p.size == LEVELS => "levels.rpf",
             "packs.rpf" if p.size == PACKS => "packs.rpf",
             name if POOLS.contains(&name) => continue,
-            _ => return Err(io::Error::other("unrecognized v1.7 input")),
+            _ => return Err(io::Error::other("unrecognized vehicle input")),
         };
         for raw in p.entries {
             let e: Entry = serde_json::from_value(raw)?;
@@ -157,13 +166,13 @@ pub fn prepare(source: impl Read, game: &Path, out: &Path, list: Option<&Path>) 
     }
     let streams = catalog.assets.iter().filter(|a| a.system.is_some()).count();
     require(
-        ranges == 510
+        ranges == expected_ranges
             && streams == 898
-            && catalog.assets.len() == 1021
+            && catalog.assets.len() == streams + fixed
             && catalog.resized.is_some()
             && summary.len() == 26
             && !labels.is_empty(),
-        "incomplete v1.7 catalog",
+        "incomplete vehicle catalog",
     )?;
     let mut keys = BTreeSet::new();
     require(
@@ -171,7 +180,7 @@ pub fn prepare(source: impl Read, game: &Path, out: &Path, list: Option<&Path>) 
         "conflicting text changes",
     )?;
     println!(
-        "Verified {ranges} texture ranges, {streams} streams, 123 fixed and 1 resized metadata files, {} edits in {} tables ({} unique)",
+        "Verified {ranges} texture ranges, {streams} streams, {fixed} fixed and 1 resized metadata files, {} edits in {} tables ({} unique)",
         summary.values().sum::<usize>(),
         summary.len(),
         labels.len()

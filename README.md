@@ -26,7 +26,7 @@ Install one plugin at a time on a test save. Native plugins run code on your PC.
 | Plugin | What to expect |
 | --- | --- |
 | `vickimod_interiors.asi` | Interior access, room checks and interactions. Requires a compatible local interior catalog. |
-| `vickimod_vehicles.asi` | Vehicle labels and optional texture and model replacements. The visual replacements need a [local import](docs/07-optional-plugins.md#full-v17-import-without-driving). |
+| `vickimod_vehicles.asi` | Vehicle labels and optional texture and model replacements. The visual replacements need a [local import](docs/07-optional-plugins.md#full-v19-import-without-driving). |
 | `vickimod_gps.asi` | Waypoint routing and arrow preferences. |
 | `vickimod_districts.asi` | District banners when re-entering areas. |
 | `vickimod_story.asi` | Opt-in story and relationship settings. Changes can persist in saves. |
@@ -35,7 +35,7 @@ Install one plugin at a time on a test save. Native plugins run code on your PC.
 | `vickimod_activities.asi` | Development build for side activities. |
 | `vickimod_coop.asi` | Experimental co-op client. The separate coordinator is in `tools/`. Use an isolated profile. |
 
-The public ZIP excludes game data and third-party vehicle assets. For Interiors, reuse a compatible catalog or generate one from your game files. The launcher can run the bundled Rust scanner and vehicle importer offline with separate approvals on Windows or Linux x64. The game plugins remain Windows binaries. A first full Vehicles import needs the original Real Car Logos v1.7 release ZIP. [Compatible updates can reuse the converted files](docs/installation.md#reuse-a-vehicle-import-on-update) without downloading the pack again. With VIcki host v1, [choose which vehicle changes to enable](docs/07-optional-plugins.md#vicki-provider-settings) without repeating the import.
+The public ZIP excludes game data and third-party vehicle assets. For Interiors, reuse a compatible catalog or generate one from your game files. The launcher can run the bundled Rust scanner and vehicle importer offline with separate approvals on Windows or Linux x64. The game plugins remain Windows binaries. A first full Vehicles import needs the original Real Car Logos v1.9 release ZIP. [Compatible updates can reuse the converted files](docs/installation.md#reuse-a-vehicle-import-on-update) without downloading the pack again. With VIcki host v1, [choose which vehicle changes to enable](docs/07-optional-plugins.md#vicki-provider-settings) without repeating the import.
 
 ## Build a gameplay mod
 

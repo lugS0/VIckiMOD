@@ -122,7 +122,7 @@ class PublicTests(ReleaseFixture):
             }
 
         current = keys("0.1.0", "a" * 64)
-        self.assertEqual(current["real-car-logos"][:3], (setup.GAME, "1.7.0", 1))
+        self.assertEqual(current["real-car-logos"][:3], (setup.GAME, "1.9.0", 1))
         self.assertEqual(current["catalog"], (setup.GAME, "1.0.0", 1, ()))
         self.assertEqual(keys("0.2.0", "b" * 64), current)
         with patch.object(release, "CATALOG_DATA_VERSION", "1.1.0"):
@@ -210,9 +210,14 @@ class PublicTests(ReleaseFixture):
         self.assertEqual(vehicles["requires"], [core["id"]])
         self.assertEqual(vehicles["install"], [{"from": "optional/vickimod_vehicles.asi", "to": "mods/vickimod_vehicles.asi"}])
         feature, = vehicles["features"]
-        self.assertEqual(feature["inputs"][0]["sha256"], setup.LOGOS_SHA256)
+        logos, names = feature["inputs"]
+        self.assertEqual((logos["version"], names["version"]), ("1.9", "1.9"))
+        self.assertEqual((logos["bytes"], logos["sha256"]), (328522826, setup.LOGOS_SHA256))
+        self.assertTrue(logos["url"].endswith("/v1.9/Vrais-Logos-Voitures-1.9.zip"))
+        self.assertTrue(names["url"].endswith("/v1.9/docs/VEHICLES.md"))
         self.assertEqual(feature["inputs"][1]["requiredOutputs"], ["vehicle-assets/models.json"])
         tool, credits = feature["prepare"]
+        self.assertEqual(credits["member"], "Vrais-Logos-Voitures-1.9/CREDITS.txt")
         self.assertEqual(credits["to"], "real-car-logos-credits.txt")
         self.assertEqual((interiors["id"], interiors["name"], interiors["requires"]),
                          ("interiors", "VIckiMOD Interiors", [core["id"]]))
@@ -383,7 +388,7 @@ class PublicTests(ReleaseFixture):
             (pools / f"ttdb_{name}.ttpf").write_bytes(b"stock")
         source = self.base / "logos.zip"
         with zipfile.ZipFile(source, "w") as z:
-            z.writestr("Vrais-Logos-Voitures-1.7/CREDITS.txt", b"credits")
+            z.writestr("Vrais-Logos-Voitures-1.9/CREDITS.txt", b"credits")
 
         def offline(command, check):
             self.assertTrue(check)

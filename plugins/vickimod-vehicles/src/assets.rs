@@ -56,7 +56,7 @@ struct Catalog {
 const LEVELS: u64 = 76155065056;
 const PACKS: u64 = 4798213264;
 const SPORT_META: &str = "vehicles_cars_sport.zmt";
-// v1.7 also ships individual badge parts with no LOD suffix. Never treat
+// The pack also ships individual badge parts with no LOD suffix. Never treat
 // a misspelled or missing LOD as an independent replacement.
 const PARTS: [&str; 4] = [
     "sovereign107_mudguard_f_badge.zdr",
@@ -90,7 +90,10 @@ fn valid(name: &str, sys: Option<usize>) -> bool {
             && (pair(name).is_some() || PARTS.contains(&name))
             && name.rsplit_once('.').is_some_and(|(stem, _)| safe(stem))
     } else {
-        name == SPORT_META || name.strip_suffix("/vehicleinfostr.zmt").is_some_and(safe)
+        name == SPORT_META
+            || name == "lights_and_vehicleinfo.zmt"
+            || name.strip_suffix("/vehicleinfostr.zmt").is_some_and(safe)
+            || name.strip_suffix("/vehicleinfo.zmt").is_some_and(safe)
     }
 }
 fn hex(s: &str) -> bool {
@@ -326,6 +329,12 @@ mod tests {
         assert_eq!(pair("pmp700_hi.zft").unwrap(), "pmp700_mid.zft");
         assert!(valid("bison_badge_mid.zdr", Some(128)));
         assert!(valid("bison/vehicleinfostr.zmt", None));
+        assert!(valid("aphid/vehicleinfo.zmt", None));
+        assert!(valid("lights_and_vehicleinfo.zmt", None));
+        assert!(!valid("lights_and_vehicleinfo.zmt", Some(16)));
+        assert!(!valid("vehicleinfo.zmt", None));
+        assert!(!valid("../aphid/vehicleinfo.zmt", None));
+        assert!(!valid("aphid/lights_and_vehicleinfo.zmt", None));
         for s in [
             "../x_hi.zft",
             "bison_lo.zft",

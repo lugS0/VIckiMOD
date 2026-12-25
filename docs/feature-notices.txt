@@ -58,7 +58,7 @@ https://github.com/rubidadium/show-me-the-logos
 Vehicle customization reference
 https://github.com/robin00795/gta6-real-car-logos
 
-The optional v1.7 offline importer reads the user's original logo pack
+The optional v1.9 offline importer reads the user's original logo pack
 and optional model list locally. Neither is included in this repository.
 The shared reader uses the 0DRP resource and text descriptor layout
 documented by mandy in docs/page_directory.md and docs/text.md.
