@@ -105,6 +105,9 @@ pub(super) fn reject_registration() {
 /// The Windows loader supplies its immutable process-lifetime host table.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn vicki_plugin_init_v1(raw: *const HostV1) -> bool {
+    if let Ok(host) = unsafe { Host::from_raw(raw) } {
+        crate::options::init_from_host(&host);
+    }
     if !requested() {
         return true;
     }

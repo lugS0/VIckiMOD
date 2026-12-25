@@ -159,20 +159,23 @@ pub fn poll_input_for_channel(channel_id: u32) -> DevInspectorInputV1 {
     out
 }
 
-fn developer_ui(explicit: Option<&str>, profile: Option<&str>, debug: bool) -> bool {
+fn developer_ui(explicit: Option<&str>, profile: Option<&str>, debug: bool, option: bool) -> bool {
     match explicit {
         Some("1") => true,
         Some(_) => false,
-        None => debug || profile == Some("7d"),
+        None => option || debug || profile == Some("7d"),
     }
 }
 
 pub fn start_overlay_thread() {
+    let opts = crate::options::current();
     if std::env::var("VICKIMOD_CORE_NO_OVERLAY").as_deref() == Ok("1")
+        || opts.no_overlay
         || !developer_ui(
             std::env::var("VICKIMOD_DEV_INSPECTOR").ok().as_deref(),
             std::env::var("VICKIMOD_CORE_SAVE_PROFILE").ok().as_deref(),
             cfg!(debug_assertions),
+            opts.dev_inspector,
         )
     {
         return;

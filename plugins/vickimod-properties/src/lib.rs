@@ -13,6 +13,42 @@ use std::ffi::{CString, c_char, c_void};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
+
+vickimod_sdk::vicki_mod_api::mod_options_json!(
+    r#"{
+  "schema": 1,
+  "title": "VIckiMOD Properties",
+  "description": "Property and criminal empire system options.",
+  "options": [
+    {
+      "key": "garage_radar_mode",
+      "type": "select",
+      "label": "Garage Radar Mode",
+      "default": "sync_f9",
+      "choices": [
+        { "value": "sync_f9", "label": "Sync [F9]" },
+        { "value": "f9_full", "label": "[F9] Full Only" },
+        { "value": "always_on", "label": "Always On" },
+        { "value": "off", "label": "Off" }
+      ]
+    }
+  ]
+}"#
+);
+
+fn configured_radar_mode() -> crate::gameplay::GarageRadarMode {
+    use crate::gameplay::GarageRadarMode;
+    let Some(hs) = vickimod_sdk::host_settings::wait_for_settings(Duration::from_millis(150)) else {
+        return GarageRadarMode::SyncF9Monitor;
+    };
+    match hs.get_str("garage_radar_mode").as_deref() {
+        Some("f9_full") => GarageRadarMode::F9FullOnly,
+        Some("always_on") => GarageRadarMode::AlwaysOn,
+        Some("off") => GarageRadarMode::Off,
+        _ => GarageRadarMode::SyncF9Monitor,
+    }
+}
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -385,7 +421,9 @@ unsafe extern "system" fn restore_validation(
     if !st.sidecar.market.flags.buckme_unlocked {
         st.sidecar.market.flags.buckme_unlocked = ProgressionFlags::live_default().buckme_unlocked;
     }
-    st.gameplay = PropertyGameplay::default();
+    let mut gameplay = PropertyGameplay::default();
+    gameplay.radar_mode = configured_radar_mode();
+    st.gameplay = gameplay;
     st.watched_actions.clear();
     sync_owned_claims_to_core(st.api, &st.catalog, &st.sidecar.market);
     true
@@ -458,13 +496,15 @@ fn init_plugin() {
         sidecar
     };
 
+    let mut gameplay = PropertyGameplay::default();
+    gameplay.radar_mode = configured_radar_mode();
     {
         let mut guard = STATE.lock();
         *guard = Some(PluginState {
             api,
             catalog,
             sidecar,
-            gameplay: PropertyGameplay::default(),
+            gameplay,
             watched_actions: Vec::new(),
             sidecar_dir,
             active_slot: if validation {
@@ -492,6 +532,16 @@ fn init_plugin() {
     } else {
         unsafe { (api.register_plugin)(&vtable) };
     }
+}
+
+#[cfg(not(test))]
+#[unsafe(no_mangle)]
+/// # Safety
+/// Called once by VIcki with its process-lifetime host table.
+pub unsafe extern "system" fn vicki_plugin_init_v1(
+    raw: *const vickimod_sdk::vicki_mod_api::HostV1,
+) -> bool {
+    unsafe { vickimod_sdk::host_settings::register_from_host(raw) }
 }
 
 #[cfg(not(test))]

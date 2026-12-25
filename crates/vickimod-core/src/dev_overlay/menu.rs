@@ -316,11 +316,12 @@ mod tests {
 
     #[test]
     fn release_requires_validation_or_explicit_opt_in() {
-        assert!(!developer_ui(None, None, false));
-        assert!(developer_ui(Some("1"), None, false));
-        assert!(developer_ui(None, Some("7d"), false));
-        assert!(developer_ui(None, None, true));
-        assert!(!developer_ui(Some("0"), Some("7d"), true))
+        assert!(!developer_ui(None, None, false, false));
+        assert!(developer_ui(None, None, false, true));
+        assert!(developer_ui(Some("1"), None, false, false));
+        assert!(developer_ui(None, Some("7d"), false, false));
+        assert!(developer_ui(None, None, true, false));
+        assert!(!developer_ui(Some("0"), Some("7d"), true, true))
     }
     #[test]
     fn home_enter_is_consumed_and_back_cannot_confirm() {

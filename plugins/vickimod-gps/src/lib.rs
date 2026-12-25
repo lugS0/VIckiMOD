@@ -1,8 +1,71 @@
 //! Waypoint policy. Engine requests, native blips and world icons live in VIckiMOD Core.
 use parking_lot::Mutex;
 use serde::Deserialize;
-use std::{path::Path, sync::OnceLock};
+use std::{path::Path, sync::OnceLock, time::Duration};
 use vickimod_sdk::{features::*, math::Vec3};
+
+vickimod_sdk::vicki_mod_api::mod_options_json!(
+    r#"{
+  "schema": 1,
+  "title": "VIckiMOD GPS",
+  "description": "Waypoint routing rules, world chevrons, and minimap zoom.",
+  "options": [
+    { "key": "wrong_way", "type": "toggle", "label": "Allow wrong-way routing", "group": "Routing", "default": false },
+    { "key": "shortest", "type": "toggle", "label": "Shortest distance route", "group": "Routing", "default": false },
+    { "key": "avoid_highways", "type": "toggle", "label": "Avoid highways", "group": "Routing", "default": false },
+    { "key": "better_side", "type": "toggle", "label": "Better-side endpoint search", "group": "Routing", "default": true },
+    { "key": "arrows", "type": "toggle", "label": "World route chevrons", "group": "World Chevrons", "default": true },
+    {
+      "key": "spacing_m",
+      "type": "number",
+      "label": "Chevron spacing",
+      "group": "World Chevrons",
+      "default": 12,
+      "min": 5,
+      "max": 50,
+      "step": 1,
+      "unit": "m",
+      "dependsOn": { "key": "arrows", "equals": true }
+    },
+    {
+      "key": "reach_m",
+      "type": "number",
+      "label": "Chevron reach",
+      "group": "World Chevrons",
+      "default": 180,
+      "min": 30,
+      "max": 600,
+      "step": 10,
+      "unit": "m",
+      "dependsOn": { "key": "arrows", "equals": true }
+    },
+    {
+      "key": "zoom_foot",
+      "type": "number",
+      "label": "Minimap zoom (on foot)",
+      "group": "Minimap Zoom",
+      "default": 100,
+      "min": 30,
+      "max": 300,
+      "step": 5,
+      "integer": true,
+      "unit": "%"
+    },
+    {
+      "key": "zoom_vehicle",
+      "type": "number",
+      "label": "Minimap zoom (in vehicle)",
+      "group": "Minimap Zoom",
+      "default": 100,
+      "min": 30,
+      "max": 300,
+      "step": 5,
+      "integer": true,
+      "unit": "%"
+    }
+  ]
+}"#
+);
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(default, deny_unknown_fields)]
@@ -173,7 +236,36 @@ extern "system" fn guidance(line: &RouteLine, out: &mut [Arrow; ARROWS]) -> u32 
     ) as u32
 }
 pub fn init(api: &Services, dir: &Path) -> Result<bool, String> {
-    let s: Settings = config(dir, "gps")?;
+    let mut s: Settings = config(dir, "gps")?;
+    if let Some(hs) = vickimod_sdk::host_settings::wait_for_settings(Duration::from_millis(150)) {
+        if let Some(v) = hs.get_bool("wrong_way") {
+            s.wrong_way = v;
+        }
+        if let Some(v) = hs.get_bool("shortest") {
+            s.shortest = v;
+        }
+        if let Some(v) = hs.get_bool("avoid_highways") {
+            s.avoid_highways = v;
+        }
+        if let Some(v) = hs.get_bool("better_side") {
+            s.better_side = v;
+        }
+        if let Some(v) = hs.get_bool("arrows") {
+            s.arrows = v;
+        }
+        if let Some(v) = hs.get_f32("spacing_m") {
+            s.spacing_m = v;
+        }
+        if let Some(v) = hs.get_f32("reach_m") {
+            s.reach_m = v;
+        }
+        if let Some(v) = hs.get_u32("zoom_foot") {
+            s.zoom_foot = v;
+        }
+        if let Some(v) = hs.get_u32("zoom_vehicle") {
+            s.zoom_vehicle = v;
+        }
+    }
     s.validate()?;
     SETTINGS.set(s).map_err(|_| "already initialized")?;
     let rules = RouteRules {
@@ -189,7 +281,7 @@ pub fn init(api: &Services, dir: &Path) -> Result<bool, String> {
         guidance,
     }))
 }
-vickimod_sdk::feature_plugin!(c"vickimod_gps", init);
+vickimod_sdk::feature_plugin_host!(c"vickimod_gps", init);
 #[cfg(test)]
 mod tests {
     use super::*;

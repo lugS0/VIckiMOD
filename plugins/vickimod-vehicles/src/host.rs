@@ -14,6 +14,37 @@ use vicki_mod_api::{
     Host, HostV1, LOG_INFO, LOG_WARN, OK, READY, SHUTDOWN, SettingsV1, UNAVAILABLE,
 };
 
+vicki_mod_api::mod_options_json!(
+    r#"{
+  "schema": 1,
+  "title": "VIckiMOD Vehicles",
+  "description": "Toggle individual parts of an existing vehicle import without moving files.",
+  "options": [
+    {
+      "key": "textures",
+      "type": "toggle",
+      "label": "Imported vehicle textures",
+      "description": "Replacement texture ranges from vehicle-textures.vickimod.",
+      "default": true
+    },
+    {
+      "key": "models",
+      "type": "toggle",
+      "label": "Imported vehicle models & metadata",
+      "description": "Streamed models and their decoded and loose metadata.",
+      "default": true
+    },
+    {
+      "key": "game_text",
+      "type": "toggle",
+      "label": "In-game vehicle label replacements",
+      "description": "Label replacements from vehicle-assets/labels.json.",
+      "default": true
+    }
+  ]
+}"#
+);
+
 #[derive(Clone, Copy)]
 struct Options {
     textures: bool,

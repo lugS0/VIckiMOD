@@ -180,3 +180,21 @@ macro_rules! feature_plugin {
         }
     };
 }
+
+/// Like [`feature_plugin!`], plus exports `vicki_plugin_init_v1` so the plugin
+/// receives VIcki Host v1 `SettingsV1` before `init` runs.
+#[macro_export]
+macro_rules! feature_plugin_host {
+    ($name:expr,$init:path) => {
+        #[cfg(not(test))]
+        #[unsafe(no_mangle)]
+        /// # Safety
+        /// Called once by VIcki with its process-lifetime host table.
+        pub unsafe extern "system" fn vicki_plugin_init_v1(
+            raw: *const $crate::vicki_mod_api::HostV1,
+        ) -> bool {
+            unsafe { $crate::host_settings::register_from_host(raw) }
+        }
+        $crate::feature_plugin!($name, $init);
+    };
+}

@@ -10,6 +10,7 @@ pub mod host;
 pub mod memory;
 mod native_map;
 pub mod natives;
+pub mod options;
 mod region_trace;
 mod script_context;
 pub mod title_v1021;

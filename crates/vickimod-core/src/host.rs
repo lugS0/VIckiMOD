@@ -95,6 +95,8 @@ pub struct CoreHost {
     validation_started: bool,
     claims: HashMap<u32, OwnershipClaim>,
     relationship: RelationshipMode,
+    options_story_gate: Option<StoryGateOverride>,
+    options_relationship: Option<RelationshipMode>,
     active_slot: String,
     sidecar: SidecarSaveFile,
     kinematics: PlayerKinematics,
@@ -125,6 +127,8 @@ impl CoreHost {
             validation_started: false,
             claims: HashMap::new(),
             relationship: RelationshipMode::SharedPortfolio,
+            options_story_gate: crate::options::current().story_gate,
+            options_relationship: crate::options::current().relationship,
             active_slot: "SARC0000".to_owned(),
             sidecar: SidecarSaveFile::new("SARC0000"),
             kinematics: PlayerKinematics::default(),
@@ -537,20 +541,23 @@ impl CoreHost {
     }
 
     pub fn set_relationship_mode(&mut self, mode: RelationshipMode) {
+        self.options_relationship = None;
         self.relationship = mode;
         self.sidecar.relationship = mode;
     }
 
     pub fn relationship_mode(&self) -> RelationshipMode {
-        self.relationship
+        self.options_relationship.unwrap_or(self.relationship)
     }
 
     pub fn set_story_gate_override(&mut self, mode: StoryGateOverride) {
+        self.options_story_gate = None;
         self.sidecar.story_gate_override = mode;
     }
 
     pub fn story_gate_override(&self) -> StoryGateOverride {
-        self.sidecar.story_gate_override
+        self.options_story_gate
+            .unwrap_or(self.sidecar.story_gate_override)
     }
 
     pub fn get_wallet(&self, actor: OwnerId) -> (i64, i64) {
@@ -693,11 +700,12 @@ pub fn start_watcher_thread() {
     if WATCHER_STARTED.swap(1, Ordering::AcqRel) != 0 {
         return;
     }
-    #[cfg(not(test))]
-    crate::dev_overlay::start_overlay_thread();
     let _ = std::thread::Builder::new()
         .name("vickimod-core-watcher".into())
         .spawn(|| {
+            let _ = crate::options::wait_ready(std::time::Duration::from_millis(150));
+            #[cfg(not(test))]
+            crate::dev_overlay::start_overlay_thread();
             crate::economy::catalog::init();
             let no_hooks = std::env::var("VICKIMOD_CORE_NO_HOOKS").as_deref() == Ok("1");
             if no_hooks {

@@ -254,6 +254,28 @@ unsafe fn checked<'a, T>(raw: *const c_void) -> Result<&'a T, i32> {
     Ok(unsafe { &*raw.cast::<T>() })
 }
 
+/// Embeds a launcher mod-options schema (UTF-8 JSON, schema v1) in a dedicated
+/// read-only `.vickopt` PE section so the launcher can discover options without
+/// loading or executing the DLL/ASI.
+#[macro_export]
+macro_rules! mod_options_json {
+    ($json:literal) => {
+        #[used]
+        #[unsafe(no_mangle)]
+        #[unsafe(link_section = ".vickopt")]
+        pub static vicki_mod_options_v1: [u8; $json.len()] = {
+            let src = $json.as_bytes();
+            let mut out = [0u8; $json.len()];
+            let mut i = 0;
+            while i < src.len() {
+                out[i] = src[i];
+                i += 1;
+            }
+            out
+        };
+    };
+}
+
 /// A validated host borrowed from the plugin's initialization call.
 pub struct Host<'a>(&'a HostV1);
 
@@ -319,6 +341,64 @@ impl<'a> Host<'a> {
     /// Query from [READY]. This opts into observation without a subscription.
     pub fn game_state(&self) -> Result<&'a GameStateV1, i32> {
         unsafe { self.query(b"game_state") }
+    }
+
+    /// Reads a raw JSON setting value into `out`, returning the byte length written.
+    pub fn setting_raw(&self, settings: &SettingsV1, key: &str, out: &mut [u8]) -> Result<usize, i32> {
+        let mut required = 0usize;
+        let status = unsafe {
+            (settings.get)(
+                self.context(),
+                key.as_ptr(),
+                key.len(),
+                out.as_mut_ptr(),
+                out.len(),
+                &mut required,
+            )
+        };
+        if status == OK {
+            Ok(required)
+        } else {
+            Err(status)
+        }
+    }
+
+    /// Reads a boolean setting value (`true` / `false`).
+    pub fn setting_bool(&self, settings: &SettingsV1, key: &str) -> Result<bool, i32> {
+        let mut buf = [0u8; 5];
+        let len = self.setting_raw(settings, key, &mut buf)?;
+        match buf.get(..len) {
+            Some(b"true") => Ok(true),
+            Some(b"false") => Ok(false),
+            _ => Err(INVALID),
+        }
+    }
+
+    /// Reads a signed 64-bit integer setting value.
+    pub fn setting_i64(&self, settings: &SettingsV1, key: &str) -> Result<i64, i32> {
+        let mut buf = [0u8; 32];
+        let len = self.setting_raw(settings, key, &mut buf)?;
+        core::str::from_utf8(buf.get(..len).ok_or(INVALID)?)
+            .map_err(|_| INVALID)?
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| INVALID)
+    }
+
+    /// Reads a finite 64-bit floating-point setting value.
+    pub fn setting_f64(&self, settings: &SettingsV1, key: &str) -> Result<f64, i32> {
+        let mut buf = [0u8; 64];
+        let len = self.setting_raw(settings, key, &mut buf)?;
+        let value = core::str::from_utf8(buf.get(..len).ok_or(INVALID)?)
+            .map_err(|_| INVALID)?
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| INVALID)?;
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(INVALID)
+        }
     }
 }
 
@@ -515,6 +595,66 @@ mod tests {
             unsafe { GameEventV1::from_raw(&tick) }.unwrap(),
             &tick
         ));
+    }
+
+    #[test]
+    fn setting_helpers_parse_scalars_and_propagate_errors() {
+        unsafe extern "system" fn mock_get(
+            _ctx: *mut c_void,
+            key: *const u8,
+            key_len: usize,
+            out: *mut u8,
+            cap: usize,
+            required: *mut usize,
+        ) -> i32 {
+            let key = unsafe { core::slice::from_raw_parts(key, key_len) };
+            let val: &[u8] = match key {
+                b"flag_t" => b"true",
+                b"flag_f" => b"false",
+                b"flag_bad" => b"\"yes\"",
+                b"int_ok" => b"-42",
+                b"int_bad" => b"3.5",
+                b"num_ok" => b"12.5",
+                b"num_bad" => b"NaN",
+                _ => return UNAVAILABLE,
+            };
+            unsafe { *required = val.len() };
+            if cap < val.len() {
+                return BUFFER_TOO_SMALL;
+            }
+            unsafe { ptr::copy_nonoverlapping(val.as_ptr(), out, val.len()) };
+            OK
+        }
+        unsafe extern "system" fn mock_set(
+            _: *mut c_void,
+            _: *const u8,
+            _: usize,
+            _: *const u8,
+            _: usize,
+        ) -> i32 {
+            OK
+        }
+        let settings = SettingsV1 {
+            size: size_of::<SettingsV1>() as u32,
+            abi_version: ABI_VERSION,
+            get: mock_get,
+            set: mock_set,
+        };
+        let raw = mock(&settings);
+        let host = unsafe { Host::from_raw(&raw) }.unwrap();
+        assert_eq!(host.setting_bool(&settings, "flag_t"), Ok(true));
+        assert_eq!(host.setting_bool(&settings, "flag_f"), Ok(false));
+        assert_eq!(host.setting_bool(&settings, "flag_bad"), Err(INVALID));
+        assert_eq!(host.setting_bool(&settings, "missing"), Err(UNAVAILABLE));
+        assert_eq!(host.setting_i64(&settings, "int_ok"), Ok(-42));
+        assert_eq!(host.setting_i64(&settings, "int_bad"), Err(INVALID));
+        assert_eq!(host.setting_f64(&settings, "num_ok"), Ok(12.5));
+        assert_eq!(host.setting_f64(&settings, "num_bad"), Err(INVALID));
+        let mut buf = [0u8; 2];
+        assert_eq!(
+            host.setting_raw(&settings, "int_ok", &mut buf),
+            Err(BUFFER_TOO_SMALL)
+        );
     }
 
     #[test]

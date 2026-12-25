@@ -1,8 +1,62 @@
 //! Single-player standing policy. No game offsets, save editing or global story overrides.
 use parking_lot::Mutex;
 use serde::Deserialize;
-use std::{path::Path, sync::OnceLock};
+use std::{path::Path, sync::OnceLock, time::Duration};
 use vickimod_sdk::features::{Services, Standing, config};
+
+vickimod_sdk::vicki_mod_api::mod_options_json!(
+    r#"{
+  "schema": 1,
+  "title": "VIckiMOD Story",
+  "description": "Single-player honor and relationship standing protection.",
+  "notice": "Use a disposable save. Native stat changes can persist in a save even after disabling this mod.",
+  "noticeLevel": "warn",
+  "options": [
+    {
+      "key": "jason",
+      "type": "select",
+      "label": "Jason Honor Policy",
+      "default": "off",
+      "choices": [
+        { "value": "off", "label": "Off" },
+        { "value": "protect", "label": "Protect", "description": "Prevents drops and follows improvements." },
+        { "value": "maximum", "label": "Maximum", "description": "Locks honor at +4 with zero breaks." }
+      ]
+    },
+    {
+      "key": "lucia",
+      "type": "select",
+      "label": "Lucia Honor Policy",
+      "default": "off",
+      "choices": [
+        { "value": "off", "label": "Off" },
+        { "value": "protect", "label": "Protect", "description": "Prevents drops and follows improvements." },
+        { "value": "maximum", "label": "Maximum", "description": "Locks honor at +4 with zero breaks." }
+      ]
+    },
+    {
+      "key": "love",
+      "type": "select",
+      "label": "Relationship Standing Policy",
+      "default": "off",
+      "choices": [
+        { "value": "off", "label": "Off" },
+        { "value": "protect", "label": "Protect", "description": "Prevents drops while unlocked." },
+        { "value": "maximum", "label": "Maximum", "description": "Sets relationship to the current cap." }
+      ]
+    }
+  ]
+}"#
+);
+
+fn parse_mode(raw: &str) -> Option<Mode> {
+    match raw {
+        "off" => Some(Mode::Off),
+        "protect" => Some(Mode::Protect),
+        "maximum" => Some(Mode::Maximum),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -67,7 +121,18 @@ extern "system" fn decide(now: Standing) -> Standing {
     POLICY.get().map_or(now, |p| p.lock().target(now))
 }
 pub fn init(api: &Services, dir: &Path) -> Result<bool, String> {
-    let settings: Settings = config(dir, "story")?;
+    let mut settings: Settings = config(dir, "story")?;
+    if let Some(hs) = vickimod_sdk::host_settings::wait_for_settings(Duration::from_millis(150)) {
+        if let Some(m) = hs.get_str("jason").and_then(|s| parse_mode(&s)) {
+            settings.jason = m;
+        }
+        if let Some(m) = hs.get_str("lucia").and_then(|s| parse_mode(&s)) {
+            settings.lucia = m;
+        }
+        if let Some(m) = hs.get_str("love").and_then(|s| parse_mode(&s)) {
+            settings.love = m;
+        }
+    }
     if [settings.jason, settings.lucia, settings.love]
         .iter()
         .all(|m| *m == Mode::Off)
@@ -82,7 +147,7 @@ pub fn init(api: &Services, dir: &Path) -> Result<bool, String> {
         .map_err(|_| "already initialized")?;
     Ok((api.story)(decide))
 }
-vickimod_sdk::feature_plugin!(c"vickimod_story", init);
+vickimod_sdk::feature_plugin_host!(c"vickimod_story", init);
 
 #[cfg(test)]
 mod tests {

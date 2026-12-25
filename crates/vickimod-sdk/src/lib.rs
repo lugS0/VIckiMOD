@@ -53,6 +53,7 @@ pub mod entities;
 mod extension;
 pub mod features;
 pub mod hash;
+pub mod host_settings;
 pub mod interactions;
 pub mod loot;
 pub mod loot_spawn;
@@ -65,6 +66,7 @@ pub mod save_events;
 pub mod spatial;
 pub mod state;
 pub mod world;
+pub use vicki_mod_api;
 
 /// Resolve data beside the loaded plugin, even in an extra mods folder.
 /// Fall back to the executable's mods folder for standalone tools.

@@ -1,8 +1,75 @@
 //! Only these district IDs may replay. Keep unknown places, pickups and
 //! discovery rewards on the original game path.
 use serde::Deserialize;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use vickimod_sdk::features::{Services, config};
+
+vickimod_sdk::vicki_mod_api::mod_options_json!(
+    r#"{
+  "schema": 1,
+  "title": "VIckiMOD Districts",
+  "description": "Choose which districts use the game's original banner path on re-entry.",
+  "options": [
+    {
+      "key": "exclude",
+      "type": "multiselect",
+      "label": "Excluded districts",
+      "description": "Selected districts use the original game banner path instead of replaying on re-entry.",
+      "default": [],
+      "choices": [
+        { "value": "0x56479F41", "label": "VCIA" },
+        { "value": "0x36F4173E", "label": "Ambrosia" },
+        { "value": "0xB12A0A24", "label": "Balsero" },
+        { "value": "0xECE4EE09", "label": "Bayside" },
+        { "value": "0xCDCA5611", "label": "Belville" },
+        { "value": "0x95228F71", "label": "Bonanza" },
+        { "value": "0xE4A8B377", "label": "Buckskin Swamp" },
+        { "value": "0x60E39D50", "label": "Capri" },
+        { "value": "0x3997008B", "label": "Catalan Key" },
+        { "value": "0x9F251DD8", "label": "Crosstown" },
+        { "value": "0x1F384860", "label": "Dalton Island" },
+        { "value": "0x7CF3687B", "label": "Decor District" },
+        { "value": "0x66A2E17C", "label": "Downtown" },
+        { "value": "0x4CEC5455", "label": "Draper Island" },
+        { "value": "0xE791B84C", "label": "Emerald Springs" },
+        { "value": "0xE313341F", "label": "Gloriana Key" },
+        { "value": "0xF8664824", "label": "Grassrivers" },
+        { "value": "0x315DEA54", "label": "Grayson" },
+        { "value": "0x3449F4D2", "label": "Hamlet" },
+        { "value": "0xCA5FA335", "label": "Kelly County" },
+        { "value": "0x1648C4D5", "label": "Key Lento" },
+        { "value": "0x5D863FBE", "label": "La Perle" },
+        { "value": "0x929D2EAD", "label": "Leaf Links" },
+        { "value": "0x7AFD4B35", "label": "Leonard County" },
+        { "value": "0x9FED6CDE", "label": "Little Cuba" },
+        { "value": "0x4FB5B74A", "label": "Lummox County" },
+        { "value": "0x34C7479F", "label": "Mariana County" },
+        { "value": "0xA060F298", "label": "Mile Zero Air Station" },
+        { "value": "0x3A23E5F9", "label": "Millport" },
+        { "value": "0xA190AD96", "label": "Mount Kalaga National Park" },
+        { "value": "0xAFFB0292", "label": "Ocean Beach" },
+        { "value": "0xC2FCF989", "label": "Peacock Bay" },
+        { "value": "0x9D36AE72", "label": "Port Gellhorn" },
+        { "value": "0x6A0FC78F", "label": "Port Vice City" },
+        { "value": "0xF6637AD6", "label": "Rialto Islands" },
+        { "value": "0x268E4438", "label": "Rockridge" },
+        { "value": "0x97B6D840", "label": "Salton" },
+        { "value": "0x317CA4DC", "label": "Southside" },
+        { "value": "0x77E6FFE0", "label": "Southwind" },
+        { "value": "0x11BC6333", "label": "Starfish Island" },
+        { "value": "0x817EF811", "label": "Stockyard" },
+        { "value": "0xDD9856DC", "label": "Tequesta" },
+        { "value": "0xA61A9B22", "label": "Tequesta Retreat" },
+        { "value": "0x3DFEE6FF", "label": "Vice-Dale County" },
+        { "value": "0x99240D99", "label": "Waning Sands" },
+        { "value": "0x8CDBAC58", "label": "Washington Beach" },
+        { "value": "0xDA21C37F", "label": "Watson Bay" },
+        { "value": "0x234881B8", "label": "Waxman Island" }
+      ]
+    }
+  ]
+}"#
+);
 const DISTRICTS: [u32; 48] = [
     0x56479F41, // VCIA
     0x36F4173E, // Ambrosia
@@ -59,7 +126,12 @@ struct Settings {
     exclude: Vec<String>,
 }
 pub fn init(api: &Services, dir: &Path) -> Result<bool, String> {
-    let settings: Settings = config(dir, "districts")?;
+    let mut settings: Settings = config(dir, "districts")?;
+    if let Some(hs) = vickimod_sdk::host_settings::wait_for_settings(Duration::from_millis(150))
+        && let Some(list) = hs.get_string_vec("exclude")
+    {
+        settings.exclude = list;
+    }
     let mut ids = DISTRICTS;
     for value in settings.exclude {
         let hash = u32::from_str_radix(value.trim_start_matches("0x"), 16)
@@ -72,7 +144,7 @@ pub fn init(api: &Services, dir: &Path) -> Result<bool, String> {
     }
     Ok((api.districts)(&ids))
 }
-vickimod_sdk::feature_plugin!(c"vickimod_districts", init);
+vickimod_sdk::feature_plugin_host!(c"vickimod_districts", init);
 #[cfg(test)]
 mod tests {
     #[test]
